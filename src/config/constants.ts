@@ -39,7 +39,7 @@ export const PLAYER = {
     GROUND_SNAP_DISTANCE: 0.3,
 
     // Camera
-    EYE_HEIGHT: 2.8, // Increased from 1.4 for better perspective
+    EYE_HEIGHT: 1.2, // Increased from 1.4 for better perspective
     SWIM_EYE_HEIGHT: 1.4,
     MOUSE_SENSITIVITY: 0.002,
     PITCH_LIMIT: Math.PI / 2 - 0.1,
@@ -55,15 +55,15 @@ export const PLAYER = {
 export const BOAT = {
     // Dimensions
     LENGTH: 22,
-    WIDTH: 6.5,
-    DECK_HEIGHT: 0.5,
+    WIDTH: 14,
+    DECK_HEIGHT: 0.3,
 
     // Movement
-    MAX_SPEED: 35,
-    ACCELERATION: 12,
+    MAX_SPEED: 55,
+    ACCELERATION: 22,
     DECELERATION: 2,
     REVERSE_SPEED: 3,
-    TURN_SPEED: 6.2,
+    TURN_SPEED: 16.2,
     RUDDER_RETURN_SPEED: 0.05,
 
     // Sailing
@@ -72,7 +72,7 @@ export const BOAT = {
 
     // Wheel interaction
     WHEEL_INTERACT_DISTANCE: 2,
-    WHEEL_LOCAL_POSITION: { x: 0, y: 1.3, z: -3.5 },
+    WHEEL_LOCAL_POSITION: { x: 0, y: 2.3, z: -4.7 },
 } as const;
 
 // ===========================================

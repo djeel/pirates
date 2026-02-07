@@ -175,11 +175,31 @@ export class Boat {
         this.mesh.position.copy(position);
     }
 
-    update(delta: number, elapsed: number, isControlled: boolean): void {
+    // Physics update (called at fixed timestep)
+    physicsUpdate(fixedDelta: number, elapsed: number): void {
         if (!this.rigidBody) return;
 
         // Update buoyancy
-        this.updateBuoyancy(elapsed, delta);
+        this.updateBuoyancy(elapsed, fixedDelta);
+
+        // Apply sailing forces (autonomous movement if sails are raised)
+        if (this.sailAmount > 0) {
+            this.applySailingForces(fixedDelta);
+        }
+    }
+
+    update(delta: number, _elapsed: number, isControlled: boolean): void {
+        if (!this.rigidBody) return;
+
+        // Visual smoothing: Interpolate mesh position and rotation from rigid body
+        const t = this.rigidBody.translation();
+        const r = this.rigidBody.rotation();
+
+        // Slightly LERP the visuals to eliminate high-frequency physics jitter
+        // Using a high alpha (0.4) to keep it responsive but filter out the "buzz"
+        const lerpAlpha = Math.min(1.0, delta * 25);
+        this.mesh.position.lerp(new THREE.Vector3(t.x, t.y, t.z), lerpAlpha);
+        this.mesh.quaternion.slerp(new THREE.Quaternion(r.x, r.y, r.z, r.w), lerpAlpha);
 
         // Update sail animation
         this.updateSail(delta);
@@ -192,19 +212,12 @@ export class Boat {
         if (this.wheel && isControlled) {
             this.wheel.rotation.z = this.rudderAngle * Math.PI * 0.3;
         }
-
-        // Apply sailing forces (autonomous movement if sails are raised)
-        if (this.sailAmount > 0) {
-            this.applySailingForces(delta);
-        }
     }
 
     private updateBuoyancy(elapsed: number, delta: number): void {
         if (!this.rigidBody) return;
 
         let totalForce = 0;
-        let tiltX = 0;
-        let tiltZ = 0;
 
         // Get average water height at boat position
         const avgWaterHeight = getWaveHeight(this.mesh.position.x, this.mesh.position.z, elapsed);
@@ -245,32 +258,30 @@ export class Boat {
         }
 
         // Upright stabilization torque (gyroscope effect)
-        // This pulls the boat back to upright position (rotation X and Z -> 0)
-        const currentRotation = this.mesh.quaternion;
-        const uprightRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, this.mesh.rotation.y, 0));
-        const rotationDiff = uprightRotation.multiply(currentRotation.clone().invert());
+        const currentParentEuler = new THREE.Euler().setFromQuaternion(this.rigidBody.rotation() as any, 'YXZ');
+        const currentTiltX = currentParentEuler.x;
+        const currentTiltZ = currentParentEuler.z;
 
-        // Convert rotation diff to torque-like vector
-        const axis = new THREE.Vector3();
-        let angle = 2 * Math.acos(Math.max(-1, Math.min(1, rotationDiff.w)));
-        if (angle > Math.PI) angle -= 2 * Math.PI;
-
-        if (Math.abs(angle) > 0.01) {
-            axis.set(rotationDiff.x, rotationDiff.y, rotationDiff.z).normalize();
-            const stabilizationTorque = axis.multiplyScalar(angle * 100.0);
+        if (Math.abs(currentTiltX) > 0.01 || Math.abs(currentTiltZ) > 0.01) {
+            const stabilizationTorque = {
+                x: -currentTiltX * 500.0, // Increased for stability
+                y: 0,
+                z: -currentTiltZ * 500.0
+            };
             this.rigidBody.applyTorqueImpulse(
-                { x: stabilizationTorque.x * delta, y: 0, z: stabilizationTorque.z * delta }, // Only stabilize roll/pitch
+                { x: stabilizationTorque.x * delta, y: 0, z: stabilizationTorque.z * delta },
                 true
             );
         }
 
         // Add additional dampings while in water (increased to stabilize rocking)
-        if (this.mesh.position.y < avgWaterHeight + 1.5) {
-            this.rigidBody.setLinearDamping(1.5);
-            this.rigidBody.setAngularDamping(1.5); // Increased from 0.2 to stabilize
+        const pos = this.rigidBody.translation();
+        if (pos.y < avgWaterHeight + 1.5) {
+            this.rigidBody.setLinearDamping(0.8);
+            this.rigidBody.setAngularDamping(2.5); // Boosted for high speed stability
         } else {
             this.rigidBody.setLinearDamping(0.3);
-            this.rigidBody.setAngularDamping(0.5); // Increased from 0.1
+            this.rigidBody.setAngularDamping(0.5);
         }
     }
 
@@ -347,14 +358,14 @@ export class Boat {
         const inverseMatrix = new THREE.Matrix4().copy(this.mesh.matrixWorld).invert();
         local.applyMatrix4(inverseMatrix);
 
-        const halfW = BOAT.WIDTH / 2 + 0.5;
-        const halfL = BOAT.LENGTH / 2 + 0.5;
+        const halfW = BOAT.WIDTH / 2 + 0.8; // Added slack
+        const halfL = BOAT.LENGTH / 2 + 0.8; // Added slack
 
         return (
             Math.abs(local.x) < halfW &&
             Math.abs(local.z) < halfL &&
-            local.y > BOAT.DECK_HEIGHT &&
-            local.y < BOAT.DECK_HEIGHT + 3
+            local.y > BOAT.DECK_HEIGHT - 0.5 && // More height slack
+            local.y < BOAT.DECK_HEIGHT + 4.0 // Higher limit
         );
     }
 }

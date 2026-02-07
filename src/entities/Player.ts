@@ -242,6 +242,7 @@ export class Player {
     // Parent (for boat)
     parent: THREE.Object3D | null = null;
     localPosition: THREE.Vector3 = new THREE.Vector3();
+    private lastParentYaw: number = 0;
 
     constructor(camera: THREE.PerspectiveCamera, startPosition: THREE.Vector3) {
         this.camera = camera;
@@ -297,14 +298,37 @@ export class Player {
 
         // Apply velocity
         if (this.parent) {
+            // ROTATION SYNC: Make player turn with the boat
+            const currentParentEuler = new THREE.Euler().setFromQuaternion(this.parent.quaternion, 'YXZ');
+            const parentYaw = currentParentEuler.y;
+            const yawDelta = parentYaw - this.lastParentYaw;
+            this.yaw += yawDelta;
+            this.lastParentYaw = parentYaw;
+
+            // We need to convert world-space velocity into local-space of the boat
+            // to update localPosition correctly.
+            const worldVel = new THREE.Vector3(this.velocity.x, 0, this.velocity.z);
+
+            // Get the boat's rotation only (no position/scale)
+            const boatRotation = new THREE.Quaternion();
+            this.parent.matrixWorld.decompose(new THREE.Vector3(), boatRotation, new THREE.Vector3());
+
+            // Un-rotate the velocity by the boat's rotation
+            const localVel = worldVel.applyQuaternion(boatRotation.invert());
+
             // Local movement on parent
-            this.localPosition.x += this.velocity.x * delta;
-            this.localPosition.z += this.velocity.z * delta;
+            this.localPosition.x += localVel.x * delta;
+            this.localPosition.z += localVel.z * delta;
             this.localPosition.y += this.velocity.y * delta;
 
             // World position from parent
             this.position.copy(this.localPosition);
             this.position.applyMatrix4(this.parent.matrixWorld);
+
+            // SYNC PHYSICS: Ensure the character controller body follows the boat
+            if (this.rigidBody) {
+                this.rigidBody.setTranslation(this.position, true);
+            }
         } else {
             // World movement
             this.position.x += this.velocity.x * delta;
@@ -387,6 +411,10 @@ export class Player {
     boardBoat(boatMesh: THREE.Object3D, localPos: THREE.Vector3): void {
         this.parent = boatMesh;
         this.localPosition.copy(localPos);
+
+        // Initialize rotation tracking
+        const currentParentEuler = new THREE.Euler().setFromQuaternion(this.parent.quaternion, 'YXZ');
+        this.lastParentYaw = currentParentEuler.y;
     }
 
     dismountBoat(): void {

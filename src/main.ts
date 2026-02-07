@@ -64,7 +64,14 @@ async function main(): Promise<void> {
     const player = new Player(camera, playerSpawnPos);
     await player.initPhysics(physics);
 
-    // State
+    // Physics loop
+    engine.onFixedUpdate((fixedDelta) => {
+        // We need the latest elapsed time for wave offsets
+        const elapsed = performance.now() / 1000;
+        boat.physicsUpdate(fixedDelta, elapsed);
+    });
+
+    // --- State ---
     let isControllingBoat = false;
     let isMenuVisible = true;
     let wasPointerLocked = false;
@@ -118,8 +125,25 @@ async function main(): Promise<void> {
         // Update player
         player.update(delta, elapsed, input);
 
-        // Update boat
+        // Update boat visuals
         boat.update(delta, elapsed, isControllingBoat);
+        boat.mesh.updateMatrixWorld(); // Ensure matrix is current for deck check
+
+        // --- AUTOMATIC DECK PARENTING ---
+        // If not already controlling the wheel, check if we're standing on the boat
+        if (!isControllingBoat) {
+            const onDeck = boat.isOnDeck(player.position);
+
+            if (onDeck && !player.parent) {
+                // Stepped onto boat: parent to it
+                const invMatrix = new THREE.Matrix4().copy(boat.mesh.matrixWorld).invert();
+                const localPos = player.position.clone().applyMatrix4(invMatrix);
+                player.boardBoat(boat.mesh, localPos);
+            } else if (!onDeck && player.parent) {
+                // Left the boat: unparent
+                player.dismountBoat();
+            }
+        }
 
         // Check for boat interaction
         const wheelPos = boat.getWheelWorldPosition();

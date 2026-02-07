@@ -107,21 +107,22 @@ void main() {
     vec3 halfVector = normalize(uSunDirection + viewDir);
     float specular = pow(max(dot(normal, halfVector), 0.0), 256.0);
     specular *= smoothstep(0.0, 0.1, dot(normal, uSunDirection));
-    reflectedColor += uSunColor * specular * 2.0;
+    reflectedColor += uSunColor * specular * 3.0; // More punchy specular
     
-    // Subsurface scattering approximation
-    float sss = pow(max(dot(viewDir, -uSunDirection), 0.0), 4.0);
-    sss *= max(vElevation, 0.0) * 0.5;
-    reflectedColor += vec3(0.0, 0.5, 0.6) * sss; // More Cyan subsurface scatter
+    // Subsurface scattering approximation - Glowing tropical water look
+    // Increased scattering and vibrancy
+    float sss = pow(max(dot(viewDir, -uSunDirection), 0.0), 3.0);
+    sss *= (smoothstep(-1.0, 0.6, vElevation) + 0.1) * 0.8;
+    reflectedColor += vec3(0.0, 0.9, 1.0) * sss * 0.4; // Hyper Cyan SSS glow
     
-    // Foam on wave crests
-    float foam = smoothstep(0.35, 0.6, vElevation);
-    float foamNoise = fract(sin(dot(vWorldPosition.xz * 0.5, vec2(12.9898, 78.233))) * 43758.5453);
-    foam *= smoothstep(0.3, 0.7, foamNoise + vElevation);
-    reflectedColor = mix(reflectedColor, uFoamColor, foam * 0.7);
+    // Foam on wave crests - whiter and sharper
+    float foam = smoothstep(0.4, 0.7, vElevation);
+    float foamNoise = fract(sin(dot(vWorldPosition.xz * 0.4, vec2(12.9898, 78.233))) * 43758.5453);
+    foam *= smoothstep(0.2, 0.8, foamNoise + vElevation);
+    reflectedColor = mix(reflectedColor, vec3(1.0), foam * 0.8);
     
     // Lighting
-    float ambient = uAmbientStrength;
+    float ambient = uAmbientStrength * 1.5; // Boosted ambient for that "bright day" look
     float diffuse = max(dot(normal, uSunDirection), 0.0);
     vec3 finalColor = reflectedColor * (ambient + diffuse * 0.6);
     

@@ -127,11 +127,11 @@ export const RENDER = {
 // TERRAIN COLORS
 // ===========================================
 export const TERRAIN_COLORS = {
-    DEEP_WATER: 0x006994,     // Tropical deep blue
-    SHALLOW_WATER: 0x48D1CC,  // Medium turquoise
-    SAND: 0xFAEBD7,           // Antique white/cream sand
-    GRASS: 0x3CB371,          // Medium sea green (tropical)
-    ROCK: 0x708090,           // Slate gray
+    DEEP_WATER: 0x00416A,     // Deep marine blue
+    SHALLOW_WATER: 0x00D9D9,  // Brighter turquoise
+    SAND: 0xFFF5E1,           // Richer white sand
+    GRASS: 0x22C55E,          // Vibrant tropical green
+    ROCK: 0x64748B,           // Slate blue-gray
 } as const;
 
 // ===========================================

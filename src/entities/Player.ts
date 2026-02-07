@@ -391,6 +391,9 @@ export class Player {
 
     dismountBoat(): void {
         this.parent = null;
+        if (this.rigidBody) {
+            this.rigidBody.setTranslation(this.position, true);
+        }
     }
 
     enterWheel(): void {

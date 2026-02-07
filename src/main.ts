@@ -90,6 +90,10 @@ async function main(): Promise<void> {
             if (isControllingBoat) {
                 isControllingBoat = false;
                 player.exitWheel();
+                // Sync position before dismount
+                player.localPosition.z -= 1.0;
+                player.position.copy(player.localPosition).applyMatrix4(boat.mesh.matrixWorld);
+                player.dismountBoat();
             }
             if (document.pointerLockElement) {
                 document.exitPointerLock();
@@ -128,11 +132,25 @@ async function main(): Promise<void> {
                 // Board boat
                 isControllingBoat = true;
                 player.enterWheel();
+
+                // Attach player to boat mesh at wheel position
+                const wheelWorldPos = boat.getWheelWorldPosition();
+                const invMatrix = new THREE.Matrix4().copy(boat.mesh.matrixWorld).invert();
+                const localPos = wheelWorldPos.clone().applyMatrix4(invMatrix);
+                player.boardBoat(boat.mesh, localPos);
+
                 console.log('🎮 Took control of boat');
             } else if (isControllingBoat) {
                 // Exit boat
                 isControllingBoat = false;
                 player.exitWheel();
+
+                // Slight offset back from the wheel
+                player.localPosition.z -= 1.0;
+                // Re-calculate world position before dismounting so physics syncs correctly
+                player.position.copy(player.localPosition).applyMatrix4(boat.mesh.matrixWorld);
+                player.dismountBoat();
+
                 console.log('🚶 Left boat controls');
             }
         }

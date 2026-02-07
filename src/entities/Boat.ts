@@ -193,8 +193,8 @@ export class Boat {
             this.wheel.rotation.z = this.rudderAngle * Math.PI * 0.3;
         }
 
-        // Apply sailing forces if controlled
-        if (isControlled && this.sailAmount > 0) {
+        // Apply sailing forces (autonomous movement if sails are raised)
+        if (this.sailAmount > 0) {
             this.applySailingForces(delta);
         }
     }

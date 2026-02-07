@@ -12,6 +12,7 @@ export interface InputState {
     sprint: boolean;
     map: boolean;
     escape: boolean;
+    crouch: boolean;
 }
 
 export interface MouseState {
@@ -40,6 +41,7 @@ export class InputManager {
             sprint: false,
             map: false,
             escape: false,
+            crouch: false,
         };
 
         this.mouse = {
@@ -113,6 +115,10 @@ export class InputManager {
             case 'Escape':
                 this.keys.escape = pressed;
                 break;
+            case 'ControlLeft':
+            case 'ControlRight':
+                this.keys.crouch = pressed;
+                break;
         }
     }
 
@@ -159,6 +165,7 @@ export class InputManager {
             sprint: ['ShiftLeft', 'ShiftRight'],
             map: ['KeyM'],
             escape: ['Escape'],
+            crouch: ['ControlLeft', 'ControlRight'],
         };
         return keyMap[key] || [];
     }

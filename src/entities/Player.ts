@@ -52,10 +52,12 @@ class GroundedState extends PlayerState {
             return PlayerStateType.SWIMMING;
         }
 
-        // Movement
-        const moveDir = player.getMoveDirection(input);
-        const speed = keys.sprint ? PLAYER.WALK_SPEED * PLAYER.SPRINT_MULTIPLIER : PLAYER.WALK_SPEED;
+        // Apply movement forces
+        let speed = PLAYER.WALK_SPEED;
+        if (keys.sprint) speed *= PLAYER.SPRINT_MULTIPLIER;
+        if (player.isCrouching) speed *= 0.4; // Crouch speed reduction
 
+        const moveDir = player.getMoveDirection(input);
         player.velocity.x = moveDir.x * speed;
         player.velocity.z = moveDir.z * speed;
 
@@ -128,13 +130,9 @@ class AirborneState extends PlayerState {
 class SwimmingState extends PlayerState {
     type = PlayerStateType.SWIMMING;
 
-    enter(ctx: PlayerStateContext): void {
-        ctx.player.eyeHeight = PLAYER.SWIM_EYE_HEIGHT;
-    }
+    enter(_ctx: PlayerStateContext): void { }
 
-    exit(ctx: PlayerStateContext): void {
-        ctx.player.eyeHeight = PLAYER.EYE_HEIGHT;
-    }
+    exit(_ctx: PlayerStateContext): void { }
 
     update(ctx: PlayerStateContext): PlayerStateType | null {
         const { player, input, delta, elapsed } = ctx;
@@ -161,24 +159,25 @@ class SwimmingState extends PlayerState {
             return PlayerStateType.AIRBORNE;
         }
 
-        // Swimming movement
+        // Calculate target velocity
         const moveDir = player.getMoveDirection(input);
-        const swimSpeed = PLAYER.SWIM_SPEED;
+        let speed = PLAYER.SWIM_SPEED;
+        if (keys.sprint) speed *= 1.5;
+        if (keys.crouch) speed *= 0.6; // Slower when diving/crouching
 
-        player.velocity.x = moveDir.x * swimSpeed;
-        player.velocity.z = moveDir.z * swimSpeed;
+        const targetVelX = moveDir.x * speed;
+        const targetVelZ = moveDir.z * speed;
 
-        // Vertical movement
-        if (keys.jump) {
-            player.velocity.y = swimSpeed * 0.5;
-        } else {
-            player.velocity.y = Math.max(player.velocity.y - 5 * delta, -2);
-        }
+        // Apply buoyancy and vertical control
+        const depth = waterHeight - player.position.y;
+        let targetVelY = depth * 5; // Buoyancy
 
-        // Water drag
-        player.velocity.x *= 0.95;
-        player.velocity.z *= 0.95;
+        if (keys.jump) targetVelY += 5; // Surface
+        if (keys.crouch) targetVelY -= 8; // Dive
 
+        player.velocity.x = THREE.MathUtils.lerp(player.velocity.x, targetVelX, delta * 2);
+        player.velocity.z = THREE.MathUtils.lerp(player.velocity.z, targetVelZ, delta * 2);
+        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 4);
         // Stay near water surface
         const targetY = waterHeight - 0.5;
         player.position.y += (targetY - player.position.y) * 0.1;
@@ -227,7 +226,10 @@ export class Player {
     private camera: THREE.PerspectiveCamera;
     private yaw: number = 0;
     private pitch: number = 0;
-    eyeHeight: number = PLAYER.EYE_HEIGHT;
+
+    // State
+    isCrouching: boolean = false;
+    currentEyeHeight: number = PLAYER.EYE_HEIGHT;
 
     // State machine
     private states: Map<PlayerStateType, PlayerState> = new Map();
@@ -280,6 +282,13 @@ export class Player {
     update(delta: number, elapsed: number, input: InputManager): void {
         // Update camera rotation from mouse
         this.updateCameraRotation(input);
+
+        // Handle Crouch state
+        if (this.currentState.type === PlayerStateType.GROUNDED || this.currentState.type === PlayerStateType.AIRBORNE) {
+            this.isCrouching = input.getKeys().crouch;
+        } else {
+            this.isCrouching = false; // Reset crouch when not grounded/airborne
+        }
 
         // State machine update
         const context: PlayerStateContext = {
@@ -336,9 +345,16 @@ export class Player {
             this.position.y += this.velocity.y * delta;
         }
 
-        // Update camera position
-        this.camera.position.copy(this.position);
-        this.camera.position.y += this.eyeHeight;
+        // Update camera position & rotation (visuals)
+        const targetEyeHeight = this.currentState.type === PlayerStateType.SWIMMING
+            ? PLAYER.SWIM_EYE_HEIGHT
+            : (this.isCrouching ? PLAYER.EYE_HEIGHT * 0.5 : PLAYER.EYE_HEIGHT);
+
+        // Smooth height transition
+        this.currentEyeHeight = THREE.MathUtils.lerp(this.currentEyeHeight, targetEyeHeight, delta * 15);
+
+        this.camera.position.set(this.position.x, this.position.y + this.currentEyeHeight, this.position.z);
+        this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     }
 
     private transitionTo(stateType: PlayerStateType, context: PlayerStateContext): void {
@@ -358,11 +374,6 @@ export class Player {
 
         // Clamp pitch
         this.pitch = Math.max(-PLAYER.PITCH_LIMIT, Math.min(PLAYER.PITCH_LIMIT, this.pitch));
-
-        // Apply rotation
-        this.camera.rotation.order = 'YXZ';
-        this.camera.rotation.y = this.yaw;
-        this.camera.rotation.x = this.pitch;
     }
 
     getMoveDirection(input: InputManager): THREE.Vector3 {

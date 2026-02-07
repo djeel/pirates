@@ -4,7 +4,8 @@
     box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -21,8 +22,12 @@ canvas {
     display: block;
 }
 
-/* HUD Overlay */
-.hud {
+/* ===========================================
+   HUD & UI (AAA Style)
+   =========================================== */
+
+/* Top Compass */
+.hud-container {
     position: fixed;
     top: 0;
     left: 0;
@@ -30,109 +35,211 @@ canvas {
     height: 100%;
     pointer-events: none;
     z-index: 100;
+    color: white;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+    font-family: 'Outfit', 'Segoe UI', system-ui, sans-serif;
 }
 
-/* Crosshair */
-.crosshair {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 20px;
-    height: 20px;
-}
-
-.crosshair::before,
-.crosshair::after {
-    content: '';
-    position: absolute;
-    background: rgba(255, 255, 255, 0.8);
-}
-
-.crosshair::before {
-    width: 2px;
-    height: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-}
-
-.crosshair::after {
-    width: 100%;
-    height: 2px;
-    top: 50%;
-    transform: translateY(-50%);
-}
-
-/* Compass */
-.compass {
+.hud-compass-bg {
     position: absolute;
     top: 20px;
     left: 50%;
     transform: translateX(-50%);
-    width: 120px;
-    height: 120px;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.5);
-    border: 2px solid rgba(255, 255, 255, 0.3);
+    width: 400px;
+    height: 40px;
+    background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.4) 20%, rgba(0, 0, 0, 0.4) 80%, transparent);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+    overflow: hidden;
+    mask-image: linear-gradient(90deg, transparent, black 20%, black 80%, transparent);
 }
 
-.compass-needle {
+.hud-compass {
+    width: 100%;
+    height: 100%;
+    position: relative;
+}
+
+.hud-compass-strip {
+    display: flex;
+    height: 100%;
+    width: 300%;
+    /* Multiple repetitions */
+    transition: transform 0.1s linear;
+}
+
+.hud-compass-marker {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+.hud-compass-notch {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2px;
+    height: 100%;
+    background: #FFD700;
+    /* Gold notch */
+    box-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+}
+
+/* Boat Status (Bottom Right) */
+.hud-boat-status {
+    position: absolute;
+    bottom: 40px;
+    right: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 15px;
+    opacity: 0;
+    transform: translateX(20px);
+    transition: all 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.hud-boat-status.visible {
+    opacity: 1;
+    transform: translateX(0);
+}
+
+.hud-speed {
+    text-align: right;
+}
+
+.hud-speed .value {
+    font-size: 48px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.hud-speed .unit {
+    font-size: 16px;
+    opacity: 0.6;
+    margin-left: 5px;
+    font-weight: 600;
+}
+
+.hud-sail-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 8px 15px;
+    border-radius: 50px;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sail-bar {
+    width: 60px;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 2px;
+    overflow: hidden;
+    position: relative;
+    transform: rotate(-90deg);
+    width: 30px;
+    height: 6px;
+}
+
+.sail-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    background: #00D9D9;
+    /* Matching cyan theme */
+    transition: height 0.3s ease;
+}
+
+/* Interact Prompt */
+.hud-interact {
+    position: absolute;
+    bottom: 30%;
+    left: 50%;
+    transform: translate(-50%, 20px);
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(5px);
+    padding: 10px 25px;
+    border-radius: 4px;
+    border-left: 3px solid #00D9D9;
+    font-weight: 600;
+    opacity: 0;
+    transition: all 0.2s;
+}
+
+.hud-interact.visible {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
+.hud-interact .key {
+    background: white;
+    color: black;
+    padding: 2px 8px;
+    border-radius: 3px;
+    margin-right: 10px;
+    font-weight: 800;
+}
+
+/* Crosshair */
+.hud-crosshair {
     position: absolute;
     top: 50%;
     left: 50%;
+    transform: translate(-50%, -50%);
     width: 4px;
-    height: 50px;
-    background: linear-gradient(to top, #ff4444 50%, #ffffff 50%);
-    transform-origin: center bottom;
-    transform: translate(-50%, -100%);
+    height: 4px;
+    background: white;
+    border-radius: 50%;
+    opacity: 0.5;
+    box-shadow: 0 0 5px rgba(255, 255, 255, 0.5);
 }
 
-/* Click to start overlay */
+/* Start Overlay Overhaul */
 .click-overlay {
     position: fixed;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0, 0, 0, 0.7);
+    background: radial-gradient(circle at center, rgba(0, 65, 106, 0.8), rgba(0, 0, 0, 0.95));
     display: flex;
     flex-direction: column;
     justify-content: center;
     align-items: center;
     z-index: 200;
     color: white;
-    font-size: 24px;
     cursor: pointer;
+    backdrop-filter: blur(15px);
+    transition: opacity 0.8s ease;
 }
 
 .click-overlay.hidden {
-    display: none;
-}
-
-.controls-hint {
-    position: absolute;
-    bottom: 20px;
-    left: 20px;
-    color: rgba(255, 255, 255, 0.6);
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-/* Interaction prompt */
-.interact-prompt {
-    position: absolute;
-    bottom: 40%;
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 10px 20px;
-    background: rgba(0, 0, 0, 0.7);
-    color: white;
-    border-radius: 8px;
-    font-size: 16px;
     opacity: 0;
-    transition: opacity 0.2s;
+    pointer-events: none;
 }
 
-.interact-prompt.visible {
-    opacity: 1;
+.click-overlay h1 {
+    font-size: 80px;
+    letter-spacing: 15px;
+    margin-bottom: 10px;
+    text-transform: uppercase;
+    font-weight: 900;
+    background: linear-gradient(to bottom, #fff, #aaa);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.click-overlay p {
+    font-size: 18px;
+    letter-spacing: 4px;
+    opacity: 0.5;
+    text-transform: uppercase;
 }

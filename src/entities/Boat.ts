@@ -311,6 +311,11 @@ export class Boat {
         );
     }
 
+    getLinearVelocity(): { x: number; y: number; z: number } {
+        if (!this.rigidBody) return { x: 0, y: 0, z: 0 };
+        return this.rigidBody.linvel();
+    }
+
     // Controls
     raiseSail(_delta: number): void {
         this.sailAmount = Math.min(1, this.sailAmount + BOAT.SAIL_RAISE_SPEED);

@@ -9,6 +9,7 @@ import { createEnvironment } from './world/Environment';
 import { Player } from './entities/Player';
 import { Boat } from './entities/Boat';
 import * as THREE from 'three';
+import { HUD } from './core/HUD';
 import './style.css';
 
 async function main(): Promise<void> {
@@ -24,6 +25,9 @@ async function main(): Promise<void> {
     const scene = engine.getScene();
     const camera = engine.getCamera();
     const input = engine.getInputManager();
+
+    // Initialize HUD
+    const hud = new HUD(container);
 
     // Initialize physics
     console.log('⚓ Initializing Rapier physics...');
@@ -62,9 +66,40 @@ async function main(): Promise<void> {
 
     // State
     let isControllingBoat = false;
+    let isMenuVisible = true;
+    let wasPointerLocked = false;
 
     // Update loop (variable timestep - visuals)
     engine.onUpdate((delta, elapsed) => {
+        const isLocked = input.isLocked();
+
+        // Handle Escape or loss of pointer lock to show menu
+        // Trigger if:
+        // 1. ESC is pressed
+        // 2. We WERE locked but now we are NOT (means ESC or browser released lock)
+        const lostLock = wasPointerLocked && !isLocked;
+
+        if ((input.wasJustPressed('escape') || lostLock) && !isMenuVisible) {
+            isMenuVisible = true;
+            createStartOverlay(container, engine.getRenderer().domElement, () => {
+                isMenuVisible = false;
+                // Wait a frame before tracking lock again to avoid immediate re-trigger
+                wasPointerLocked = false;
+            });
+            // Exit boat control if we were in it
+            if (isControllingBoat) {
+                isControllingBoat = false;
+                player.exitWheel();
+            }
+            if (document.pointerLockElement) {
+                document.exitPointerLock();
+            }
+        }
+
+        wasPointerLocked = isLocked;
+
+        if (isMenuVisible) return;
+
         // Update ocean shader
         const oceanMat = ocean.material as THREE.ShaderMaterial;
         updateOceanMaterial(oceanMat, elapsed, camera);
@@ -83,12 +118,13 @@ async function main(): Promise<void> {
         boat.update(delta, elapsed, isControllingBoat);
 
         // Check for boat interaction
-        if (input.wasJustPressed('interact')) {
-            const wheelPos = boat.getWheelWorldPosition();
-            const playerPos = player.position;
-            const dist = wheelPos.distanceTo(playerPos);
+        const wheelPos = boat.getWheelWorldPosition();
+        const playerPos = player.position;
+        const dist = wheelPos.distanceTo(playerPos);
+        const canBoard = dist < 3 && !isControllingBoat;
 
-            if (dist < 3 && !isControllingBoat) {
+        if (input.wasJustPressed('interact')) {
+            if (canBoard) {
                 // Board boat
                 isControllingBoat = true;
                 player.enterWheel();
@@ -102,6 +138,7 @@ async function main(): Promise<void> {
         }
 
         // Boat controls when at wheel
+        let boatSpeed = 0;
         if (isControllingBoat) {
             const keys = input.getKeys();
 
@@ -116,7 +153,20 @@ async function main(): Promise<void> {
             // Camera follows boat when controlling
             camera.position.copy(boat.getWheelWorldPosition());
             camera.position.y += 1.5;
+
+            // Get velocity for HUD
+            const vel = boat.getLinearVelocity();
+            boatSpeed = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
         }
+
+        // Update HUD (Pass canInteract only when not already controlling)
+        hud.updateBoatStatusVisibility(isControllingBoat);
+        hud.update(
+            camera,
+            boatSpeed,
+            boat.sailAmount,
+            canBoard || isControllingBoat // Shows prompt if near wheel OR already at it
+        );
     });
 
     // Fixed update (physics)
@@ -130,28 +180,51 @@ async function main(): Promise<void> {
     engine.start();
 
     // Create start overlay
-    createStartOverlay(container);
+    createStartOverlay(container, engine.getRenderer().domElement, () => {
+        isMenuVisible = false;
+    });
 }
 
-function createStartOverlay(container: HTMLElement): void {
+function createStartOverlay(container: HTMLElement, canvas: HTMLCanvasElement, onStart: () => void): void {
+    // Remove existing if any
+    const existing = container.querySelector('.click-overlay');
+    if (existing) existing.remove();
+
     const overlay = document.createElement('div');
     overlay.className = 'click-overlay';
     overlay.innerHTML = `
-        <h1 style="font-size: 48px; margin-bottom: 20px;">🏴‍☠️ Pirates</h1>
-        <p>Click to start</p>
-        <div class="controls-hint" style="position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); text-align: center;">
-            <p><strong>WASD/ZQSD</strong> - Move</p>
-            <p><strong>Mouse</strong> - Look around</p>
-            <p><strong>Space</strong> - Jump / Swim up</p>
-            <p><strong>Shift</strong> - Sprint</p>
-            <p><strong>E</strong> - Interact with boat wheel</p>
-            <p style="margin-top: 10px; opacity: 0.6">At wheel: W/S = Sail, A/D = Steer</p>
+        <div style="text-align: center;">
+            <p style="text-transform: uppercase; letter-spacing: 8px; font-size: 14px; margin-bottom: 20px;">Caribbean Odyssey</p>
+            <h1>PIRATES</h1>
+            <p style="opacity: 0.8; margin-top: 40px; border: 1px solid rgba(255,255,255,0.2); padding: 10px 40px;">Click to Start</p>
         </div>
+        
+        <div class="controls-hint" style="position: absolute; bottom: 60px; display: flex; gap: 40px; font-family: 'Outfit', sans-serif; font-size: 12px; letter-spacing: 2px; opacity: 0.7;">
+            <div>
+                <p style="color: #00D9D9; margin-bottom: 10px; font-size: 10px;">NAVIGATION</p>
+                <p><strong>WASD</strong> MOVE</p>
+                <p><strong>SHIFT</strong> SPRINT</p>
+                <p><strong>SPACE</strong> JUMP</p>
+            </div>
+            <div style="border-left: 1px solid rgba(255,255,255,0.2); padding-left: 40px;">
+                <p style="color: #00D9D9; margin-bottom: 10px; font-size: 10px;">VESSEL</p>
+                <p><strong>E</strong> TAKE WHEEL</p>
+                <p><strong>W/S</strong> SAILS</p>
+                <p><strong>A/D</strong> RUDDER</p>
+            </div>
+        </div>
+        <p style="position: absolute; bottom: 20px; font-size: 10px; opacity: 0.4;">ESC to return to menu</p>
     `;
     container.appendChild(overlay);
 
     overlay.addEventListener('click', () => {
+        // Request pointer lock immediately on this interaction to avoid second click
+        canvas.requestPointerLock();
+
         overlay.classList.add('hidden');
+        onStart();
+        // Wait for fade out animation before removing
+        setTimeout(() => overlay.remove(), 800);
     });
 }
 

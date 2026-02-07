@@ -169,18 +169,27 @@ class SwimmingState extends PlayerState {
         const targetVelZ = moveDir.z * speed;
 
         // Apply buoyancy and vertical control
-        const depth = waterHeight - player.position.y;
-        let targetVelY = depth * 5; // Buoyancy
+        const targetSwimDepth = 0.5;
+        const depth = (waterHeight - targetSwimDepth) - player.position.y;
 
-        if (keys.jump) targetVelY += 5; // Surface
-        if (keys.crouch) targetVelY -= 8; // Dive
+        // Buoyancy: pushes up when below surface, but capped to avoid extreme speed
+        let buoyancy = 0;
+        if (depth > 0) {
+            buoyancy = Math.min(depth * 3, 5); // Capped at 5
+        } else {
+            // Sinking: gentle pull down if above surface (e.g. falling into water)
+            buoyancy = depth * 2;
+        }
+
+        let verticalInput = 0;
+        if (keys.jump) verticalInput += 10; // Surface/Jump up
+        if (keys.crouch) verticalInput -= 15; // Dive deep
+
+        const targetVelY = buoyancy + verticalInput;
 
         player.velocity.x = THREE.MathUtils.lerp(player.velocity.x, targetVelX, delta * 2);
         player.velocity.z = THREE.MathUtils.lerp(player.velocity.z, targetVelZ, delta * 2);
-        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 4);
-        // Stay near water surface
-        const targetY = waterHeight - 0.5;
-        player.position.y += (targetY - player.position.y) * 0.1;
+        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 8); // Snappier vertical response
 
         return null;
     }

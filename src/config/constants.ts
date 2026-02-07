@@ -22,9 +22,9 @@ export const WORLD = {
 // ===========================================
 export const PLAYER = {
     // Movement
-    WALK_SPEED: 8,
-    SPRINT_MULTIPLIER: 3.0,
-    SWIM_SPEED: 8,
+    WALK_SPEED: 16,
+    SPRINT_MULTIPLIER: 1.0,
+    SWIM_SPEED: 16,
 
     // Jumping
     JUMP_FORCE: 10,

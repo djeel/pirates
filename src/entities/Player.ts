@@ -1,0 +1,397 @@
+/**
+ * Player - First-person character with state machine and Rapier physics
+ */
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { InputManager } from '../core/InputManager';
+import { PhysicsWorld } from '../physics/PhysicsWorld';
+import { getWaveHeight } from '../world/Ocean';
+import { getHeightAt } from '../world/Terrain';
+import { PLAYER } from '../config/constants';
+
+// ===========================================
+// PLAYER STATES
+// ===========================================
+export enum PlayerStateType {
+    GROUNDED,
+    AIRBORNE,
+    SWIMMING,
+    AT_WHEEL,
+}
+
+interface PlayerStateContext {
+    player: Player;
+    input: InputManager;
+    delta: number;
+    elapsed: number;
+}
+
+abstract class PlayerState {
+    abstract type: PlayerStateType;
+    abstract enter(context: PlayerStateContext): void;
+    abstract update(context: PlayerStateContext): PlayerStateType | null;
+    abstract exit(context: PlayerStateContext): void;
+}
+
+// ===========================================
+// GROUNDED STATE
+// ===========================================
+class GroundedState extends PlayerState {
+    type = PlayerStateType.GROUNDED;
+
+    enter(_ctx: PlayerStateContext): void { }
+    exit(_ctx: PlayerStateContext): void { }
+
+    update(ctx: PlayerStateContext): PlayerStateType | null {
+        const { player, input, delta: _delta, elapsed } = ctx;
+        const keys = input.getKeys();
+
+        // Check if we should transition to swimming
+        const waterHeight = getWaveHeight(player.position.x, player.position.z, elapsed);
+        if (player.position.y < waterHeight - 0.3) {
+            return PlayerStateType.SWIMMING;
+        }
+
+        // Movement
+        const moveDir = player.getMoveDirection(input);
+        const speed = keys.sprint ? PLAYER.WALK_SPEED * PLAYER.SPRINT_MULTIPLIER : PLAYER.WALK_SPEED;
+
+        player.velocity.x = moveDir.x * speed;
+        player.velocity.z = moveDir.z * speed;
+
+        // Jump
+        if (keys.jump) {
+            player.velocity.y = PLAYER.JUMP_FORCE;
+            return PlayerStateType.AIRBORNE;
+        }
+
+        // Ground snap
+        const groundHeight = player.getGroundHeight();
+        if (player.position.y > groundHeight + PLAYER.GROUND_SNAP_DISTANCE) {
+            // We're above ground, start falling
+            return PlayerStateType.AIRBORNE;
+        }
+
+        // Snap to ground
+        player.position.y = groundHeight;
+        player.velocity.y = 0;
+
+        return null;
+    }
+}
+
+// ===========================================
+// AIRBORNE STATE
+// ===========================================
+class AirborneState extends PlayerState {
+    type = PlayerStateType.AIRBORNE;
+
+    enter(_ctx: PlayerStateContext): void { }
+    exit(_ctx: PlayerStateContext): void { }
+
+    update(ctx: PlayerStateContext): PlayerStateType | null {
+        const { player, input, delta, elapsed } = ctx;
+
+        // Check swimming
+        const waterHeight = getWaveHeight(player.position.x, player.position.z, elapsed);
+        if (player.position.y < waterHeight - 0.3) {
+            return PlayerStateType.SWIMMING;
+        }
+
+        // Air control (limited)
+        const moveDir = player.getMoveDirection(input);
+        player.velocity.x += moveDir.x * PLAYER.AIR_CONTROL * delta * 60;
+        player.velocity.z += moveDir.z * PLAYER.AIR_CONTROL * delta * 60;
+
+        // Apply air friction
+        player.velocity.x *= PLAYER.AIR_FRICTION;
+        player.velocity.z *= PLAYER.AIR_FRICTION;
+
+        // Gravity
+        player.velocity.y += PLAYER.GRAVITY * delta;
+
+        // Check ground collision
+        const groundHeight = player.getGroundHeight();
+        if (player.velocity.y < 0 && player.position.y <= groundHeight + 0.1) {
+            player.position.y = groundHeight;
+            player.velocity.y = 0;
+            return PlayerStateType.GROUNDED;
+        }
+
+        return null;
+    }
+}
+
+// ===========================================
+// SWIMMING STATE
+// ===========================================
+class SwimmingState extends PlayerState {
+    type = PlayerStateType.SWIMMING;
+
+    enter(ctx: PlayerStateContext): void {
+        ctx.player.eyeHeight = PLAYER.SWIM_EYE_HEIGHT;
+    }
+
+    exit(ctx: PlayerStateContext): void {
+        ctx.player.eyeHeight = PLAYER.EYE_HEIGHT;
+    }
+
+    update(ctx: PlayerStateContext): PlayerStateType | null {
+        const { player, input, delta, elapsed } = ctx;
+        const keys = input.getKeys();
+
+        const waterHeight = getWaveHeight(player.position.x, player.position.z, elapsed);
+        const groundHeight = player.getGroundHeight();
+
+        // Check if we're touching ground while in water
+        if (groundHeight > waterHeight - 0.5 && player.position.y <= groundHeight + 1) {
+            // We've reached land - snap to ground
+            player.position.y = groundHeight;
+            player.velocity.y = 0;
+            return PlayerStateType.GROUNDED;
+        }
+
+        // Check if we've left the water by jumping/swimming up
+        if (player.position.y > waterHeight + 0.3) {
+            if (groundHeight > player.position.y - 1) {
+                // Ground is close, snap to it
+                player.position.y = groundHeight;
+                return PlayerStateType.GROUNDED;
+            }
+            return PlayerStateType.AIRBORNE;
+        }
+
+        // Swimming movement
+        const moveDir = player.getMoveDirection(input);
+        const swimSpeed = PLAYER.SWIM_SPEED;
+
+        player.velocity.x = moveDir.x * swimSpeed;
+        player.velocity.z = moveDir.z * swimSpeed;
+
+        // Vertical movement
+        if (keys.jump) {
+            player.velocity.y = swimSpeed * 0.5;
+        } else {
+            player.velocity.y = Math.max(player.velocity.y - 5 * delta, -2);
+        }
+
+        // Water drag
+        player.velocity.x *= 0.95;
+        player.velocity.z *= 0.95;
+
+        // Stay near water surface
+        const targetY = waterHeight - 0.5;
+        player.position.y += (targetY - player.position.y) * 0.1;
+
+        return null;
+    }
+}
+
+// ===========================================
+// AT WHEEL STATE (controlling boat)
+// ===========================================
+class AtWheelState extends PlayerState {
+    type = PlayerStateType.AT_WHEEL;
+
+    enter(ctx: PlayerStateContext): void {
+        // Lock player to wheel position
+        ctx.player.velocity.set(0, 0, 0);
+    }
+
+    exit(_ctx: PlayerStateContext): void { }
+
+    update(ctx: PlayerStateContext): PlayerStateType | null {
+        const { player: _player, input } = ctx;
+
+        // Exit wheel on interact
+        if (input.wasJustPressed('interact')) {
+            return PlayerStateType.GROUNDED;
+        }
+
+        // Wheel controls handled by Boat entity
+
+        return null;
+    }
+}
+
+// ===========================================
+// PLAYER CLASS
+// ===========================================
+export class Player {
+    // Position and velocity
+    position: THREE.Vector3;
+    velocity: THREE.Vector3;
+    rotation: THREE.Euler;
+
+    // Camera
+    private camera: THREE.PerspectiveCamera;
+    private yaw: number = 0;
+    private pitch: number = 0;
+    eyeHeight: number = PLAYER.EYE_HEIGHT;
+
+    // State machine
+    private states: Map<PlayerStateType, PlayerState> = new Map();
+    private currentState: PlayerState;
+
+    // Physics
+    private characterController: RAPIER.KinematicCharacterController | null = null;
+    private rigidBody: RAPIER.RigidBody | null = null;
+    private _collider: RAPIER.Collider | null = null;
+
+    // Parent (for boat)
+    parent: THREE.Object3D | null = null;
+    localPosition: THREE.Vector3 = new THREE.Vector3();
+
+    constructor(camera: THREE.PerspectiveCamera, startPosition: THREE.Vector3) {
+        this.camera = camera;
+        this.position = startPosition.clone();
+        this.velocity = new THREE.Vector3();
+        this.rotation = new THREE.Euler();
+
+        // Initialize states
+        this.states.set(PlayerStateType.GROUNDED, new GroundedState());
+        this.states.set(PlayerStateType.AIRBORNE, new AirborneState());
+        this.states.set(PlayerStateType.SWIMMING, new SwimmingState());
+        this.states.set(PlayerStateType.AT_WHEEL, new AtWheelState());
+
+        this.currentState = this.states.get(PlayerStateType.GROUNDED)!;
+    }
+
+    async initPhysics(physics: PhysicsWorld): Promise<void> {
+        // Create kinematic body for character controller
+        this.rigidBody = physics.createKinematicBody(this.position);
+
+        // Add capsule collider
+        const halfHeight = (PLAYER.CAPSULE_HEIGHT - PLAYER.CAPSULE_RADIUS * 2) / 2;
+        this._collider = physics.addCapsuleCollider(this.rigidBody, halfHeight, PLAYER.CAPSULE_RADIUS);
+
+        // Create character controller
+        this.characterController = physics.createCharacterController(0.01);
+        this.characterController.setSlideEnabled(true);
+        this.characterController.setMaxSlopeClimbAngle(45 * Math.PI / 180);
+        this.characterController.setMinSlopeSlideAngle(30 * Math.PI / 180);
+        this.characterController.enableAutostep(0.3, 0.2, true);
+        this.characterController.enableSnapToGround(PLAYER.GROUND_SNAP_DISTANCE);
+    }
+
+    update(delta: number, elapsed: number, input: InputManager): void {
+        // Update camera rotation from mouse
+        this.updateCameraRotation(input);
+
+        // State machine update
+        const context: PlayerStateContext = {
+            player: this,
+            input,
+            delta,
+            elapsed,
+        };
+
+        // Enter state on first frame
+        const newState = this.currentState.update(context);
+
+        if (newState !== null) {
+            this.transitionTo(newState, context);
+        }
+
+        // Apply velocity
+        if (this.parent) {
+            // Local movement on parent
+            this.localPosition.x += this.velocity.x * delta;
+            this.localPosition.z += this.velocity.z * delta;
+            this.localPosition.y += this.velocity.y * delta;
+
+            // World position from parent
+            this.position.copy(this.localPosition);
+            this.position.applyMatrix4(this.parent.matrixWorld);
+        } else {
+            // World movement
+            this.position.x += this.velocity.x * delta;
+            this.position.z += this.velocity.z * delta;
+            this.position.y += this.velocity.y * delta;
+        }
+
+        // Update camera position
+        this.camera.position.copy(this.position);
+        this.camera.position.y += this.eyeHeight;
+    }
+
+    private transitionTo(stateType: PlayerStateType, context: PlayerStateContext): void {
+        const newState = this.states.get(stateType);
+        if (!newState) return;
+
+        this.currentState.exit(context);
+        this.currentState = newState;
+        this.currentState.enter(context);
+    }
+
+    private updateCameraRotation(input: InputManager): void {
+        const mouse = input.getMouseDelta();
+
+        this.yaw -= mouse.x * PLAYER.MOUSE_SENSITIVITY;
+        this.pitch -= mouse.y * PLAYER.MOUSE_SENSITIVITY;
+
+        // Clamp pitch
+        this.pitch = Math.max(-PLAYER.PITCH_LIMIT, Math.min(PLAYER.PITCH_LIMIT, this.pitch));
+
+        // Apply rotation
+        this.camera.rotation.order = 'YXZ';
+        this.camera.rotation.y = this.yaw;
+        this.camera.rotation.x = this.pitch;
+    }
+
+    getMoveDirection(input: InputManager): THREE.Vector3 {
+        const keys = input.getKeys();
+        const dir = new THREE.Vector3();
+
+        if (keys.forward) dir.z -= 1;
+        if (keys.backward) dir.z += 1;
+        if (keys.left) dir.x -= 1;
+        if (keys.right) dir.x += 1;
+
+        if (dir.length() > 0) {
+            dir.normalize();
+            // Rotate by camera yaw
+            dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+        }
+
+        return dir;
+    }
+
+    getGroundHeight(): number {
+        return getHeightAt(this.position.x, this.position.z);
+    }
+
+    getCurrentStateType(): PlayerStateType {
+        return this.currentState.type;
+    }
+
+    // Boarding/dismounting boat
+    boardBoat(boatMesh: THREE.Object3D, localPos: THREE.Vector3): void {
+        this.parent = boatMesh;
+        this.localPosition.copy(localPos);
+    }
+
+    dismountBoat(): void {
+        this.parent = null;
+    }
+
+    enterWheel(): void {
+        const context: PlayerStateContext = {
+            player: this,
+            input: null!,
+            delta: 0,
+            elapsed: 0,
+        };
+        this.transitionTo(PlayerStateType.AT_WHEEL, context);
+    }
+
+    exitWheel(): void {
+        const context: PlayerStateContext = {
+            player: this,
+            input: null!,
+            delta: 0,
+            elapsed: 0,
+        };
+        this.transitionTo(PlayerStateType.GROUNDED, context);
+    }
+}

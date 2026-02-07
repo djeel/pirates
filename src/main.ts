@@ -46,17 +46,17 @@ async function main(): Promise<void> {
     console.log('☀️ Creating environment...');
     const environment = createEnvironment(scene);
 
-    // Create boat first (spawn point) - near starting island
+    // Create boat first - spawn in OPEN OCEAN (negative Z, away from islands)
     console.log('⛵ Creating boat...');
-    const boatSpawnPos = new THREE.Vector3(10, 1.0, 20); // Close to origin
+    const boatSpawnPos = new THREE.Vector3(-100, 0.5, -100); // Open ocean, away from islands
     const boat = new Boat();
     await boat.initPhysics(physics, boatSpawnPos);
     scene.add(boat.mesh);
 
-    // Spawn player ON the boat deck - use mesh position after physics init
+    // Spawn player ON the boat deck
     console.log('🏃 Creating player...');
     const boatPos = boat.mesh.position.clone();
-    const playerSpawnPos = new THREE.Vector3(boatPos.x, boatPos.y + 2.5, boatPos.z);
+    const playerSpawnPos = new THREE.Vector3(boatPos.x, boatPos.y + 2.0, boatPos.z);
     const player = new Player(camera, playerSpawnPos);
     await player.initPhysics(physics);
 
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
         ocean.position.z = Math.floor(camera.position.z / 100) * 100;
 
         // Update environment
-        environment.update(elapsed);
+        environment.update(elapsed, camera);
 
         // Update player
         player.update(delta, elapsed, input);

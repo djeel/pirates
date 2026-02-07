@@ -20,8 +20,6 @@ interface BuoyancyPoint {
 // ===========================================
 export class Boat {
     mesh: THREE.Group;
-    velocity: THREE.Vector3 = new THREE.Vector3();
-    angularVelocity: number = 0;
 
     // Sail state
     sailAmount: number = 0; // 0 = lowered, 1 = fully raised
@@ -46,11 +44,11 @@ export class Boat {
         const halfW = BOAT.WIDTH / 2;
 
         this.buoyancyPoints = [
-            { localPos: new THREE.Vector3(-halfW, 0, -halfL), force: 1 },
-            { localPos: new THREE.Vector3(halfW, 0, -halfL), force: 1 },
-            { localPos: new THREE.Vector3(-halfW, 0, halfL), force: 1 },
-            { localPos: new THREE.Vector3(halfW, 0, halfL), force: 1 },
-            { localPos: new THREE.Vector3(0, 0, 0), force: 2 }, // Center, more force
+            { localPos: new THREE.Vector3(-halfW, 0.2, -halfL), force: 2 },
+            { localPos: new THREE.Vector3(halfW, 0.2, -halfL), force: 2 },
+            { localPos: new THREE.Vector3(-halfW, 0.2, halfL), force: 2 },
+            { localPos: new THREE.Vector3(halfW, 0.2, halfL), force: 2 },
+            { localPos: new THREE.Vector3(0, 0.1, 0), force: 4 }, // Center, more force
         ];
 
         this.buildMesh();
@@ -97,21 +95,21 @@ export class Boat {
         this.mesh.add(deck);
 
         // Mast
-        const mastGeo = new THREE.CylinderGeometry(0.1, 0.15, 8, 8);
+        const mastGeo = new THREE.CylinderGeometry(0.15, 0.25, 16, 8);
         const mast = new THREE.Mesh(mastGeo, woodMat);
-        mast.position.set(0, 5, 0);
+        mast.position.set(0, 8, 0); // Center at y=8, so it goes from 0 to 16
         mast.castShadow = true;
         this.mesh.add(mast);
 
         // Sail
-        const sailGeo = new THREE.PlaneGeometry(3, 5);
+        const sailGeo = new THREE.PlaneGeometry(8, 12);
         const sailMat = new THREE.MeshStandardMaterial({
             color: 0xf5f5dc,
             side: THREE.DoubleSide,
             roughness: 0.9,
         });
         this.sail = new THREE.Mesh(sailGeo, sailMat);
-        this.sail.position.set(0, 5, 0);
+        this.sail.position.set(0, 10, 0);
         this.sail.rotation.y = Math.PI / 2;
         this.sail.castShadow = true;
         this.mesh.add(this.sail);
@@ -161,13 +159,14 @@ export class Boat {
     async initPhysics(physics: PhysicsWorld, position: THREE.Vector3): Promise<void> {
         // Create dynamic body for the boat
         this.rigidBody = physics.createDynamicBody(position);
-        this.rigidBody.setLinearDamping(0.5);
-        this.rigidBody.setAngularDamping(0.8);
+        this.rigidBody.setLinearDamping(0.3); // Reduced from 0.5
+        this.rigidBody.setAngularDamping(0.1); // significantly reduced from 0.8 for easier pivoting
 
-        // Add hull collider
+        // Add hull collider with LOW friction and smaller height (0.4) to avoid "digging" into floor
         physics.addBoxCollider(
             this.rigidBody,
-            new THREE.Vector3(BOAT.WIDTH / 2, 0.6, BOAT.LENGTH / 2)
+            new THREE.Vector3(BOAT.WIDTH / 2, 0.4, BOAT.LENGTH / 2),
+            0.05 // Even lower friction
         );
 
         physics.register(this.mesh, this.rigidBody);
@@ -177,18 +176,19 @@ export class Boat {
     }
 
     update(delta: number, elapsed: number, isControlled: boolean): void {
+        if (!this.rigidBody) return;
+
         // Update buoyancy
         this.updateBuoyancy(elapsed, delta);
 
         // Update sail animation
         this.updateSail(delta);
 
-        // Update rudder
+        // Update parts
         if (this.rudder) {
             this.rudder.rotation.y = this.rudderAngle * Math.PI * 0.25;
         }
 
-        // Update wheel animation
         if (this.wheel && isControlled) {
             this.wheel.rotation.z = this.rudderAngle * Math.PI * 0.3;
         }
@@ -197,21 +197,20 @@ export class Boat {
         if (isControlled && this.sailAmount > 0) {
             this.applySailingForces(delta);
         }
-
-        // Apply velocity to position (simplified, Rapier would handle this)
-        this.mesh.position.x += this.velocity.x * delta;
-        this.mesh.position.z += this.velocity.z * delta;
-        this.mesh.rotation.y += this.angularVelocity * delta;
-
-        // Deceleration
-        this.velocity.multiplyScalar(1 - BOAT.DECELERATION * delta * 0.1);
-        this.angularVelocity *= 0.95;
     }
 
     private updateBuoyancy(elapsed: number, delta: number): void {
+        if (!this.rigidBody) return;
+
         let totalForce = 0;
         let tiltX = 0;
         let tiltZ = 0;
+
+        // Get average water height at boat position
+        const avgWaterHeight = getWaveHeight(this.mesh.position.x, this.mesh.position.z, elapsed);
+
+        // Target height: deck well above water
+        const targetY = avgWaterHeight + 1.2;
 
         for (const point of this.buoyancyPoints) {
             // Transform local point to world
@@ -222,54 +221,94 @@ export class Boat {
             const submersion = waterHeight - worldPos.y;
 
             if (submersion > 0) {
-                const force = submersion * point.force * 15;
-                totalForce += force;
+                // Physical force proportional to submersion
+                // Mass is ~200, so we need several thousand units of force to lift
+                const force = submersion * point.force * 1000.0;
+                // Construct impulse vector (upward)
+                const impulse = { x: 0, y: force * delta, z: 0 };
+                // Apply impulse at world position of buoyancy point
+                this.rigidBody.applyImpulseAtPoint(
+                    impulse,
+                    { x: worldPos.x, y: worldPos.y, z: worldPos.z },
+                    true
+                );
 
-                // Calculate tilt based on point position
-                tiltX += point.localPos.x * force * 0.1;
-                tiltZ += point.localPos.z * force * 0.1;
+                totalForce += force;
             }
         }
 
-        // Apply buoyancy
-        const gravity = 9.81;
-        const netForce = totalForce - gravity;
-        this.mesh.position.y += netForce * delta * 0.1;
+        // Spring force to keep boat generally at water level if far away
+        const heightDiff = targetY - this.mesh.position.y;
+        if (Math.abs(heightDiff) > 0.01) {
+            const springForce = heightDiff * 2500.0;
+            this.rigidBody.applyImpulse({ x: 0, y: springForce * delta, z: 0 }, true);
+        }
 
-        // Apply tilt smoothly
-        const targetTiltX = -tiltX * 0.02;
-        const targetTiltZ = tiltZ * 0.02;
+        // Upright stabilization torque (gyroscope effect)
+        // This pulls the boat back to upright position (rotation X and Z -> 0)
+        const currentRotation = this.mesh.quaternion;
+        const uprightRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, this.mesh.rotation.y, 0));
+        const rotationDiff = uprightRotation.multiply(currentRotation.clone().invert());
 
-        this.mesh.rotation.x += (targetTiltX - this.mesh.rotation.x) * delta * 2;
-        this.mesh.rotation.z += (targetTiltZ - this.mesh.rotation.z) * delta * 2;
+        // Convert rotation diff to torque-like vector
+        const axis = new THREE.Vector3();
+        let angle = 2 * Math.acos(Math.max(-1, Math.min(1, rotationDiff.w)));
+        if (angle > Math.PI) angle -= 2 * Math.PI;
+
+        if (Math.abs(angle) > 0.01) {
+            axis.set(rotationDiff.x, rotationDiff.y, rotationDiff.z).normalize();
+            const stabilizationTorque = axis.multiplyScalar(angle * 100.0);
+            this.rigidBody.applyTorqueImpulse(
+                { x: stabilizationTorque.x * delta, y: 0, z: stabilizationTorque.z * delta }, // Only stabilize roll/pitch
+                true
+            );
+        }
+
+        // Add additional dampings while in water (increased to stabilize rocking)
+        if (this.mesh.position.y < avgWaterHeight + 1.5) {
+            this.rigidBody.setLinearDamping(1.5);
+            this.rigidBody.setAngularDamping(1.5); // Increased from 0.2 to stabilize
+        } else {
+            this.rigidBody.setLinearDamping(0.3);
+            this.rigidBody.setAngularDamping(0.5); // Increased from 0.1
+        }
     }
+
+    // lastY removed as it's handled by physics now
+
 
     private updateSail(_delta: number): void {
         if (!this.sail) return;
 
         // Scale sail based on sail amount
         this.sail.scale.y = 0.1 + this.sailAmount * 0.9;
-        this.sail.position.y = 3 + this.sailAmount * 2;
+        this.sail.position.y = 4 + this.sailAmount * 6;
     }
 
     private applySailingForces(delta: number): void {
+        if (!this.rigidBody) return;
+
         // Forward direction
         const forward = new THREE.Vector3(0, 0, 1);
         forward.applyQuaternion(this.mesh.quaternion);
 
-        // Apply thrust based on sail
-        const thrust = this.sailAmount * BOAT.MAX_SPEED * BOAT.ACCELERATION * delta;
-        this.velocity.x += forward.x * thrust;
-        this.velocity.z += forward.z * thrust;
+        // Apply thrust
+        const thrustIntensity = this.sailAmount * BOAT.MAX_SPEED * 30.0;
+        this.rigidBody.applyImpulse(
+            { x: forward.x * thrustIntensity * delta, y: 0, z: forward.z * thrustIntensity * delta },
+            true
+        );
 
-        // Apply steering
-        this.angularVelocity += this.rudderAngle * BOAT.TURN_SPEED * delta;
+        // Apply steering torque - massive boost at low speeds to help escape being stuck
+        const linVel = this.rigidBody.linvel();
+        const currentSpeed = Math.sqrt(linVel.x * linVel.x + linVel.z * linVel.z);
+        const lowSpeedBoost = Math.max(1.0, 3.0 - currentSpeed / 2.0); // Boost up to 3x when slow
 
-        // Cap speed
-        const speed = Math.sqrt(this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z);
-        if (speed > BOAT.MAX_SPEED * this.sailAmount) {
-            this.velocity.normalize().multiplyScalar(BOAT.MAX_SPEED * this.sailAmount);
-        }
+        const torqueIntensity = -this.rudderAngle * BOAT.TURN_SPEED * 350.0 * lowSpeedBoost; // Inverted sign to fix controls
+        this.rigidBody.applyTorqueImpulse(
+            { x: 0, y: torqueIntensity * delta, z: 0 },
+            true
+        );
     }
 
     // Controls

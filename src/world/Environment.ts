@@ -3,10 +3,7 @@
  * Inspired by threex.daynight patterns
  */
 import * as THREE from 'three';
-
-// Day cycle speed: 1.0 = 1 real second = 1 game minute
-// 10.0 = 10x faster (full 24h cycle in ~2.4 real minutes)
-const DAY_CYCLE_SPEED = 3.0;
+import { ENVIRONMENT, RENDER } from '../config/constants';
 
 export interface EnvironmentData {
     skybox: THREE.Mesh;
@@ -15,7 +12,7 @@ export interface EnvironmentData {
     sunMesh: THREE.Mesh;
     moonMesh: THREE.Mesh;
     ambient: THREE.AmbientLight;
-    update: (elapsed: number) => void;
+    update: (elapsed: number, camera: THREE.Camera) => void;
     getTimeOfDay: () => number;
 }
 
@@ -38,6 +35,9 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
             bottomColor: { value: new THREE.Color(0xffffff) },
             offset: { value: 400 },
             exponent: { value: 0.6 },
+            uTime: { value: 0.0 },
+            uSmoothDay: { value: 1.0 },
+            uTwilightFactor: { value: 0.0 },
         },
         vertexShader: `
             varying vec3 vWorldPosition;
@@ -52,11 +52,72 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
             uniform vec3 bottomColor;
             uniform float offset;
             uniform float exponent;
+            uniform float uTime;
+            uniform float uSmoothDay;
+            uniform float uTwilightFactor;
             varying vec3 vWorldPosition;
             
+            // Simple hash for noise
+            float hash(vec2 p) {
+                p = fract(p * vec2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return fract(p.x * p.y);
+            }
+            
+            // 2D Noise
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                float a = hash(i);
+                float b = hash(i + vec2(1.0, 0.0));
+                float c = hash(i + vec2(0.0, 1.0));
+                float d = hash(i + vec2(1.0, 1.0));
+                vec2 u = f * f * (3.0 - 2.0 * f);
+                return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+            }
+            
+            // FBM for fluffy clouds
+            float fbm(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                for (int i = 0; i < 5; i++) {
+                    v += a * noise(p);
+                    p *= 2.0;
+                    a *= 0.5;
+                }
+                return v;
+            }
+            
             void main() {
+                vec3 dir = normalize(vWorldPosition);
                 float h = normalize(vWorldPosition + offset).y;
-                gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(h, exponent), 0.0)), 1.0);
+                vec3 skyColor = mix(bottomColor, topColor, max(pow(h, exponent), 0.0));
+                
+                // Cloud logic
+                if (dir.y > 0.0) {
+                    vec2 skyUV = dir.xz / (dir.y + 0.3); // Project to "flat" sky plane
+                    float cloudTime = uTime * 0.04;
+                    float n = fbm(skyUV * 0.4 + cloudTime * 0.15);
+                    
+                    // Cloud density and shaping
+                    float cloudMask = smoothstep(0.45, 0.75, n);
+                    cloudMask *= smoothstep(0.0, 0.2, dir.y); // Fade near horizon
+                    
+                    // Cloud coloring - react to day/sunset/night
+                    vec3 dayCloud = vec3(1.0, 1.0, 1.0);
+                    vec3 sunsetCloud = vec3(1.0, 0.5, 0.3); // Orange glow
+                    vec3 nightCloud = vec3(0.05, 0.05, 0.1); // Dark blue-black
+                    
+                    vec3 cloudBaseColor = mix(nightCloud, dayCloud, uSmoothDay);
+                    cloudBaseColor = mix(cloudBaseColor, sunsetCloud, uTwilightFactor);
+                    
+                    // Clouds are dark in the center, light on edges (simulated depth)
+                    vec3 finalCloudColor = mix(cloudBaseColor * 0.8, cloudBaseColor, n);
+                    
+                    skyColor = mix(skyColor, finalCloudColor, cloudMask * 0.7);
+                }
+                
+                gl_FragColor = vec4(skyColor, 1.0);
             }
         `,
         side: THREE.BackSide,
@@ -149,15 +210,24 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
     // Sun directional light
     const sun = new THREE.DirectionalLight(0xffffcc, 1.5);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 800;
-    sun.shadow.camera.left = -200;
-    sun.shadow.camera.right = 200;
-    sun.shadow.camera.top = 200;
-    sun.shadow.camera.bottom = -200;
+    sun.shadow.mapSize.width = RENDER.SHADOW_MAP_SIZE;
+    sun.shadow.mapSize.height = RENDER.SHADOW_MAP_SIZE;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = RENDER.SHADOW_DISTANCE * 4;
+
+    // Tighter frustum for much higher resolution shadow mapping near player
+    const sDist = RENDER.SHADOW_DISTANCE;
+    sun.shadow.camera.left = -sDist;
+    sun.shadow.camera.right = sDist;
+    sun.shadow.camera.top = sDist;
+    sun.shadow.camera.bottom = -sDist;
+
+    // Smooth shadows
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.05;
+
     scene.add(sun);
+    scene.add(sun.target); // Need to add target to scene to move it
 
     // =========================================
     // MOON
@@ -181,10 +251,10 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
     // =========================================
     let sunAngle = -Math.PI / 6; // Start at sunrise
 
-    const update = (elapsed: number) => {
+    const update = (elapsed: number, playerCamera: THREE.Camera) => {
         // Calculate sun angle (2*PI = full day)
         // Add offset to start at 10:00 AM (morning sun)
-        const dayDuration = 144 / DAY_CYCLE_SPEED; // Full day in seconds
+        const dayDuration = ENVIRONMENT.DAY_CYCLE_DURATION;
         const startOffset = dayDuration * (10 / 24); // Start at 10 AM
         sunAngle = ((elapsed + startOffset) / dayDuration) * Math.PI * 2 - Math.PI / 2;
 
@@ -199,27 +269,30 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
         // Twilight factor: high during sunrise/sunset
         const twilightFactor = Math.max(0, 1 - Math.abs(sinAngle) * 3) * (sinAngle > -0.3 ? 1 : 0);
 
-        // ---- SUN POSITION ----
+        // ---- SUN POSITION & SHADOW FOLLOW ----
         const sunDist = 400;
-        sunMesh.position.set(cosAngle * sunDist * 0.3, sinAngle * sunDist, cosAngle * sunDist);
-        sun.position.copy(sunMesh.position);
-        sun.target.position.set(0, 0, 0);
+        const sunDir = new THREE.Vector3(cosAngle * 0.3, sinAngle, cosAngle).normalize();
 
-        // ---- MOON POSITION (opposite to sun) ----
-        moonMesh.position.set(-cosAngle * sunDist * 0.3, -sinAngle * sunDist, -cosAngle * sunDist);
+        sunMesh.position.copy(sunDir).multiplyScalar(sunDist);
+
+        // Position sun light relative to player for shadows
+        sun.position.copy(playerCamera.position).add(sunDir.clone().multiplyScalar(RENDER.SHADOW_DISTANCE * 2));
+        sun.target.position.copy(playerCamera.position);
+
+        moonMesh.position.copy(sunDir).multiplyScalar(-sunDist);
         moonMesh.visible = sinAngle < 0.1;
 
         // ---- SKY COLORS (smooth interpolation) ----
         const topColor = skyMat.uniforms.topColor.value as THREE.Color;
         const bottomColor = skyMat.uniforms.bottomColor.value as THREE.Color;
 
-        // Caribbean Day colors - bright tropical blue
-        const dayTopR = 0.15, dayTopG = 0.55, dayTopB = 0.95;   // Vivid sky blue
-        const dayBotR = 0.55, dayBotG = 0.85, dayBotB = 0.95;   // Light turquoise horizon
+        // Caribbean Day colors - More Cyan/Turquoise
+        const dayTopR = 0.05, dayTopG = 0.65, dayTopB = 0.95;   // Bright Cyan-Blue
+        const dayBotR = 0.35, dayBotG = 0.95, dayBotB = 1.0;    // Pure Cyan horizon
 
-        // Caribbean Twilight colors - vibrant sunset
-        const twilightTopR = 0.6, twilightTopG = 0.3, twilightTopB = 0.6;    // Purple-pink
-        const twilightBotR = 1.0, twilightBotG = 0.5, twilightBotB = 0.25;   // Orange-gold
+        // Caribbean Twilight colors - Vibrant Orange sunset
+        const twilightTopR = 0.5, twilightTopG = 0.2, twilightTopB = 0.6;    // Deep Purple
+        const twilightBotR = 1.0, twilightBotG = 0.4, twilightBotB = 0.0;    // Intense Orange-Red
 
         // Night colors - deep tropical night
         const nightTopR = 0.02, nightTopG = 0.03, nightTopB = 0.12;
@@ -240,6 +313,11 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
         // ---- SUN LIGHT (continuous) ----
         sun.intensity = Math.max(0, smoothDay * 1.5);
 
+        // ---- UPDATE SKY UNIFORMS FOR CLOUDS ----
+        skyMat.uniforms.uTime.value = elapsed;
+        skyMat.uniforms.uSmoothDay.value = smoothDay;
+        skyMat.uniforms.uTwilightFactor.value = twilightFactor;
+
         // Sun color: white at noon, orange at horizon
         const sunWarmth = Math.max(0, twilightFactor);
         sun.color.setRGB(
@@ -251,14 +329,19 @@ export function createEnvironment(scene: THREE.Scene): EnvironmentData {
         // Sun mesh color
         sunMat.color.setRGB(
             1.0,
-            0.9 - sunWarmth * 0.5,
-            0.7 - sunWarmth * 0.4
+            0.8 - sunWarmth * 0.6,
+            0.5 - sunWarmth * 0.5
         );
 
         // Sun visibility and shadows
-        const sunVisible = sinAngle > -0.15;
-        sunMesh.visible = sunVisible;
-        sun.castShadow = sunVisible && smoothDay > 0.2; // Disable shadows at night
+        const sunAboveHorizon = sinAngle > 0.05;
+        sunMesh.visible = sunAboveHorizon || sinAngle > -0.15;
+        sun.castShadow = sunAboveHorizon && smoothDay > 0.1;
+
+        // Disable shadows at night or very low angles to avoid long-shadow artifacts
+        if (!sun.castShadow) {
+            sun.intensity = 0;
+        }
 
         // ---- STARS (fade in/out smoothly) ----
         const starIntensity = Math.max(0, 1 - smoothDay * 1.5);

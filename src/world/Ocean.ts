@@ -112,7 +112,7 @@ void main() {
     // Subsurface scattering approximation
     float sss = pow(max(dot(viewDir, -uSunDirection), 0.0), 4.0);
     sss *= max(vElevation, 0.0) * 0.5;
-    reflectedColor += vec3(0.0, 0.3, 0.4) * sss;
+    reflectedColor += vec3(0.0, 0.5, 0.6) * sss; // More Cyan subsurface scatter
     
     // Foam on wave crests
     float foam = smoothstep(0.35, 0.6, vElevation);

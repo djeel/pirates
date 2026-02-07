@@ -234,6 +234,7 @@ export class Player {
     private currentState: PlayerState;
 
     // Physics
+    private physics: PhysicsWorld | null = null;
     private characterController: RAPIER.KinematicCharacterController | null = null;
     private rigidBody: RAPIER.RigidBody | null = null;
     private _collider: RAPIER.Collider | null = null;
@@ -258,6 +259,7 @@ export class Player {
     }
 
     async initPhysics(physics: PhysicsWorld): Promise<void> {
+        this.physics = physics;
         // Create kinematic body for character controller
         this.rigidBody = physics.createKinematicBody(this.position);
 
@@ -358,7 +360,23 @@ export class Player {
     }
 
     getGroundHeight(): number {
-        return getHeightAt(this.position.x, this.position.z);
+        const terrainHeight = getHeightAt(this.position.x, this.position.z);
+
+        // Raycast down to find other physical grounds (like boat deck)
+        if (this.physics) {
+            const rayOrigin = this.position.clone();
+            rayOrigin.y += 0.5; // Start slightly above current pos
+            const rayDir = new THREE.Vector3(0, -1, 0);
+            const hit = this.physics.raycast(rayOrigin, rayDir, 5.0);
+
+            if (hit) {
+                const hitPointY = rayOrigin.y - hit.toi;
+                // Return the highest of terrain or physical object
+                return Math.max(terrainHeight, hitPointY);
+            }
+        }
+
+        return terrainHeight;
     }
 
     getCurrentStateType(): PlayerStateType {

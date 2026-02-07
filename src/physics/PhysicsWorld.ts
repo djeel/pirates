@@ -66,21 +66,29 @@ export class PhysicsWorld {
     addCapsuleCollider(
         body: RAPIER.RigidBody,
         halfHeight: number,
-        radius: number
+        radius: number,
+        friction: number = 0.5,
+        restitution: number = 0.0
     ): RAPIER.Collider {
-        const colliderDesc = RAPIER.ColliderDesc.capsule(halfHeight, radius);
+        const colliderDesc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
+            .setFriction(friction)
+            .setRestitution(restitution);
         return this.world.createCollider(colliderDesc, body);
     }
 
     addBoxCollider(
         body: RAPIER.RigidBody,
-        halfExtents: THREE.Vector3
+        halfExtents: THREE.Vector3,
+        friction: number = 0.5,
+        restitution: number = 0.0
     ): RAPIER.Collider {
         const colliderDesc = RAPIER.ColliderDesc.cuboid(
             halfExtents.x,
             halfExtents.y,
             halfExtents.z
-        );
+        )
+            .setFriction(friction)
+            .setRestitution(restitution);
         return this.world.createCollider(colliderDesc, body);
     }
 
@@ -88,7 +96,9 @@ export class PhysicsWorld {
         heights: Float32Array,
         nrows: number,
         ncols: number,
-        scale: THREE.Vector3
+        scale: THREE.Vector3,
+        friction: number = 0.5,
+        restitution: number = 0.0
     ): RAPIER.Collider {
         const bodyDesc = RAPIER.RigidBodyDesc.fixed();
         const body = this.world.createRigidBody(bodyDesc);
@@ -98,7 +108,9 @@ export class PhysicsWorld {
             ncols - 1,
             heights,
             { x: scale.x, y: scale.y, z: scale.z }
-        );
+        )
+            .setFriction(friction)
+            .setRestitution(restitution);
 
         return this.world.createCollider(colliderDesc, body);
     }

@@ -297,7 +297,7 @@ function generateVegetation(): THREE.Group {
             const z = island.z + Math.sin(angle) * dist;
             const h = getHeightAt(x, z);
 
-            if (h > 1.0 && h < 12.0) { // Wider height range
+            if (h > 1.0 && h < 18.0) { // Wider height range for taller trees
                 // Variety in palm types
                 const palmType = Math.floor(vegRng() * 3); // 0=tall, 1=medium, 2=short
                 const scaleVariation = palmType === 0 ? 1.2 : palmType === 1 ? 0.9 : 0.6;
@@ -305,7 +305,7 @@ function generateVegetation(): THREE.Group {
                 palmPositions.push({
                     pos: new THREE.Vector3(x, h - 0.1, z),
                     rot: vegRng() * Math.PI * 2,
-                    scale: (0.7 + vegRng() * 0.6) * scaleVariation,
+                    scale: (0.7 + vegRng() * 0.6) * scaleVariation * 3.0, // Multiplied by 3
                     biome,
                 });
             }

@@ -69,9 +69,9 @@ async function main(): Promise<void> {
         const oceanMat = ocean.material as THREE.ShaderMaterial;
         updateOceanMaterial(oceanMat, elapsed, camera);
 
-        // Make ocean follow camera
-        ocean.position.x = Math.floor(camera.position.x / 100) * 100;
-        ocean.position.z = Math.floor(camera.position.z / 100) * 100;
+        // Make ocean follow camera continuously to avoid snapping/blinking
+        ocean.position.x = camera.position.x;
+        ocean.position.z = camera.position.z;
 
         // Update environment
         environment.update(elapsed, camera);

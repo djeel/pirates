@@ -388,90 +388,109 @@ function generateVegetation(): THREE.Group {
 function createInstancedTrees(group: THREE.Group, positions: { pos: THREE.Vector3; rot: number; scale: number; biome: string }[]): void {
     if (positions.length === 0) return;
 
-    // Create several trunk geometries with different bends for variety
-    const createTrunkGeo = (bendStrength: number) => {
-        const geo = new THREE.CylinderGeometry(0.08, 0.16, 4, 6);
-        const positions = geo.attributes.position;
-        for (let i = 0; i < positions.count; i++) {
-            const y = positions.getY(i);
-            const bendAmount = Math.pow(y / 4, 2) * bendStrength;
-            positions.setX(i, positions.getX(i) + bendAmount);
-        }
-        geo.translate(0, 2, 0);
-        geo.computeVertexNormals();
-        return geo;
-    };
+    const colors = BIOME_COLORS.tropical; // Default
 
-    // Pre-create trunk variations
-    const trunkGeos = [
-        createTrunkGeo(0.3),  // Slight bend
-        createTrunkGeo(0.6),  // Medium bend  
-        createTrunkGeo(0.9),  // Strong bend
-    ];
+    // Create trunk geometry
+    const trunkGeo = new THREE.CylinderGeometry(0.12, 0.2, 4, 6);
+    const trunkPosAttr = trunkGeo.attributes.position;
+    for (let i = 0; i < trunkPosAttr.count; i++) {
+        const y = trunkPosAttr.getY(i);
+        const bendAmount = Math.pow(y / 4, 2) * 0.6; // Moderate bend
+        trunkPosAttr.setX(i, trunkPosAttr.getX(i) + bendAmount);
+    }
+    trunkGeo.translate(0, 2, 0);
+    trunkGeo.computeVertexNormals();
 
-    // Create leaf geometry - elongated drooping leaf
+    // Trunk InstancedMesh
+    const trunkMat = new THREE.MeshStandardMaterial({
+        color: colors.trunk,
+        flatShading: true
+    });
+    const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length);
+    trunkMesh.castShadow = true;
+    trunkMesh.receiveShadow = true;
+
+    // Create leaf geometry
     const leafGeo = new THREE.PlaneGeometry(0.5, 2.8, 1, 4);
-    const leafPositions = leafGeo.attributes.position;
-    for (let i = 0; i < leafPositions.count; i++) {
-        const y = leafPositions.getY(i);
-        leafPositions.setZ(i, -Math.pow(Math.abs(y) / 1.4, 1.5) * 0.9);
+    const leafPosAttr = leafGeo.attributes.position;
+    for (let i = 0; i < leafPosAttr.count; i++) {
+        const y = leafPosAttr.getY(i);
+        leafPosAttr.setZ(i, -Math.pow(Math.abs(y) / 1.4, 1.5) * 0.9);
     }
     leafGeo.translate(0, 1.4, 0);
     leafGeo.computeVertexNormals();
 
+    // Pre-calculate total leaves
+    let totalLeaves = 0;
+    positions.forEach(data => {
+        const baseLeafCount = data.scale > 3.0 ? 10 : data.scale > 2.0 ? 8 : 6; // Adjusted for x3 scale
+        totalLeaves += baseLeafCount + 1; // avg variation
+    });
+
+    const leafMat = new THREE.MeshStandardMaterial({
+        color: colors.leaves,
+        flatShading: true,
+        side: THREE.DoubleSide
+    });
+    const leafMesh = new THREE.InstancedMesh(leafGeo, leafMat, totalLeaves * 1.5); // Buffer extra
+    leafMesh.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    const trunkColor = new THREE.Color();
+    const leafColor = new THREE.Color();
+    let leafIdx = 0;
+
     positions.forEach((data, idx) => {
-        const colors = BIOME_COLORS[data.biome as keyof typeof BIOME_COLORS] || BIOME_COLORS.tropical;
+        const biomeColors = BIOME_COLORS[data.biome as keyof typeof BIOME_COLORS] || BIOME_COLORS.tropical;
 
-        // Pick trunk variation based on index
-        const trunkVariation = idx % 3;
-        const selectedTrunkGeo = trunkGeos[trunkVariation];
+        // Trunks
+        dummy.position.copy(data.pos);
+        dummy.rotation.set(0, data.rot, 0);
+        dummy.scale.setScalar(data.scale);
+        dummy.updateMatrix();
+        trunkMesh.setMatrixAt(idx, dummy.matrix);
 
-        // Create trunk with slight color variation
-        const trunkColorVariation = 0.9 + (idx % 7) * 0.02;
-        const trunkMat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(colors.trunk).multiplyScalar(trunkColorVariation),
-            flatShading: true
-        });
-        const trunk = new THREE.Mesh(selectedTrunkGeo.clone(), trunkMat);
-        trunk.position.copy(data.pos);
-        trunk.rotation.y = data.rot;
-        trunk.scale.setScalar(data.scale);
-        trunk.castShadow = true;
-        group.add(trunk);
+        const trunkColVar = 0.9 + (idx % 7) * 0.02;
+        trunkMesh.setColorAt(idx, trunkColor.setHex(biomeColors.trunk).multiplyScalar(trunkColVar));
 
-        // Create palm fronds with variety (5-10 leaves based on tree size)
-        const baseLeafCount = data.scale > 1.0 ? 10 : data.scale > 0.7 ? 8 : 6;
+        // Leaves
+        const baseLeafCount = data.scale > 3.0 ? 10 : data.scale > 2.0 ? 8 : 6;
         const numLeaves = baseLeafCount + (idx % 3) - 1;
-
-        // Leaf color with slight variation
-        const leafColorVariation = 0.85 + (idx % 5) * 0.04;
-        const leafMat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(colors.leaves).multiplyScalar(leafColorVariation),
-            flatShading: true,
-            side: THREE.DoubleSide
-        });
-
-        // Droop angle varies by tree type
-        const droopAngle = 0.3 + (trunkVariation * 0.1);
+        const droopAngle = 0.3 + (idx % 3) * 0.1;
 
         for (let i = 0; i < numLeaves; i++) {
-            const leaf = new THREE.Mesh(leafGeo.clone(), leafMat);
-            leaf.position.copy(data.pos);
-            leaf.position.y += (3.6 + trunkVariation * 0.2) * data.scale;
-            leaf.position.x += (0.3 + trunkVariation * 0.15) * data.scale;
+            if (leafIdx >= leafMesh.count) break;
 
-            // Arrange leaves in a circle with slight randomization
             const leafAngle = (i / numLeaves) * Math.PI * 2 + data.rot + (idx % 5) * 0.1;
-            leaf.rotation.y = leafAngle;
-            leaf.rotation.z = Math.PI / 2 + droopAngle;
-
-            // Vary leaf size
             const leafScale = data.scale * (0.8 + (i % 4) * 0.1);
-            leaf.scale.setScalar(leafScale);
-            leaf.castShadow = true;
-            group.add(leaf);
+
+            // Offset leaf to top of trunk
+            const topPos = data.pos.clone();
+            topPos.y += 3.8 * data.scale; // Approx top of trunk
+            topPos.x += Math.cos(leafAngle) * 0.3 * data.scale;
+            topPos.z += Math.sin(leafAngle) * 0.3 * data.scale;
+
+            dummy.position.copy(topPos);
+            dummy.rotation.set(0, leafAngle, Math.PI / 2 + droopAngle);
+            dummy.scale.setScalar(leafScale);
+            dummy.updateMatrix();
+            leafMesh.setMatrixAt(leafIdx, dummy.matrix);
+
+            const leafColVar = 0.85 + (i % 5) * 0.04;
+            leafMesh.setColorAt(leafIdx, leafColor.setHex(biomeColors.leaves).multiplyScalar(leafColVar));
+
+            leafIdx++;
         }
     });
+
+    trunkMesh.instanceMatrix.needsUpdate = true;
+    if (trunkMesh.instanceColor) trunkMesh.instanceColor.needsUpdate = true;
+    leafMesh.count = leafIdx; // Trim to actual used
+    leafMesh.instanceMatrix.needsUpdate = true;
+    if (leafMesh.instanceColor) leafMesh.instanceColor.needsUpdate = true;
+
+    group.add(trunkMesh);
+    group.add(leafMesh);
 }
 
 function createInstancedBushes(group: THREE.Group, positions: { pos: THREE.Vector3; scale: THREE.Vector3; biome: string }[]): void {

@@ -60,10 +60,10 @@ export const BOAT = {
 
     // Movement
     MAX_SPEED: 35,
-    ACCELERATION: 4,
-    DECELERATION: 1,
+    ACCELERATION: 12,
+    DECELERATION: 2,
     REVERSE_SPEED: 3,
-    TURN_SPEED: 1.2,
+    TURN_SPEED: 6.2,
     RUDDER_RETURN_SPEED: 0.05,
 
     // Sailing
@@ -79,8 +79,8 @@ export const BOAT = {
 // OCEAN
 // ===========================================
 export const OCEAN = {
-    SIZE: 500,
-    SEGMENTS: 128,
+    SIZE: 2000, // Large enough to cover wide horizon
+    SEGMENTS: 256, // Higher resolution for smooth waves
     WAVE_HEIGHT: 0.8, // Slightly calmer Caribbean waters
     WAVE_SPEED: 0.8,
 
@@ -138,6 +138,6 @@ export const TERRAIN_COLORS = {
 // ENVIRONMENT
 // ===========================================
 export const ENVIRONMENT = {
-    DAY_CYCLE_DURATION: 120,  // seconds for full cycle (2 minutes)
+    DAY_CYCLE_DURATION: 420,  // seconds for full cycle (2 minutes)
     SUN_DISTANCE: 400,
 } as const;

@@ -59,12 +59,11 @@ canvas {
     position: relative;
 }
 
-.hud-compass-strip {
-    display: flex;
-    height: 100%;
-    width: 300%;
-    /* Multiple repetitions */
-    transition: transform 0.1s linear;
+display: flex;
+height: 100%;
+width: 300%;
+/* Multiple repetitions */
+/* transition: transform 0.1s linear; REMOVED to fix wrap jump */
 }
 
 .hud-compass-marker {

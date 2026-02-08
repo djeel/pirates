@@ -69,13 +69,14 @@ class GroundedState extends PlayerState {
 
         // Ground snap
         const groundHeight = player.getGroundHeight();
-        if (player.position.y > groundHeight + PLAYER.GROUND_SNAP_DISTANCE) {
+        const halfHeight = PLAYER.CAPSULE_HEIGHT / 2;
+        if (player.position.y > groundHeight + halfHeight + PLAYER.GROUND_SNAP_DISTANCE) {
             // We're above ground, start falling
             return PlayerStateType.AIRBORNE;
         }
 
-        // Snap to ground
-        player.position.y = groundHeight;
+        // Snap to ground (Center = Ground + HalfHeight)
+        player.position.y = groundHeight + (PLAYER.CAPSULE_HEIGHT / 2);
         player.velocity.y = 0;
 
         return null;
@@ -114,8 +115,9 @@ class AirborneState extends PlayerState {
 
         // Check ground collision
         const groundHeight = player.getGroundHeight();
-        if (player.velocity.y < 0 && player.position.y <= groundHeight + 0.1) {
-            player.position.y = groundHeight;
+        const halfHeight = PLAYER.CAPSULE_HEIGHT / 2;
+        if (player.velocity.y < 0 && player.position.y <= groundHeight + halfHeight + 0.1) {
+            player.position.y = groundHeight + halfHeight;
             player.velocity.y = 0;
             return PlayerStateType.GROUNDED;
         }
@@ -150,8 +152,8 @@ class SwimmingState extends PlayerState {
         const isNearGround = distToGround < 2.0;
 
         if (isShallow && isNearGround) {
-            // We've reached land - snap to ground
-            player.position.y = groundHeight;
+            // We've reached land - snap to ground (Center = Ground + HalfHeight)
+            player.position.y = groundHeight + (PLAYER.CAPSULE_HEIGHT / 2);
             player.velocity.y = 0;
             return PlayerStateType.GROUNDED;
         }
@@ -159,8 +161,10 @@ class SwimmingState extends PlayerState {
         // Check if we've left the water by jumping/swimming up
         if (player.position.y > waterHeight + 0.3) {
             // ONLY transition to grounded if we are actually near the ground
-            if (player.position.y <= groundHeight + 0.5) {
-                player.position.y = groundHeight;
+            // Center should be roughly at ground + halfHeight
+            const halfHeight = PLAYER.CAPSULE_HEIGHT / 2;
+            if (player.position.y <= groundHeight + halfHeight + 0.5) {
+                player.position.y = groundHeight + halfHeight;
                 return PlayerStateType.GROUNDED;
             }
             return PlayerStateType.AIRBORNE;
@@ -252,6 +256,10 @@ export class Player {
     private states: Map<PlayerStateType, PlayerState> = new Map();
     private currentState: PlayerState;
 
+    // Visuals
+    mesh: THREE.Group;
+    private isThirdPerson: boolean = false;
+
     // Physics
     private physics: PhysicsWorld | null = null;
     private characterController: RAPIER.KinematicCharacterController | null = null;
@@ -276,6 +284,32 @@ export class Player {
         this.states.set(PlayerStateType.AT_WHEEL, new AtWheelState());
 
         this.currentState = this.states.get(PlayerStateType.GROUNDED)!;
+
+        // Initialize mesh
+        this.mesh = new THREE.Group();
+        this.mesh.visible = false; // Start in First Person (invisible)
+
+        // Body Capsule
+        const bodyGeo = new THREE.CapsuleGeometry(PLAYER.CAPSULE_RADIUS, PLAYER.CAPSULE_HEIGHT - 2 * PLAYER.CAPSULE_RADIUS, 4, 8);
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x00aaff, roughness: 0.8 });
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        // body.position.y = 0; // Centered naturally
+        body.castShadow = true;
+        this.mesh.add(body);
+
+        // Eyes removed as requested
+        /*
+        const eyeGeo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+        const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+
+        const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+        leftEye.position.set(-0.15, PLAYER.EYE_HEIGHT, -0.2);
+        this.mesh.add(leftEye);
+
+        const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+        rightEye.position.set(0.15, PLAYER.EYE_HEIGHT, -0.2);
+        this.mesh.add(rightEye);
+        */
     }
 
     async initPhysics(physics: PhysicsWorld): Promise<void> {
@@ -398,15 +432,44 @@ export class Player {
         }
 
         // Update camera position & rotation (visuals)
-        const targetEyeHeight = this.currentState.type === PlayerStateType.SWIMMING
-            ? PLAYER.SWIM_EYE_HEIGHT
-            : (this.isCrouching ? PLAYER.EYE_HEIGHT * 0.5 : PLAYER.EYE_HEIGHT);
+        // Adjust for Physics Center vs Feet
+        const halfHeight = PLAYER.CAPSULE_HEIGHT / 2;
+        // Visual offset removed - physics is now correct
+        const eyeOffset = (this.isCrouching ? PLAYER.EYE_HEIGHT * 0.5 : PLAYER.EYE_HEIGHT) - halfHeight;
+        const swimOffset = PLAYER.SWIM_EYE_HEIGHT - halfHeight;
+
+        const targetOffset = this.currentState.type === PlayerStateType.SWIMMING
+            ? swimOffset : eyeOffset;
 
         // Smooth height transition
-        this.currentEyeHeight = THREE.MathUtils.lerp(this.currentEyeHeight, targetEyeHeight, delta * 15);
+        this.currentEyeHeight = THREE.MathUtils.lerp(this.currentEyeHeight, targetOffset, delta * 15);
 
-        this.camera.position.set(this.position.x, this.position.y + this.currentEyeHeight, this.position.z);
-        this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+        // Sync Mesh
+        this.mesh.position.copy(this.position);
+        this.mesh.rotation.set(0, this.yaw, 0);
+
+        // Toggle View
+        if (input.wasJustPressed('viewToggle')) {
+            this.isThirdPerson = !this.isThirdPerson;
+            this.mesh.visible = this.isThirdPerson;
+        }
+
+        if (this.isThirdPerson) {
+            // Third Person Camera
+            // Offset: Back 4 units, Up 2 units, rotated by yaw
+            const offset = new THREE.Vector3(0, 2, 4);
+            offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+
+            this.camera.position.copy(this.position).add(offset);
+
+            // Look slightly above player center
+            const lookTarget = this.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+            this.camera.lookAt(lookTarget);
+        } else {
+            // First Person Camera
+            this.camera.position.set(this.position.x, this.position.y + this.currentEyeHeight, this.position.z);
+            this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+        }
     }
 
     private transitionTo(stateType: PlayerStateType, context: PlayerStateContext): void {

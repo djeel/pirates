@@ -97,6 +97,7 @@ async function main(): Promise<void> {
     const playerSpawnPos = new THREE.Vector3(boatPos.x, boatPos.y + 2.0, boatPos.z);
     const player = new Player(camera, playerSpawnPos);
     await player.initPhysics(physics);
+    scene.add(player.mesh);
 
     // Physics loop
     engine.onFixedUpdate((fixedDelta) => {
@@ -241,7 +242,8 @@ async function main(): Promise<void> {
             camera,
             boatSpeed,
             boat.sailAmount,
-            canBoard || isControllingBoat // Shows prompt if near wheel OR already at it
+            canBoard || isControllingBoat, // Shows prompt if near wheel OR already at it
+            player.position
         );
     });
 

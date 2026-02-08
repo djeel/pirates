@@ -13,6 +13,7 @@ export interface InputState {
     map: boolean;
     escape: boolean;
     crouch: boolean;
+    viewToggle: boolean;
 }
 
 export interface MouseState {
@@ -42,6 +43,7 @@ export class InputManager {
             map: false,
             escape: false,
             crouch: false,
+            viewToggle: false,
         };
 
         this.mouse = {
@@ -119,6 +121,10 @@ export class InputManager {
             case 'ControlRight':
                 this.keys.crouch = pressed;
                 break;
+            case 'AltLeft':
+            case 'AltRight':
+                this.keys.viewToggle = pressed;
+                break;
         }
     }
 
@@ -166,6 +172,7 @@ export class InputManager {
             map: ['KeyM'],
             escape: ['Escape'],
             crouch: ['ControlLeft', 'ControlRight'],
+            viewToggle: ['AltLeft', 'AltRight'],
         };
         return keyMap[key] || [];
     }

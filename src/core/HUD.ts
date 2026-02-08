@@ -7,6 +7,7 @@ export class HUD {
     private speedIndicator: HTMLElement;
     private crosshair: HTMLElement;
     private interactPrompt: HTMLElement;
+    private coords: HTMLElement;
 
     constructor(parent: HTMLElement) {
         this.container = document.createElement('div');
@@ -62,7 +63,21 @@ export class HUD {
         this.interactPrompt = document.createElement('div');
         this.interactPrompt.className = 'hud-interact';
         this.interactPrompt.innerHTML = '<span class="key">E</span> Interact';
+        this.interactPrompt.innerHTML = '<span class="key">E</span> Interact';
         this.container.appendChild(this.interactPrompt);
+
+        // --- Debug Coordinates (Top Left) ---
+        this.coords = document.createElement('div');
+        this.coords.className = 'hud-coords';
+        this.coords.style.position = 'absolute';
+        this.coords.style.top = '10px';
+        this.coords.style.left = '10px';
+        this.coords.style.color = 'white';
+        this.coords.style.fontFamily = 'monospace';
+        this.coords.style.fontSize = '12px';
+        this.coords.style.pointerEvents = 'none';
+        this.coords.style.textShadow = '1px 1px 0 #000';
+        this.container.appendChild(this.coords);
 
         // Hide by default
         this.boatStatusVisible = false;
@@ -71,15 +86,18 @@ export class HUD {
 
     private boatStatusVisible: boolean = false;
 
-    update(camera: THREE.Camera, boatSpeed: number = 0, sailLevel: number = 0, canInteract: boolean = false): void {
+    update(camera: THREE.Camera, boatSpeed: number = 0, sailLevel: number = 0, canInteract: boolean = false, position?: THREE.Vector3): void {
         // --- Update Compass ---
         // Get camera yaw
         const forward = new THREE.Vector3(0, 0, -1);
         forward.applyQuaternion(camera.quaternion);
         const yaw = Math.atan2(forward.x, forward.z);
-        // Map yaw to strip position (-PI to PI -> 0 to 100%)
+        // Create infinite scroll effect:
+        // Strip has 3 sets of markers (0-33%, 33-66%, 66-100%).
+        // We map heading 0-360 to the middle set (33-66%).
         const degree = (yaw * 180 / Math.PI + 180) % 360;
-        const offset = (degree / 360) * 100;
+        const normalizedHeading = degree / 360; // 0 to 1
+        const offset = 33.333 + (normalizedHeading * 33.333);
         this.compassStrip.style.transform = `translateX(${-offset}%)`;
 
         // --- Update Boat Status ---
@@ -91,6 +109,11 @@ export class HUD {
             this.interactPrompt.classList.add('visible');
         } else {
             this.interactPrompt.classList.remove('visible');
+        }
+
+        // --- Update Coordinates ---
+        if (position) {
+            this.coords.innerText = `X: ${position.x.toFixed(1)}  Y: ${position.y.toFixed(1)}  Z: ${position.z.toFixed(1)}`;
         }
     }
 

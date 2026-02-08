@@ -141,6 +141,8 @@ func add_vertex_simple(px, pz, ph):
 	surface_tool.set_uv(Vector2(px, pz))
 	surface_tool.add_vertex(Vector3(px, ph, pz))
 
+const HEIGHT_SNAP = 0.1 # Real-time smoothing
+
 func get_height_at(px: float, pz: float) -> float:
 	var max_h = SEABED_LEVEL
 	for island in islands:
@@ -154,7 +156,7 @@ func get_height_at(px: float, pz: float) -> float:
 			h += noise.get_noise_2d(px, pz) * 2.5
 			if h > max_h: max_h = h
 			
-	return snapped(max_h, 1.0)
+	return snapped(max_h, HEIGHT_SNAP)
 
 func create_collision():
 	mesh_instance.create_trimesh_collision()

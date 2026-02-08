@@ -2,11 +2,11 @@ extends RigidBody3D
 ## Raft with buoyancy and piloting system
 
 # --- Tuning ---
-@export var speed: float = 500.0 # Force in Newtons
-@export var turn_speed: float = 100.0 # Torque
-@export var float_force: float = 4000.0 # Buoyancy
-@export var water_drag: float = 2.0 # Linear damping in water
-@export var angular_drag: float = 3.0 # Angular damping
+@export var speed: float = 600.0 # Slightly faster
+@export var turn_speed: float = 120.0
+@export var float_force: float = 5500.0 # More lift
+@export var water_drag: float = 1.5 # Less damping for more bobbing
+@export var angular_drag: float = 2.0
 
 const WATER_LEVEL: float = 0.0
 

@@ -87,10 +87,11 @@ func try_interact() -> void:
 		# Dismount: Restore original parent
 		if current_raft and original_parent:
 			var global_pos = global_position
+			var raft_vel = current_raft.linear_velocity
 			current_raft.remove_child(self)
 			original_parent.add_child(self)
 			global_position = global_pos + Vector3(2, 0, 0) # Slight offset to side
-			velocity = Vector3.ZERO
+			velocity = raft_vel # Inherit momentum
 			current_raft.set_pilot(null)
 			current_raft = null
 

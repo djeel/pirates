@@ -369,11 +369,13 @@ export class Player {
             if (this.rigidBody && this.characterController && this._collider) {
                 const displacement = new THREE.Vector3().copy(this.velocity).multiplyScalar(delta);
 
-                // Configure ground snapping based on state
+                // Configure ground snapping and autostep based on state
                 if (this.currentState.type === PlayerStateType.GROUNDED) {
                     this.characterController.enableSnapToGround(PLAYER.GROUND_SNAP_DISTANCE);
+                    this.characterController.enableAutostep(0.3, 0.2, true);
                 } else {
                     this.characterController.disableSnapToGround();
+                    this.characterController.disableAutostep();
                 }
 
                 this.characterController.computeColliderMovement(

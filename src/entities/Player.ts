@@ -7,7 +7,7 @@ import { InputManager } from '../core/InputManager';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { getWaveHeight } from '../world/Ocean';
 import { getHeightAt } from '../world/Terrain';
-import { PLAYER } from '../config/constants';
+import { PLAYER, COLLISION_GROUPS } from '../config/constants';
 
 // ===========================================
 // PLAYER STATES
@@ -286,10 +286,14 @@ export class Player {
         this._collider = physics.addCapsuleCollider(
             this.rigidBody,
             halfH,
-            PLAYER.CAPSULE_RADIUS
+            PLAYER.CAPSULE_RADIUS,
+            0.0, // friction (handled by controller usually)
+            0.0, // restitution
+            COLLISION_GROUPS.PLAYER
         );
         // Create character controller with slightly larger offset for robustness
         this.characterController = physics.createCharacterController(0.04);
+        this.characterController.setApplyImpulsesToDynamicBodies(false); // CRITICAL: Don't push boat around!
         this.characterController.setSlideEnabled(true);
         this.characterController.setMaxSlopeClimbAngle(45 * Math.PI / 180);
         this.characterController.setMinSlopeSlideAngle(30 * Math.PI / 180);
@@ -466,26 +470,26 @@ export class Player {
         this.parent = boatMesh;
         this.localPosition.copy(localPos);
 
-        // Turn player into a sensor while on boat to prevent pushing it
-        if (this._collider) {
-            this._collider.setSensor(true);
-        }
-
         // Initialize rotation tracking
         const currentParentEuler = new THREE.Euler().setFromQuaternion(this.parent.quaternion, 'YXZ');
         this.lastParentYaw = currentParentEuler.y;
+
+        // Switch collision group to ignore boat physics (prevents freakout)
+        if (this._collider) {
+            this._collider.setCollisionGroups(COLLISION_GROUPS.PLAYER_ON_BOAT);
+        }
     }
 
     dismountBoat(): void {
         this.parent = null;
 
-        // Restore collider to solid
-        if (this._collider) {
-            this._collider.setSensor(false);
-        }
-
         if (this.rigidBody) {
             this.rigidBody.setNextKinematicTranslation(this.position);
+        }
+
+        // Restore normal collision (collide with boat again)
+        if (this._collider) {
+            this._collider.setCollisionGroups(COLLISION_GROUPS.PLAYER);
         }
     }
 

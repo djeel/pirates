@@ -68,11 +68,17 @@ export class PhysicsWorld {
         halfHeight: number,
         radius: number,
         friction: number = 0.5,
-        restitution: number = 0.0
+        restitution: number = 0.0,
+        collisionGroups?: number
     ): RAPIER.Collider {
         const colliderDesc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
             .setFriction(friction)
             .setRestitution(restitution);
+
+        if (collisionGroups !== undefined) {
+            colliderDesc.setCollisionGroups(collisionGroups);
+        }
+
         return this.world.createCollider(colliderDesc, body);
     }
 
@@ -80,7 +86,8 @@ export class PhysicsWorld {
         body: RAPIER.RigidBody,
         halfExtents: THREE.Vector3,
         friction: number = 0.5,
-        restitution: number = 0.0
+        restitution: number = 0.0,
+        collisionGroups?: number
     ): RAPIER.Collider {
         const colliderDesc = RAPIER.ColliderDesc.cuboid(
             halfExtents.x,
@@ -89,6 +96,11 @@ export class PhysicsWorld {
         )
             .setFriction(friction)
             .setRestitution(restitution);
+
+        if (collisionGroups !== undefined) {
+            colliderDesc.setCollisionGroups(collisionGroups);
+        }
+
         return this.world.createCollider(colliderDesc, body);
     }
 
@@ -99,7 +111,8 @@ export class PhysicsWorld {
         scale: THREE.Vector3,
         position: THREE.Vector3 = new THREE.Vector3(0, 0, 0),
         friction: number = 0.5,
-        restitution: number = 0.0
+        restitution: number = 0.0,
+        collisionGroups?: number
     ): RAPIER.Collider {
         const bodyDesc = RAPIER.RigidBodyDesc.fixed()
             .setTranslation(position.x, position.y, position.z);
@@ -113,6 +126,10 @@ export class PhysicsWorld {
         )
             .setFriction(friction)
             .setRestitution(restitution);
+
+        if (collisionGroups !== undefined) {
+            colliderDesc.setCollisionGroups(collisionGroups);
+        }
 
         return this.world.createCollider(colliderDesc, body);
     }

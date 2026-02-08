@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { getWaveHeight } from '../world/Ocean';
-import { BOAT } from '../config/constants';
+import { BOAT, COLLISION_GROUPS } from '../config/constants';
 
 // ===========================================
 // BUOYANCY POINTS
@@ -166,7 +166,9 @@ export class Boat {
         physics.addBoxCollider(
             this.rigidBody,
             new THREE.Vector3(BOAT.WIDTH / 2, 0.4, BOAT.LENGTH / 2),
-            0.05 // Even lower friction
+            0.05, // Even lower friction
+            0.0,
+            COLLISION_GROUPS.BOAT
         );
 
         physics.register(this.mesh, this.rigidBody);

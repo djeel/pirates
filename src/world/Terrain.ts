@@ -305,15 +305,18 @@ export function getHeightAt(x: number, z: number): number {
                 const tSmooth = t * t * (3 - 2 * t); // Smoothstep
                 const peakHeight = 4 + (island.seed % 3);
                 height = peakHeight - tSmooth * (peakHeight - 0.8);
-            } else if (normDist < 0.70) {
+            } else if (normDist < 0.60) {
                 // Beach zone - just above water
-                height = 0.8 - (normDist - 0.50) * 2; // 0.8 to 0.4
+                height = 0.8 - (normDist - 0.50) * 4; // 0.8 to 0.4
+            } else if (normDist < 0.80) {
+                // Shallow water - VERY gradual slope
+                const t = (normDist - 0.60) / 0.20;
+                height = 0.4 - t * 4.4; // 0.4 to -4.0
             } else {
-                // Underwater slope - GRADUAL descent to seabed
-                const t = (normDist - 0.70) / 0.30;
-                const tSmooth = t * t; // Ease-in for gradual start
-                // Goes from 0.4 (shallow) to -10 (underwater)
-                height = 0.4 - tSmooth * 10.4;
+                // Underwater slope - descent to seabed
+                const t = (normDist - 0.80) / 0.20;
+                const tSmooth = t * t;
+                height = -4.0 - tSmooth * (Math.abs(WORLD.SEABED_DEPTH) - 4.0);
             }
 
             // Add very subtle detail noise

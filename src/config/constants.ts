@@ -135,9 +135,31 @@ export const TERRAIN_COLORS = {
 } as const;
 
 // ===========================================
-// ENVIRONMENT
+// PHYSICS COLLISION GROUPS
 // ===========================================
+// Rapier groups are (membership << 16) | filter
+const PLAYER_MEM = 0x0001;
+const WORLD_MEM = 0x0002;
+const BOAT_MEM = 0x0004;
+
+export const COLLISION_GROUPS = {
+    // Player collides with World and Boat
+    PLAYER: (PLAYER_MEM << 16) | (WORLD_MEM | BOAT_MEM),
+
+    // World collides with Player and Boat
+    WORLD: (WORLD_MEM << 16) | (PLAYER_MEM | BOAT_MEM),
+
+    // Boat collides with Player and World
+    BOAT: (BOAT_MEM << 16) | (PLAYER_MEM | WORLD_MEM),
+
+    // Helper to allow raycasts to ignore player
+    RAYCAST: (0xFFFF << 16) | (WORLD_MEM | BOAT_MEM),
+
+    // Special group: Player ON BOAT (ignores boat physics to stop freakout)
+    PLAYER_ON_BOAT: (PLAYER_MEM << 16) | WORLD_MEM,
+} as const;
+
 export const ENVIRONMENT = {
-    DAY_CYCLE_DURATION: 420,  // seconds for full cycle (2 minutes)
+    DAY_CYCLE_DURATION: 220,  // seconds for full cycle (2 minutes)
     SUN_DISTANCE: 400,
 } as const;

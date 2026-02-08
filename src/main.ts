@@ -10,7 +10,7 @@ import { Player } from './entities/Player';
 import { Boat } from './entities/Boat';
 import * as THREE from 'three';
 import { HUD } from './core/HUD';
-import { WORLD } from './config/constants';
+import { WORLD, COLLISION_GROUPS } from './config/constants';
 import './style.css';
 
 async function main(): Promise<void> {
@@ -48,21 +48,30 @@ async function main(): Promise<void> {
     const size = Math.sqrt(positions.count); // e.g., 257
     const heights = new Float32Array(positions.count);
 
-    // CRITICAL: Three.js index 0 is at (Xmin, Zmin) after rotateX(-PI/2).
-    // Rapier heightfield also starts at row 0, col 0 which maps to min corner.
-    // NO REVERSAL NEEDED!
-    for (let i = 0; i < positions.count; i++) {
-        heights[i] = positions.getY(i);
+    // CRITICAL: Three.js PlaneGeometry goes from Z+ to Z- (North to South).
+    // Rapier heightfield expects Z- to Z+ (South to North).
+    // We must reverse the rows to match them.
+    for (let row = 0; row < size; row++) {
+        const threeRow = (size - 1) - row;
+        for (let col = 0; col < size; col++) {
+            const index = threeRow * size + col;
+            heights[row * size + col] = positions.getY(index);
+        }
     }
 
-    const cellScale = WORLD.SIZE / (size - 1);
+    // CRITICAL FIX: Rapier expects 'scale' to be the TOTAL size of the heightfield (x/z dims),
+    // NOT the cell size. The height values inside are processed relative to this total size.
     physics.addHeightfieldCollider(
         heights,
         size,
         size,
-        new THREE.Vector3(cellScale, 1, cellScale),
-        new THREE.Vector3(-WORLD.SIZE / 2, 0, -WORLD.SIZE / 2)
+        new THREE.Vector3(WORLD.SIZE, 1, WORLD.SIZE), // Use TOTAL size
+        new THREE.Vector3(-WORLD.SIZE / 2, 0, -WORLD.SIZE / 2),
+        0.5,
+        0.0,
+        COLLISION_GROUPS.WORLD
     );
+    const cellScale = WORLD.SIZE / (size - 1);
     console.log(`✅ Terrain collider aligned and centered (Cell: ${cellScale.toFixed(2)})`);
 
     // Create ocean

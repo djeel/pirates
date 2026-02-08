@@ -48,15 +48,16 @@ async function main(): Promise<void> {
     const size = Math.sqrt(positions.count); // e.g., 257
     const heights = new Float32Array(positions.count);
 
-    // CRITICAL: Three.js PlaneGeometry goes from Z+ to Z- (North to South).
-    // Rapier heightfield expects Z- to Z+ (South to North).
-    // We must reverse the rows to match them.
-    for (let row = 0; row < size; row++) {
-        const threeRow = (size - 1) - row;
-        for (let col = 0; col < size; col++) {
-            const index = threeRow * size + col;
-            heights[row * size + col] = positions.getY(index);
-        }
+    // Verify alignment:
+    // Three.js PlaneGeometry (rotated -90 X) iterates:
+    // Row 0: Y=+1 -> Z=-1 (North)
+    // Row N: Y=-1 -> Z=+1 (South)
+    // Rapier Heightfield (positioned at Z=-size/2) iterates:
+    // Row 0: Z=0 local -> Z=-size/2 world (North)
+    // Row N: Z=scale local -> Z=+size/2 world (South)
+    // THEY MATCH. No reversal needed.
+    for (let i = 0; i < positions.count; i++) {
+        heights[i] = positions.getY(i);
     }
 
     // CRITICAL FIX: Rapier expects 'scale' to be the TOTAL size of the heightfield (x/z dims),

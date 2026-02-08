@@ -39,7 +39,7 @@ export const PLAYER = {
     GROUND_SNAP_DISTANCE: 0.3,
 
     // Camera
-    EYE_HEIGHT: 1.7, // Reset to realistic value for 2m capsule
+    EYE_HEIGHT: 2, // Reset to realistic value for 2m capsule
     SWIM_EYE_HEIGHT: 1.4,
     MOUSE_SENSITIVITY: 0.002,
     PITCH_LIMIT: Math.PI / 2 - 0.1,
@@ -71,8 +71,8 @@ export const BOAT = {
     MIN_WATER_DEPTH: 2,
 
     // Wheel interaction
-    WHEEL_INTERACT_DISTANCE: 2,
-    WHEEL_LOCAL_POSITION: { x: 0, y: 2.3, z: -4.7 },
+    WHEEL_INTERACT_DISTANCE: 4,
+    WHEEL_LOCAL_POSITION: { x: 0, y: 1.5, z: -5 },
 } as const;
 
 // ===========================================

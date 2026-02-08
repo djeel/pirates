@@ -348,16 +348,19 @@ export class Player {
 
             // SYNC PHYSICS: Ensure the character controller body follows the boat
             if (this.rigidBody) {
-                this.rigidBody.setTranslation(this.position, true);
+                this.rigidBody.setNextKinematicTranslation(this.position);
             }
         } else {
-            // World movement - use character controller ONLY for land, manual for swimming
-            const isSwimming = this.currentState.type === PlayerStateType.SWIMMING;
-
-            if (!isSwimming && this.rigidBody && this.characterController && this._collider) {
-                // Physics-based land movement (islands, seabed collision)
+            // World movement - use character controller for ALL world states (cliffs, seabed, etc.)
+            if (this.rigidBody && this.characterController && this._collider) {
                 const displacement = new THREE.Vector3().copy(this.velocity).multiplyScalar(delta);
-                this.characterController.enableSnapToGround(PLAYER.GROUND_SNAP_DISTANCE);
+
+                // Configure ground snapping based on state
+                if (this.currentState.type === PlayerStateType.GROUNDED) {
+                    this.characterController.enableSnapToGround(PLAYER.GROUND_SNAP_DISTANCE);
+                } else {
+                    this.characterController.disableSnapToGround();
+                }
 
                 this.characterController.computeColliderMovement(
                     this._collider,
@@ -369,17 +372,12 @@ export class Player {
                 this.position.y += correctedMovement.y;
                 this.position.z += correctedMovement.z;
 
-                this.rigidBody.setTranslation(this.position, true);
+                this.rigidBody.setNextKinematicTranslation(this.position);
             } else {
-                // Manual movement for swimming (buoyancy handled in state)
+                // Fallback manual movement
                 this.position.x += this.velocity.x * delta;
                 this.position.z += this.velocity.z * delta;
                 this.position.y += this.velocity.y * delta;
-
-                // Sync physics body position
-                if (this.rigidBody) {
-                    this.rigidBody.setTranslation(this.position, true);
-                }
             }
         }
 
@@ -481,7 +479,7 @@ export class Player {
         }
 
         if (this.rigidBody) {
-            this.rigidBody.setTranslation(this.position, true);
+            this.rigidBody.setNextKinematicTranslation(this.position);
         }
     }
 

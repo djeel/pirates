@@ -45,24 +45,29 @@ async function main(): Promise<void> {
     // Add terrain physics
     console.log('🏞️ Adding terrain physics...');
     const positions = terrain.mesh.geometry.attributes.position;
-    const size = Math.sqrt(positions.count); // This is RESOLUTION + 1 (e.g. 257)
+    const size = Math.sqrt(positions.count); // e.g., 257
     const heights = new Float32Array(positions.count);
-    for (let i = 0; i < positions.count; i++) {
-        heights[i] = positions.getY(i);
+
+    // CRITICAL: PlaneGeometry vertices go from Z=1500 to Z=-1500 (bottom to top).
+    // Rapier heightfield expects Z to increase with row index.
+    // We must reverse the row order to align them.
+    for (let row = 0; row < size; row++) {
+        const threeRow = (size - 1) - row;
+        for (let col = 0; col < size; col++) {
+            const index = threeRow * size + col;
+            heights[row * size + col] = positions.getY(index);
+        }
     }
 
-    // CRITICAL: The scale in RAPIER heightfield is the distance BETWEEN grid points.
-    // So the total width is (size - 1) * scaleX.
     const cellScale = WORLD.SIZE / (size - 1);
-
     physics.addHeightfieldCollider(
         heights,
         size,
         size,
         new THREE.Vector3(cellScale, 1, cellScale),
-        new THREE.Vector3(-WORLD.SIZE / 2, 0, -WORLD.SIZE / 2) // Center it over (0,0)
+        new THREE.Vector3(-WORLD.SIZE / 2, 0, -WORLD.SIZE / 2)
     );
-    console.log(`✅ Terrain collider added (Size: ${WORLD.SIZE}, Cell: ${cellScale.toFixed(2)})`);
+    console.log(`✅ Terrain collider aligned and centered (Cell: ${cellScale.toFixed(2)})`);
 
     // Create ocean
     console.log('🌊 Creating ocean...');

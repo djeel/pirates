@@ -384,7 +384,7 @@ func create_palm_mesh() -> ArrayMesh:
 		
 		# Create a distorted box for each leaf
 		var w = 0.4 # Width
-		var _leaf_len = 2.0 # Length
+		var leaf_length = 2.0 # Length
 		var _th = 0.1 # Thickness
 		
 		var center = Vector3(0, height, 0)
@@ -397,7 +397,7 @@ func create_palm_mesh() -> ArrayMesh:
 		# A leaf is a quad extending from center
 		
 		var p_start = center + dir * 0.2
-		var p_end = center + dir * len
+		var p_end = center + dir * leaf_length
 		
 		var v1 = p_start - right * w / 2
 		var v2 = p_start + right * w / 2

@@ -396,6 +396,7 @@ function generateTerrainMesh(): THREE.Mesh {
         vertexColors: true,
         roughness: 1.0,
         flatShading: true,
+        side: THREE.DoubleSide,
     });
 
     const mesh = new THREE.Mesh(geometry, material);

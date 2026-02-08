@@ -48,15 +48,11 @@ async function main(): Promise<void> {
     const size = Math.sqrt(positions.count); // e.g., 257
     const heights = new Float32Array(positions.count);
 
-    // CRITICAL: PlaneGeometry vertices go from Z=1500 to Z=-1500 (bottom to top).
-    // Rapier heightfield expects Z to increase with row index.
-    // We must reverse the row order to align them.
-    for (let row = 0; row < size; row++) {
-        const threeRow = (size - 1) - row;
-        for (let col = 0; col < size; col++) {
-            const index = threeRow * size + col;
-            heights[row * size + col] = positions.getY(index);
-        }
+    // CRITICAL: Three.js index 0 is at (Xmin, Zmin) after rotateX(-PI/2).
+    // Rapier heightfield also starts at row 0, col 0 which maps to min corner.
+    // NO REVERSAL NEEDED!
+    for (let i = 0; i < positions.count; i++) {
+        heights[i] = positions.getY(i);
     }
 
     const cellScale = WORLD.SIZE / (size - 1);

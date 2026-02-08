@@ -172,27 +172,28 @@ class SwimmingState extends PlayerState {
         const targetVelZ = moveDir.z * speed;
 
         // Apply buoyancy and vertical control
-        const targetSwimDepth = 0.5;
-        const depth = (waterHeight - targetSwimDepth) - player.position.y;
+        // Buoyancy calculation
+        const depth = waterHeight - player.position.y;
 
-        // Buoyancy: pushes up when below surface, but capped to avoid extreme speed
         let buoyancy = 0;
         if (depth > 0) {
-            buoyancy = Math.min(depth * 3, 5); // Capped at 5
+            // Apply buoyancy if submerged
+            buoyancy = Math.min(depth * 4, 8); // Capped
         } else {
-            // Sinking: gentle pull down if above surface (e.g. falling into water)
+            // Gravity if above water
             buoyancy = depth * 2;
         }
 
+        // Vertical movement controls (Dive/Jump)
         let verticalInput = 0;
-        if (keys.jump) verticalInput += 10; // Surface/Jump up
-        if (keys.crouch) verticalInput -= 15; // Dive deep
+        if (keys.jump) verticalInput += 10;
+        if (keys.crouch) verticalInput -= 18; // Stronger dive
 
         const targetVelY = buoyancy + verticalInput;
 
         player.velocity.x = THREE.MathUtils.lerp(player.velocity.x, targetVelX, delta * 2);
         player.velocity.z = THREE.MathUtils.lerp(player.velocity.z, targetVelZ, delta * 2);
-        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 8);
+        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 6);
 
         return null;
     }
@@ -278,12 +279,17 @@ export class Player {
         // Create kinematic body for character controller
         this.rigidBody = physics.createKinematicBody(this.position);
 
-        // Add capsule collider
-        const halfHeight = (PLAYER.CAPSULE_HEIGHT - PLAYER.CAPSULE_RADIUS * 2) / 2;
-        this._collider = physics.addCapsuleCollider(this.rigidBody, halfHeight, PLAYER.CAPSULE_RADIUS);
-
-        // Create character controller
-        this.characterController = physics.createCharacterController(0.01);
+        // Create collider
+        // Total height = 2 * halfHeight + 2 * radius. 
+        // For height 2.0 and radius 0.35, halfHeight = (2.0 - 0.7) / 2 = 0.65
+        const halfH = (PLAYER.CAPSULE_HEIGHT - 2 * PLAYER.CAPSULE_RADIUS) / 2;
+        this._collider = physics.addCapsuleCollider(
+            this.rigidBody,
+            halfH,
+            PLAYER.CAPSULE_RADIUS
+        );
+        // Create character controller with slightly larger offset for robustness
+        this.characterController = physics.createCharacterController(0.04);
         this.characterController.setSlideEnabled(true);
         this.characterController.setMaxSlopeClimbAngle(45 * Math.PI / 180);
         this.characterController.setMinSlopeSlideAngle(30 * Math.PI / 180);

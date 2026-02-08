@@ -39,7 +39,7 @@ export const PLAYER = {
     GROUND_SNAP_DISTANCE: 0.3,
 
     // Camera
-    EYE_HEIGHT: 2.2, // Increased from 1.4 for better perspective
+    EYE_HEIGHT: 1.7, // Reset to realistic value for 2m capsule
     SWIM_EYE_HEIGHT: 1.4,
     MOUSE_SENSITIVITY: 0.002,
     PITCH_LIMIT: Math.PI / 2 - 0.1,

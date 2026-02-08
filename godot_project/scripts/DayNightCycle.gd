@@ -59,8 +59,9 @@ func _process(delta: float) -> void:
 		time_of_day -= 1.0
 	
 	# Sun angle: 0=midnight, 0.25=sunrise, 0.5=noon, 0.75=sunset
+	# We invert the angle because in Godot, negative rot.x points the light down
 	var sun_angle = time_of_day * TAU - PI / 2.0
-	sun.rotation.x = sun_angle
+	sun.rotation.x = - sun_angle
 	
 	# Sun height -1 to 1
 	var sun_height = sin(sun_angle)

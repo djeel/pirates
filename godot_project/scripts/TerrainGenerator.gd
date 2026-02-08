@@ -214,57 +214,9 @@ func generate_palm_trees():
 	print("TerrainGenerator: Spawned ", count, " palm trees")
 
 func generate_grass():
-	if not has_node("/root/SimpleGrass"): return
-	var GrassClass = load("res://addons/simplegrasstextured/grass.gd")
-	if not GrassClass: return
-	
-	var grass_container = Node3D.new()
-	grass_container.name = "GrassContainer"
-	add_child(grass_container)
-	
-	var grass = GrassClass.new()
-	grass_container.add_child(grass)
-	# CRITICAL: Enable after adding to scene
-	grass.set_process(true)
-	
-	# Resources
-	grass.mesh = load("res://addons/simplegrasstextured/default_mesh.tres")
-	grass.texture_albedo = load("res://addons/simplegrasstextured/textures/grassbushcc008.png")
-	
-	grass.albedo = Color(0.15, 0.45, 0.08) # Rich green
-	grass.scale_h = 2.0 # MUCH bigger to "cover" the sol
-	grass.scale_w = 1.5 # MUCH wider
-	grass.sgt_dist_min = 0.1
-	
-	var transforms: Array[Transform3D] = []
-	var grass_rng = RandomNumberGenerator.new()
-	grass_rng.seed = noise.seed + 999
-	
-	for z in range(0, CHUNK_SIZE, 1.0): # Ultra dense grid
-		for x in range(0, CHUNK_SIZE, 1.0):
-			var cx = x - CHUNK_SIZE / 2.0
-			var cz = z - CHUNK_SIZE / 2.0
-			
-			# Jitter to avoid row look
-			var ox = grass_rng.randf_range(-0.5, 0.5)
-			var oz = grass_rng.randf_range(-0.5, 0.5)
-			var fx = cx + ox
-			var fz = cz + oz
-			
-			var h = get_height_at(fx, fz)
-			
-			if h > 0.8 and h < 9.0:
-				var n = noise.get_noise_2d(fx * 7.0, fz * 7.0)
-				if n > -0.6: # High coverage
-					var pos = Vector3(fx, h + 0.1, fz)
-					var basis = Basis().rotated(Vector3.UP, grass_rng.randf() * TAU)
-					var s = 0.8 + grass_rng.randf() * 0.7
-					basis = basis.scaled(Vector3(s, s, s))
-					transforms.append(Transform3D(basis, pos))
-	
-	if transforms.size() > 0:
-		grass.add_grass_batch(transforms)
-		print("TerrainGenerator: Spawned ", transforms.size(), " grass blades")
+	# SimpleGrassTextured addon was removed by user.
+	# Grass generation logic disabled.
+	pass
 
 func create_palm_mesh() -> ArrayMesh:
 	var st = SurfaceTool.new()

@@ -10,6 +10,7 @@ import { Player } from './entities/Player';
 import { Boat } from './entities/Boat';
 import * as THREE from 'three';
 import { HUD } from './core/HUD';
+import { WORLD } from './config/constants';
 import './style.css';
 
 async function main(): Promise<void> {
@@ -40,6 +41,28 @@ async function main(): Promise<void> {
     scene.add(terrain.mesh);
     scene.add(terrain.vegetation);
     console.log(`✅ Generated ${terrain.islands.length} islands`);
+
+    // Add terrain physics
+    console.log('🏞️ Adding terrain physics...');
+    const positions = terrain.mesh.geometry.attributes.position;
+    const size = Math.sqrt(positions.count); // This is RESOLUTION + 1 (e.g. 257)
+    const heights = new Float32Array(positions.count);
+    for (let i = 0; i < positions.count; i++) {
+        heights[i] = positions.getY(i);
+    }
+
+    // CRITICAL: The scale in RAPIER heightfield is the distance BETWEEN grid points.
+    // So the total width is (size - 1) * scaleX.
+    const cellScale = WORLD.SIZE / (size - 1);
+
+    physics.addHeightfieldCollider(
+        heights,
+        size,
+        size,
+        new THREE.Vector3(cellScale, 1, cellScale),
+        new THREE.Vector3(-WORLD.SIZE / 2, 0, -WORLD.SIZE / 2) // Center it over (0,0)
+    );
+    console.log(`✅ Terrain collider added (Size: ${WORLD.SIZE}, Cell: ${cellScale.toFixed(2)})`);
 
     // Create ocean
     console.log('🌊 Creating ocean...');

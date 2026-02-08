@@ -141,8 +141,11 @@ class SwimmingState extends PlayerState {
         const waterHeight = getWaveHeight(player.position.x, player.position.z, elapsed);
         const groundHeight = player.getGroundHeight();
 
-        // Check if we're touching ground while in water
-        if (groundHeight > waterHeight - 0.5 && player.position.y <= groundHeight + 1) {
+        // Check if we're touching land while in water
+        const isShallow = groundHeight > waterHeight - 0.5;
+        const isNearGround = player.position.y <= groundHeight + 1.0;
+
+        if (isShallow && isNearGround) {
             // We've reached land - snap to ground
             player.position.y = groundHeight;
             player.velocity.y = 0;
@@ -151,8 +154,8 @@ class SwimmingState extends PlayerState {
 
         // Check if we've left the water by jumping/swimming up
         if (player.position.y > waterHeight + 0.3) {
-            if (groundHeight > player.position.y - 1) {
-                // Ground is close, snap to it
+            // ONLY transition to grounded if we are actually near the ground
+            if (player.position.y <= groundHeight + 0.5) {
                 player.position.y = groundHeight;
                 return PlayerStateType.GROUNDED;
             }
@@ -189,7 +192,7 @@ class SwimmingState extends PlayerState {
 
         player.velocity.x = THREE.MathUtils.lerp(player.velocity.x, targetVelX, delta * 2);
         player.velocity.z = THREE.MathUtils.lerp(player.velocity.z, targetVelZ, delta * 2);
-        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 8); // Snappier vertical response
+        player.velocity.y = THREE.MathUtils.lerp(player.velocity.y, targetVelY, delta * 8);
 
         return null;
     }
@@ -348,10 +351,36 @@ export class Player {
                 this.rigidBody.setTranslation(this.position, true);
             }
         } else {
-            // World movement
-            this.position.x += this.velocity.x * delta;
-            this.position.z += this.velocity.z * delta;
-            this.position.y += this.velocity.y * delta;
+            // World movement - use character controller ONLY for land, manual for swimming
+            const isSwimming = this.currentState.type === PlayerStateType.SWIMMING;
+
+            if (!isSwimming && this.rigidBody && this.characterController && this._collider) {
+                // Physics-based land movement (islands, seabed collision)
+                const displacement = new THREE.Vector3().copy(this.velocity).multiplyScalar(delta);
+                this.characterController.enableSnapToGround(PLAYER.GROUND_SNAP_DISTANCE);
+
+                this.characterController.computeColliderMovement(
+                    this._collider,
+                    displacement
+                );
+
+                const correctedMovement = this.characterController.computedMovement();
+                this.position.x += correctedMovement.x;
+                this.position.y += correctedMovement.y;
+                this.position.z += correctedMovement.z;
+
+                this.rigidBody.setTranslation(this.position, true);
+            } else {
+                // Manual movement for swimming (buoyancy handled in state)
+                this.position.x += this.velocity.x * delta;
+                this.position.z += this.velocity.z * delta;
+                this.position.y += this.velocity.y * delta;
+
+                // Sync physics body position
+                if (this.rigidBody) {
+                    this.rigidBody.setTranslation(this.position, true);
+                }
+            }
         }
 
         // Update camera position & rotation (visuals)
@@ -407,11 +436,12 @@ export class Player {
         const terrainHeight = getHeightAt(this.position.x, this.position.z);
 
         // Raycast down to find other physical grounds (like boat deck)
-        if (this.physics) {
+        // Pass this._collider to EXCLUDE it from hitting ourselves!
+        if (this.physics && this._collider) {
             const rayOrigin = this.position.clone();
             rayOrigin.y += 0.5; // Start slightly above current pos
             const rayDir = new THREE.Vector3(0, -1, 0);
-            const hit = this.physics.raycast(rayOrigin, rayDir, 5.0);
+            const hit = this.physics.raycast(rayOrigin, rayDir, 5.0, this._collider);
 
             if (hit) {
                 const hitPointY = rayOrigin.y - hit.toi;
@@ -432,6 +462,11 @@ export class Player {
         this.parent = boatMesh;
         this.localPosition.copy(localPos);
 
+        // Turn player into a sensor while on boat to prevent pushing it
+        if (this._collider) {
+            this._collider.setSensor(true);
+        }
+
         // Initialize rotation tracking
         const currentParentEuler = new THREE.Euler().setFromQuaternion(this.parent.quaternion, 'YXZ');
         this.lastParentYaw = currentParentEuler.y;
@@ -439,6 +474,12 @@ export class Player {
 
     dismountBoat(): void {
         this.parent = null;
+
+        // Restore collider to solid
+        if (this._collider) {
+            this._collider.setSensor(false);
+        }
+
         if (this.rigidBody) {
             this.rigidBody.setTranslation(this.position, true);
         }

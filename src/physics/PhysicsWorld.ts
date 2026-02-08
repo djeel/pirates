@@ -97,10 +97,12 @@ export class PhysicsWorld {
         nrows: number,
         ncols: number,
         scale: THREE.Vector3,
+        position: THREE.Vector3 = new THREE.Vector3(0, 0, 0),
         friction: number = 0.5,
         restitution: number = 0.0
     ): RAPIER.Collider {
-        const bodyDesc = RAPIER.RigidBodyDesc.fixed();
+        const bodyDesc = RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(position.x, position.y, position.z);
         const body = this.world.createRigidBody(bodyDesc);
 
         const colliderDesc = RAPIER.ColliderDesc.heightfield(
@@ -168,7 +170,8 @@ export class PhysicsWorld {
     raycast(
         origin: THREE.Vector3,
         direction: THREE.Vector3,
-        maxDistance: number
+        maxDistance: number,
+        excludeCollider?: RAPIER.Collider
     ): RAPIER.RayColliderToi | null {
         if (!this.initialized) return null;
 
@@ -177,7 +180,14 @@ export class PhysicsWorld {
             { x: direction.x, y: direction.y, z: direction.z }
         );
 
-        return this.world.castRay(ray, maxDistance, true);
+        return this.world.castRay(
+            ray,
+            maxDistance,
+            true,
+            undefined,
+            undefined,
+            excludeCollider
+        );
     }
 
     // ===========================================

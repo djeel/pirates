@@ -10,12 +10,18 @@ import { WORLD, TERRAIN_COLORS } from '../config/constants';
 // ===========================================
 // TYPES
 // ===========================================
+// Island shape archetypes for variety
+export type IslandShape = 'round' | 'crescent' | 'elongated' | 'archipelago' | 'blob';
+
 export interface IslandDef {
     x: number;
     z: number;
     radius: number;
     seed: number;
-    biome?: 'tropical' | 'volcanic' | 'temperate'; // Future extension
+    biome?: 'tropical' | 'volcanic' | 'temperate';
+    shape: IslandShape;
+    rotation: number; // Rotation angle for oriented shapes
+    elongation: number; // How stretched the island is (1 = normal, 2 = twice as long)
 }
 
 export interface TerrainData {
@@ -71,6 +77,7 @@ function generateIslands(seed: number): void {
     };
 
     const biomes: Array<'tropical' | 'volcanic' | 'temperate'> = ['tropical', 'volcanic', 'temperate'];
+    const shapes: IslandShape[] = ['round', 'crescent', 'elongated', 'archipelago', 'blob'];
 
     for (let i = 0; i < WORLD.ISLAND_COUNT; i++) {
         // Distribute islands in a ring around center
@@ -80,28 +87,188 @@ function generateIslands(seed: number): void {
         // Assign biome based on position and randomness
         const biomeIndex = Math.floor(rng() * 3);
 
+        // Random shape for variety
+        const shapeIndex = Math.floor(rng() * shapes.length);
+
         islands.push({
             x: Math.cos(angle) * dist,
             z: Math.sin(angle) * dist,
             radius: WORLD.ISLAND_MIN_RADIUS + rng() * (WORLD.ISLAND_MAX_RADIUS - WORLD.ISLAND_MIN_RADIUS),
             seed: seed + i * 1000,
             biome: biomes[biomeIndex],
+            shape: shapes[shapeIndex],
+            rotation: rng() * Math.PI * 2, // Random orientation
+            elongation: 1.0 + rng() * 1.5, // 1.0 to 2.5x stretch
         });
     }
 
-    // Add a starting island near origin - always tropical
+    // Add a starting island near origin - always tropical, simple round shape
     islands.push({
         x: 0,
         z: 50,
         radius: 60,
         seed: seed + 999,
         biome: 'tropical',
+        shape: 'blob', // Nice organic shape for starting island
+        rotation: 0,
+        elongation: 1.2,
     });
 }
 
 // ===========================================
 // HEIGHT CALCULATION
 // ===========================================
+
+/**
+ * Get "shaped" distance from island center
+ * Different island shapes: round, crescent, elongated, archipelago, blob
+ */
+function getShapedDistance(x: number, z: number, island: IslandDef): number {
+    // Transform coordinates relative to island center
+    let dx = x - island.x;
+    let dz = z - island.z;
+
+    // Apply rotation to align with island orientation
+    const cos = Math.cos(-island.rotation);
+    const sin = Math.sin(-island.rotation);
+    const rx = dx * cos - dz * sin;
+    const rz = dx * sin + dz * cos;
+
+    // Apply elongation (stretch along x axis)
+    const sx = rx / island.elongation;
+    const sz = rz;
+
+    const baseDist = Math.sqrt(sx * sx + sz * sz);
+    if (baseDist < 0.01) return 0;
+
+    const angle = Math.atan2(sz, sx);
+    const islandNoiseSeed = island.seed * 0.001;
+
+    let shapeFactor = 1.0; // Multiplier for distance based on shape
+
+    switch (island.shape) {
+        case 'round': {
+            // Classic round with slight noise variation
+            const variation = fractalNoise(
+                Math.cos(angle * 4) * 2 + islandNoiseSeed,
+                Math.sin(angle * 4) * 2 + islandNoiseSeed,
+                2, 0.5
+            ) * 0.2;
+            shapeFactor = 1.0 + variation;
+            break;
+        }
+
+        case 'crescent': {
+            // Crescent/moon shape - offset circle subtraction effect
+            // Creates a bite taken out of one side
+            const crescentOffset = 0.6; // How much the "moon" is bitten
+            const crescentDepth = 0.7; // How deep the crescent goes
+
+            // Distance from offset point (creates the crescent hole)
+            const offsetX = sx + island.radius * crescentOffset;
+            const innerDist = Math.sqrt(offsetX * offsetX + sz * sz);
+
+            // If we're in the "bitten" area, increase effective distance
+            if (innerDist < island.radius * crescentDepth) {
+                const innerFactor = 1.0 - (innerDist / (island.radius * crescentDepth));
+                shapeFactor = 1.0 + innerFactor * 2.0;
+            } else {
+                // Add some edge noise
+                const noise = fractalNoise(
+                    Math.cos(angle * 5) + islandNoiseSeed,
+                    Math.sin(angle * 5) + islandNoiseSeed,
+                    2, 0.5
+                ) * 0.15;
+                shapeFactor = 1.0 + noise;
+            }
+            break;
+        }
+
+        case 'elongated': {
+            // Already stretched by elongation, just add directional noise
+            // Creates a banana or hotdog shape
+            const lengthNoise = fractalNoise(
+                sx * 0.02 + islandNoiseSeed,
+                sz * 0.05 + islandNoiseSeed,
+                3, 0.5
+            ) * 0.25;
+
+            // Vary width along length - thinner at ends
+            const normalizedX = Math.abs(sx) / (island.radius * 0.8);
+            const taperFactor = 1.0 + normalizedX * 0.3;
+
+            shapeFactor = taperFactor + lengthNoise;
+            break;
+        }
+
+        case 'archipelago': {
+            // Multiple lobes/connected islands
+            const numLobes = 3 + (island.seed % 3); // 3-5 lobes
+            let minLobeDist = Infinity;
+
+            for (let i = 0; i < numLobes; i++) {
+                const lobeAngle = (i / numLobes) * Math.PI * 2;
+                const lobeDistance = island.radius * 0.4;
+                const lobeRadius = island.radius * (0.4 + (i % 2) * 0.2);
+
+                const lobeCenterX = Math.cos(lobeAngle) * lobeDistance;
+                const lobeCenterZ = Math.sin(lobeAngle) * lobeDistance;
+
+                const distToLobe = Math.sqrt(
+                    Math.pow(sx - lobeCenterX, 2) +
+                    Math.pow(sz - lobeCenterZ, 2)
+                ) / lobeRadius;
+
+                minLobeDist = Math.min(minLobeDist, distToLobe);
+            }
+
+            // Also consider center
+            const centerDist = baseDist / (island.radius * 0.3);
+            minLobeDist = Math.min(minLobeDist, centerDist);
+
+            // Add edge noise
+            const noise = fractalNoise(
+                angle * 2 + islandNoiseSeed,
+                baseDist * 0.02 + islandNoiseSeed,
+                2, 0.5
+            ) * 0.2;
+
+            return minLobeDist * island.radius * (1.0 + noise);
+        }
+
+        case 'blob': {
+            // Organic blob with multiple frequency noise layers
+            // Creates very irregular, natural shapes
+
+            // Large scale deformation
+            const warp1 = fractalNoise(
+                Math.cos(angle * 2) * 1.5 + islandNoiseSeed,
+                Math.sin(angle * 2) * 1.5 + islandNoiseSeed,
+                3, 0.6
+            ) * 0.4;
+
+            // Medium bumps
+            const warp2 = fractalNoise(
+                Math.cos(angle * 5) * 2 + islandNoiseSeed + 50,
+                Math.sin(angle * 5) * 2 + islandNoiseSeed + 50,
+                2, 0.5
+            ) * 0.2;
+
+            // Small detail
+            const warp3 = fractalNoise(
+                x * 0.03 + islandNoiseSeed + 100,
+                z * 0.03 + islandNoiseSeed + 100,
+                2, 0.5
+            ) * 0.1;
+
+            shapeFactor = 1.0 + warp1 + warp2 + warp3;
+            break;
+        }
+    }
+
+    return baseDist * shapeFactor;
+}
+
 export function getHeightAt(x: number, z: number): number {
     // Base seabed with gentle rolling
     const seabedNoise = fractalNoise(x * 0.002, z * 0.002, 3);
@@ -111,9 +278,8 @@ export function getHeightAt(x: number, z: number): number {
     let maxIslandHeight = -Infinity;
 
     for (const island of islands) {
-        const dx = x - island.x;
-        const dz = z - island.z;
-        const dist = Math.sqrt(dx * dx + dz * dz);
+        // Use shaped distance for varied island forms
+        const dist = getShapedDistance(x, z, island);
 
         // Island influence zone (3x radius for wide beaches)
         const outerRadius = island.radius * 3;

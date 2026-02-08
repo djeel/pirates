@@ -1,5 +1,5 @@
 extends Node3D
-## Day/Night Cycle - Uses custom sky shader
+## Day/Night Cycle - Controls stylized sky shader
 
 @export var day_duration: float = 30.0
 @export var time_of_day: float = 0.3
@@ -7,26 +7,45 @@ extends Node3D
 @onready var sun: DirectionalLight3D = $"../DirectionalLight3D"
 @onready var world_env: WorldEnvironment = $"../WorldEnvironment"
 
-var sky_shader_mat: ShaderMaterial
+var sky_mat: ShaderMaterial
 
-# Colors
+# Day sky colors
+const DAY_TOP = Color(0.35, 0.59, 1.0)
+const DAY_BOTTOM = Color(0.0, 0.33, 0.97)
+const DAY_SCATTER = Color(0.3, 0.3, 0.3)
+
+# Night sky colors
+const NIGHT_TOP = Color(0.02, 0.05, 0.12)
+const NIGHT_BOTTOM = Color(0.01, 0.02, 0.08)
+const NIGHT_SCATTER = Color(0.1, 0.05, 0.2)
+
+# Sunset colors
+const SUNSET_TOP = Color(0.4, 0.2, 0.5)
+const SUNSET_BOTTOM = Color(0.8, 0.3, 0.1)
+const SUNSET_SCATTER = Color(1.0, 0.4, 0.1)
+
+# Sun colors
 const DAY_SUN = Color(1.0, 0.95, 0.85)
 const SUNSET_SUN = Color(1.0, 0.5, 0.2)
-const NIGHT_SUN = Color(0.3, 0.4, 0.6)
 
+# Ambient
 const DAY_AMBIENT = Color(0.6, 0.7, 0.9)
-const NIGHT_AMBIENT = Color(0.05, 0.05, 0.1)
+const NIGHT_AMBIENT = Color(0.02, 0.02, 0.05)
+
+# Cloud colors
+const DAY_CLOUDS = Color(1.0, 1.0, 1.0)
+const SUNSET_CLOUDS = Color(1.0, 0.7, 0.5)
+const NIGHT_CLOUDS = Color(0.2, 0.3, 0.5)
 
 func _ready() -> void:
 	if not world_env or not world_env.environment:
 		push_error("[DayNight] No WorldEnvironment!")
 		return
 	
-	# Get the sky shader material
 	var env = world_env.environment
 	if env.sky and env.sky.sky_material is ShaderMaterial:
-		sky_shader_mat = env.sky.sky_material as ShaderMaterial
-		print("[DayNight] Sky shader material found!")
+		sky_mat = env.sky.sky_material as ShaderMaterial
+		print("[DayNight] Stylized sky shader ready!")
 	else:
 		push_error("[DayNight] No ShaderMaterial on sky!")
 
@@ -46,31 +65,54 @@ func _process(delta: float) -> void:
 	# Sun height -1 to 1
 	var sun_height = sin(sun_angle)
 	
-	# Intensity
-	sun.light_energy = clamp(sun_height * 1.5 + 0.5, 0.02, 1.3)
-	
-	# Day/night blend (0 = night, 1 = day)
-	var day_blend = clamp((sun_height + 0.2) / 0.5, 0.0, 1.0)
+	# Day blend (0 = night, 1 = day)
+	var day_blend = smoothstep(-0.2, 0.3, sun_height)
 	
 	# Sunset blend (peaks at horizon)
-	var sunset_blend = 1.0 - abs(sun_height) * 3.0
+	var sunset_blend = 1.0 - abs(sun_height) * 2.5
 	sunset_blend = clamp(sunset_blend, 0.0, 1.0)
 	
+	# Sun intensity
+	sun.light_energy = clamp(sun_height * 1.5 + 0.5, 0.02, 1.4)
+	
 	# Sun color
-	var sun_color = NIGHT_SUN.lerp(DAY_SUN, day_blend)
-	if sunset_blend > 0.0:
-		sun_color = sun_color.lerp(SUNSET_SUN, sunset_blend)
+	var sun_color = DAY_SUN.lerp(SUNSET_SUN, sunset_blend)
 	sun.light_color = sun_color
 	
 	# Update sky shader
-	if sky_shader_mat:
-		sky_shader_mat.set_shader_parameter("day_amount", day_blend)
-		sky_shader_mat.set_shader_parameter("sunset_amount", sunset_blend)
-		sky_shader_mat.set_shader_parameter("sun_color", Vector3(sun_color.r, sun_color.g, sun_color.b))
-		sky_shader_mat.set_shader_parameter("sun_direction", -sun.global_transform.basis.z)
+	if sky_mat:
+		# Sky colors - blend night to day
+		var top = NIGHT_TOP.lerp(DAY_TOP, day_blend)
+		var bottom = NIGHT_BOTTOM.lerp(DAY_BOTTOM, day_blend)
+		var scatter = NIGHT_SCATTER.lerp(DAY_SCATTER, day_blend)
+		var clouds = NIGHT_CLOUDS.lerp(DAY_CLOUDS, day_blend)
+		
+		# Add sunset tint
+		if sunset_blend > 0.0:
+			top = top.lerp(SUNSET_TOP, sunset_blend * 0.5)
+			bottom = bottom.lerp(SUNSET_BOTTOM, sunset_blend * 0.7)
+			scatter = scatter.lerp(SUNSET_SCATTER, sunset_blend)
+			clouds = clouds.lerp(SUNSET_CLOUDS, sunset_blend * 0.5)
+		
+		sky_mat.set_shader_parameter("top_color", top)
+		sky_mat.set_shader_parameter("bottom_color", bottom)
+		sky_mat.set_shader_parameter("sun_scatter", scatter)
+		sky_mat.set_shader_parameter("clouds_light_color", clouds)
+		
+		# Stars intensity (visible at night)
+		var stars = (1.0 - day_blend) * 3.0
+		sky_mat.set_shader_parameter("stars_intensity", stars)
+		
+		# Cloud density (less at night)
+		var cloud_density = lerp(0.2, 0.5, day_blend)
+		sky_mat.set_shader_parameter("clouds_density", cloud_density)
 	
-	# Ambient
+	# Ambient light
 	if world_env and world_env.environment:
 		var ambient = NIGHT_AMBIENT.lerp(DAY_AMBIENT, day_blend)
 		world_env.environment.ambient_light_color = ambient
-		world_env.environment.ambient_light_energy = lerp(0.1, 0.4, day_blend)
+		world_env.environment.ambient_light_energy = lerp(0.05, 0.4, day_blend)
+
+func smoothstep(edge0: float, edge1: float, x: float) -> float:
+	var t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)

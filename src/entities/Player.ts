@@ -143,7 +143,11 @@ class SwimmingState extends PlayerState {
 
         // Check if we're touching land while in water
         const isShallow = groundHeight > waterHeight - 0.5;
-        const isNearGround = player.position.y <= groundHeight + 1.0;
+        // CRITICAL FIX: Only snap if we are vertically close to the ground.
+        // Previously, (y <= h + 1) was true even if we were 50m BELOW the cliff edge,
+        // causing instant teleportation to the top.
+        const distToGround = Math.abs(groundHeight - player.position.y);
+        const isNearGround = distToGround < 2.0;
 
         if (isShallow && isNearGround) {
             // We've reached land - snap to ground

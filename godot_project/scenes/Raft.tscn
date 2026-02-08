@@ -1,0 +1,45 @@
+[gd_scene load_steps=6 format=3 uid="uid://raft001"]
+
+[ext_resource type="Script" path="res://scripts/Raft.gd" id="1_script"]
+[ext_resource type="Shader" path="res://shaders/toon.gdshader" id="2_toon"]
+
+[sub_resource type="ShaderMaterial" id="mat_wood"]
+shader = ExtResource("2_toon")
+shader_parameter/base_color = Color(0.45, 0.28, 0.12, 1)
+shader_parameter/shade_color = Color(0.25, 0.15, 0.06, 1)
+shader_parameter/rim_color = Color(1.0, 0.9, 0.8, 1)
+shader_parameter/shade_threshold = 0.5
+shader_parameter/shade_softness = 0.05
+shader_parameter/rim_amount = 0.3
+shader_parameter/rim_threshold = 0.5
+
+[sub_resource type="BoxMesh" id="mesh_raft"]
+material = SubResource("mat_wood")
+size = Vector3(3, 0.25, 5)
+
+[sub_resource type="BoxShape3D" id="shape_raft"]
+size = Vector3(3, 0.25, 5)
+
+[node name="Raft" type="RigidBody3D"]
+mass = 30.0
+script = ExtResource("1_script")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("mesh_raft")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+shape = SubResource("shape_raft")
+
+[node name="Probes" type="Node3D" parent="."]
+
+[node name="FL" type="Marker3D" parent="Probes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.4, 0, -2.4)
+
+[node name="FR" type="Marker3D" parent="Probes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.4, 0, -2.4)
+
+[node name="BL" type="Marker3D" parent="Probes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.4, 0, 2.4)
+
+[node name="BR" type="Marker3D" parent="Probes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.4, 0, 2.4)

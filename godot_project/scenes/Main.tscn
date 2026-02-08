@@ -1,0 +1,62 @@
+[gd_scene format=3 uid="uid://dak3m4n5o6p7"]
+
+[ext_resource type="Script" path="res://scripts/TerrainGenerator.gd" id="1_terrain"]
+[ext_resource type="PackedScene" uid="uid://b8j2x4y5z6a1" path="res://scenes/Player.tscn" id="2_player"]
+[ext_resource type="PackedScene" uid="uid://raft001" path="res://scenes/Raft.tscn" id="3_raft"]
+[ext_resource type="Script" path="res://scripts/DayNightCycle.gd" id="4_daynightcycle"]
+[ext_resource type="Shader" path="res://shaders/sky.gdshader" id="5_skyshader"]
+
+[sub_resource type="ShaderMaterial" id="SkyShaderMat"]
+shader = ExtResource("5_skyshader")
+shader_parameter/day_top_color = Vector3(0.25, 0.5, 0.9)
+shader_parameter/day_horizon_color = Vector3(0.6, 0.75, 0.95)
+shader_parameter/night_top_color = Vector3(0.02, 0.02, 0.08)
+shader_parameter/night_horizon_color = Vector3(0.05, 0.05, 0.15)
+shader_parameter/sunset_color = Vector3(1.0, 0.5, 0.2)
+shader_parameter/sun_color = Vector3(1.0, 0.95, 0.8)
+shader_parameter/sun_size = 0.02
+shader_parameter/day_amount = 1.0
+shader_parameter/sunset_amount = 0.0
+shader_parameter/sun_direction = Vector3(0.0, 1.0, 0.0)
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("SkyShaderMat")
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+tonemap_mode = 2
+ambient_light_source = 2
+ambient_light_color = Color(0.6, 0.7, 0.9, 1)
+ambient_light_energy = 0.3
+glow_enabled = true
+glow_intensity = 0.5
+fog_enabled = true
+fog_light_color = Color(0.7, 0.8, 0.9, 1)
+fog_density = 0.001
+fog_sky_affect = 0.3
+
+[node name="Main" type="Node3D"]
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.707107, 0.707107, 0, -0.707107, 0.707107, 0, 50, 0)
+light_color = Color(1.0, 0.95, 0.85, 1)
+light_energy = 1.2
+shadow_enabled = true
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="TerrainGenerator" type="Node3D" parent="."]
+script = ExtResource("1_terrain")
+
+[node name="Raft" parent="." instance=ExtResource("3_raft")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -60)
+
+[node name="Player" parent="." instance=ExtResource("2_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10, -55)
+
+[node name="DayNightCycle" type="Node3D" parent="."]
+script = ExtResource("4_daynightcycle")
+day_duration = 30.0
+time_of_day = 0.3

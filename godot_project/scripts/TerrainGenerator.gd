@@ -216,21 +216,27 @@ func _init_islands():
 	islands.append(main_island)
 	
 	var num_secondary = rng.randi_range(4, 6)
+	# Spread islands evenly around, close enough to be reachable by raft
 	for i in range(num_secondary):
 		var island = IslandDef.new()
-		var angle = rng.randf() * TAU
-		var dist = rng.randf_range(100.0, 200.0)
+		# Distribute evenly with some jitter
+		var base_angle = (float(i) / num_secondary) * TAU
+		var angle = base_angle + rng.randf_range(-0.3, 0.3)
+		var dist = rng.randf_range(100.0, 180.0)
 		island.x = cos(angle) * dist
 		island.z = sin(angle) * dist
-		island.radius = rng.randf_range(20.0, 45.0)
+		island.radius = rng.randf_range(30.0, 55.0) # Bigger islands
 		island.island_seed = rng.randi()
 		island.shape = "blob"
 		island.rotation = rng.randf() * TAU
-		island.elongation = rng.randf_range(1.0, 1.8)
-		island.height_mult = rng.randf_range(0.5, 1.0)
+		island.elongation = rng.randf_range(1.0, 1.6)
+		island.height_mult = rng.randf_range(0.6, 1.0)
 		islands.append(island)
 	
 	print("TerrainGenerator: Generated ", islands.size(), " islands")
+	for idx in range(islands.size()):
+		var isl = islands[idx]
+		print("  Island ", idx, ": pos=(", int(isl.x), ", ", int(isl.z), ") radius=", int(isl.radius))
 
 # --- Terrain Generation ---
 
@@ -245,6 +251,7 @@ func generate_terrain():
 	
 	var half = CHUNK_SIZE / 2.0
 	var steps: int = int(CHUNK_SIZE / STEP_SIZE)
+	var cull_threshold = SEABED_LEVEL + 0.5 # Skip quads at pure seabed level
 	for zi in range(steps - 1):
 		for xi in range(steps - 1):
 			var x_start = xi * STEP_SIZE - half
@@ -254,6 +261,10 @@ func generate_terrain():
 			var h2 = get_height_at(x_start + STEP_SIZE, z_start)
 			var h3 = get_height_at(x_start, z_start + STEP_SIZE)
 			var h4 = get_height_at(x_start + STEP_SIZE, z_start + STEP_SIZE)
+			
+			# Skip quads entirely underwater (eliminates square seabed edge)
+			if h1 <= cull_threshold and h2 <= cull_threshold and h3 <= cull_threshold and h4 <= cull_threshold:
+				continue
 			
 			add_vertex_simple(x_start, z_start, h1)
 			add_vertex_simple(x_start + STEP_SIZE, z_start, h2)
@@ -391,7 +402,15 @@ func generate_rocks():
 				# Tilt rocks slightly
 				basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.3, 0.3))
 				basis = basis.rotated(Vector3.FORWARD, rng.randf_range(-0.3, 0.3))
-				var s = rng.randf_range(0.3, 1.8)
+				# Scale: mostly small, occasionally very large boulders
+				var size_roll = rng.randf()
+				var s: float
+				if size_roll < 0.6:
+					s = rng.randf_range(0.3, 1.5) # Small rocks
+				elif size_roll < 0.85:
+					s = rng.randf_range(1.5, 4.0) # Medium boulders
+				else:
+					s = rng.randf_range(4.0, 7.0) # Large boulders
 				var sy = s * rng.randf_range(0.4, 1.2)
 				basis = basis.scaled(Vector3(s, sy, s))
 				mm.set_instance_transform(count, Transform3D(basis, pos))

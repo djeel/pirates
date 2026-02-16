@@ -5,6 +5,8 @@
 [ext_resource type="PackedScene" uid="uid://raft001" path="res://scenes/Raft.tscn" id="3_raft"]
 [ext_resource type="Script" path="res://scripts/DayNightCycle.gd" id="4_daynightcycle"]
 [ext_resource type="Shader" path="res://shaders/sky.gdshader" id="5_skyshader"]
+[ext_resource type="Script" path="res://scripts/HUD.gd" id="6_hud"]
+[ext_resource type="Script" path="res://scripts/AmbientAudio.gd" id="7_audio"]
 
 [sub_resource type="Curve" id="Curve_clouds"]
 _data = [Vector2(0, 0), 0.0, 10.0, 0, 1, Vector2(0.1, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.8), -0.222222, 0.0, 1, 0]
@@ -98,3 +100,10 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10, -55)
 script = ExtResource("4_daynightcycle")
 day_duration = 30.0
 time_of_day = 0.3
+
+[node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("6_hud")
+
+[node name="AmbientAudio" type="Node3D" parent="."]
+script = ExtResource("7_audio")
+

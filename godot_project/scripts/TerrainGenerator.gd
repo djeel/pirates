@@ -1,7 +1,7 @@
 extends Node3D
 
 # Constants
-const CHUNK_SIZE = 256
+const CHUNK_SIZE = 512
 const STEP_SIZE = 1.0
 const TERRAIN_HEIGHT = 20.0
 const WATER_LEVEL = 0.0
@@ -17,36 +17,143 @@ var surface_tool = SurfaceTool.new()
 # Material
 var terrain_material: ShaderMaterial
 
+# Save path
+const SAVE_PATH = "user://save.cfg"
+
+# Spawn data (set during generation)
+var beach_spawn_pos: Vector3 = Vector3(0, 5, -40)
+var raft_spawn_pos: Vector3 = Vector3(0, 0, -55)
+
 func _ready():
 	print("TerrainGenerator: _ready started")
-	# Configure Noise
+	var seed_value = _load_seed()
+	
 	if not noise:
 		noise = FastNoiseLite.new()
 		
-	noise.seed = randi()
+	noise.seed = seed_value
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	noise.frequency = 0.01
 	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	noise.fractal_octaves = 4
 	
-	# Create Material
 	var shader = load("res://shaders/terrain.gdshader")
 	terrain_material = ShaderMaterial.new()
 	terrain_material.shader = shader
 	
-	print("TerrainGenerator: Generating terrain...")
+	print("TerrainGenerator: Generating terrain (seed: ", seed_value, ")...")
 	generate_terrain()
 	
 	print("TerrainGenerator: Creating collision...")
 	create_collision()
 	
-	print("TerrainGenerator: Generating vegetation...")
+	print("TerrainGenerator: Finding spawn points...")
+	_find_spawn_points()
+	_apply_spawn_positions()
+	
+	print("TerrainGenerator: Generating props...")
 	generate_vegetation()
 	
 	create_water()
 	create_seabed()
 	
 	print("TerrainGenerator: Done")
+
+func _input(event):
+	if event.is_action_pressed("regenerate"):
+		regenerate_world()
+
+func regenerate_world():
+	print("TerrainGenerator: Regenerating world...")
+	for child in get_children():
+		child.queue_free()
+	
+	mesh_instance = null
+	noise.seed = randi()
+	_save_seed(noise.seed)
+	
+	generate_terrain()
+	create_collision()
+	_find_spawn_points()
+	_apply_spawn_positions()
+	generate_vegetation()
+	create_water()
+	create_seabed()
+	
+	print("TerrainGenerator: World regenerated with seed: ", noise.seed)
+
+# --- Spawn Points ---
+
+func _find_spawn_points():
+	# Walk outward from island center to find the beach (h near 0.5-1.5)
+	var main = islands[0]
+	var best_beach = Vector3(main.x, 2.0, main.z - 40.0)
+	var best_raft = Vector3(main.x, -0.3, main.z - 55.0)
+	
+	# Try multiple angles to find a good beach spot
+	var rng = RandomNumberGenerator.new()
+	rng.seed = noise.seed + 999
+	var best_angle = 0.0
+	
+	for i in range(16):
+		var angle = (float(i) / 16.0) * TAU
+		# Walk from center outward
+		for dist_step in range(10, int(main.radius * 3), 2):
+			var px = main.x + cos(angle) * float(dist_step)
+			var pz = main.z + sin(angle) * float(dist_step)
+			var h = get_height_at(px, pz)
+			
+			if h > 0.3 and h < 1.5:
+				best_beach = Vector3(px, h + 0.5, pz)
+				# Raft a bit further out in water
+				var raft_px = main.x + cos(angle) * float(dist_step + 12)
+				var raft_pz = main.z + sin(angle) * float(dist_step + 12)
+				best_raft = Vector3(raft_px, -0.3, raft_pz)
+				best_angle = angle
+				break
+		if best_beach.y < 3.0:
+			break
+	
+	beach_spawn_pos = best_beach
+	raft_spawn_pos = best_raft
+	print("TerrainGenerator: Beach spawn at ", beach_spawn_pos)
+	print("TerrainGenerator: Raft spawn at ", raft_spawn_pos)
+
+func _apply_spawn_positions():
+	# Move player and raft to computed spawn points
+	await get_tree().process_frame
+	
+	var player = get_node_or_null("/root/Main/Player")
+	if player:
+		player.global_position = beach_spawn_pos + Vector3(0, 1, 0)
+		print("TerrainGenerator: Player moved to beach")
+	
+	var raft = get_node_or_null("/root/Main/Raft")
+	if raft:
+		raft.global_position = raft_spawn_pos
+		print("TerrainGenerator: Raft moved to water")
+
+# --- Seed Persistence ---
+
+func _load_seed() -> int:
+	var config = ConfigFile.new()
+	var err = config.load(SAVE_PATH)
+	if err == OK:
+		var seed_val = config.get_value("world", "seed", -1)
+		if seed_val != -1:
+			print("TerrainGenerator: Loaded seed: ", seed_val)
+			return seed_val
+	var new_seed = randi()
+	_save_seed(new_seed)
+	print("TerrainGenerator: Generated new seed: ", new_seed)
+	return new_seed
+
+func _save_seed(seed_value: int):
+	var config = ConfigFile.new()
+	config.set_value("world", "seed", seed_value)
+	config.save(SAVE_PATH)
+
+# --- Water & Seabed ---
 
 func create_water():
 	var water_mesh = PlaneMesh.new()
@@ -70,13 +177,15 @@ func create_seabed():
 	seabed_mesh.size = Vector2(2000, 2000)
 	
 	var seabed_mat = StandardMaterial3D.new()
-	seabed_mat.albedo_color = Color("#1a2a1a") # Dark deep sea bottom
+	seabed_mat.albedo_color = Color("#1a2a1a")
 	
 	var seabed_visual = MeshInstance3D.new()
 	seabed_visual.mesh = seabed_mesh
 	seabed_visual.material_override = seabed_mat
 	seabed_visual.position = Vector3(0, SEABED_LEVEL - 0.1, 0)
 	add_child(seabed_visual)
+
+# --- Island System ---
 
 class IslandDef:
 	var x: float
@@ -86,6 +195,7 @@ class IslandDef:
 	var shape: String
 	var rotation: float
 	var elongation: float
+	var height_mult: float
 
 var islands: Array[IslandDef] = []
 
@@ -97,12 +207,32 @@ func _init_islands():
 	var main_island = IslandDef.new()
 	main_island.x = 0
 	main_island.z = 0
-	main_island.radius = CHUNK_SIZE * 0.25 # Slightly larger island
+	main_island.radius = CHUNK_SIZE * 0.12
 	main_island.island_seed = rng.randi()
 	main_island.shape = "blob"
 	main_island.rotation = rng.randf() * TAU
 	main_island.elongation = 1.3
+	main_island.height_mult = 1.0
 	islands.append(main_island)
+	
+	var num_secondary = rng.randi_range(4, 6)
+	for i in range(num_secondary):
+		var island = IslandDef.new()
+		var angle = rng.randf() * TAU
+		var dist = rng.randf_range(100.0, 200.0)
+		island.x = cos(angle) * dist
+		island.z = sin(angle) * dist
+		island.radius = rng.randf_range(20.0, 45.0)
+		island.island_seed = rng.randi()
+		island.shape = "blob"
+		island.rotation = rng.randf() * TAU
+		island.elongation = rng.randf_range(1.0, 1.8)
+		island.height_mult = rng.randf_range(0.5, 1.0)
+		islands.append(island)
+	
+	print("TerrainGenerator: Generated ", islands.size(), " islands")
+
+# --- Terrain Generation ---
 
 func generate_terrain():
 	_init_islands()
@@ -113,22 +243,22 @@ func generate_terrain():
 	
 	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	
+	var half = CHUNK_SIZE / 2.0
 	var steps: int = int(CHUNK_SIZE / STEP_SIZE)
 	for zi in range(steps - 1):
 		for xi in range(steps - 1):
-			var x_start = xi * STEP_SIZE - CHUNK_SIZE / 2.0
-			var z_start = zi * STEP_SIZE - CHUNK_SIZE / 2.0
+			var x_start = xi * STEP_SIZE - half
+			var z_start = zi * STEP_SIZE - half
 			
 			var h1 = get_height_at(x_start, z_start)
 			var h2 = get_height_at(x_start + STEP_SIZE, z_start)
 			var h3 = get_height_at(x_start, z_start + STEP_SIZE)
 			var h4 = get_height_at(x_start + STEP_SIZE, z_start + STEP_SIZE)
 			
-			# Triangle 1
 			add_vertex_simple(x_start, z_start, h1)
 			add_vertex_simple(x_start + STEP_SIZE, z_start, h2)
 			add_vertex_simple(x_start, z_start + STEP_SIZE, h3)
-			# Triangle 2
+			
 			add_vertex_simple(x_start + STEP_SIZE, z_start, h2)
 			add_vertex_simple(x_start + STEP_SIZE, z_start + STEP_SIZE, h4)
 			add_vertex_simple(x_start, z_start + STEP_SIZE, h3)
@@ -141,18 +271,26 @@ func add_vertex_simple(px, pz, ph):
 	surface_tool.set_uv(Vector2(px, pz))
 	surface_tool.add_vertex(Vector3(px, ph, pz))
 
-const HEIGHT_SNAP = 0.1 # Real-time smoothing
+const HEIGHT_SNAP = 0.1
 
 func get_height_at(px: float, pz: float) -> float:
 	var max_h = SEABED_LEVEL
 	for island in islands:
 		var dx = px - island.x
 		var dz = pz - island.z
-		var dist = sqrt(dx * dx + dz * dz)
+		
+		var cos_r = cos(island.rotation)
+		var sin_r = sin(island.rotation)
+		var rx = dx * cos_r - dz * sin_r
+		var rz = dx * sin_r + dz * cos_r
+		rx /= island.elongation
+		
+		var dist = sqrt(rx * rx + rz * rz)
 		var norm_dist = dist / (island.radius * 2.5)
 		
 		if norm_dist < 1.0:
-			var h = lerp(8.0, SEABED_LEVEL, pow(norm_dist, 2.0))
+			var base_height = 8.0 * island.height_mult
+			var h = lerp(base_height, SEABED_LEVEL, pow(norm_dist, 2.0))
 			h += noise.get_noise_2d(px, pz) * 2.5
 			if h > max_h: max_h = h
 			
@@ -161,64 +299,320 @@ func get_height_at(px: float, pz: float) -> float:
 func create_collision():
 	mesh_instance.create_trimesh_collision()
 
+# --- Vegetation & Props ---
+
 func generate_vegetation():
 	for child in get_children():
-		if child.name == "GrassContainer" or child is MultiMeshInstance3D:
+		if child is MultiMeshInstance3D:
 			child.queue_free()
 	
 	generate_palm_trees()
-	generate_grass()
+	generate_rocks()
+	generate_bushes()
+	generate_driftwood()
+
+# --- PALM TREES ---
 
 func generate_palm_trees():
-	var tree_mesh = create_palm_mesh()
+	var tree_mesh = _create_palm_mesh()
 	var mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = tree_mesh
-	mm.instance_count = 1000 # Lush island
+	mm.instance_count = 3000
 	
 	var count = 0
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed
 	
-	# Use a grid with jitter for better coverage
-	for z in range(0, CHUNK_SIZE, 5):
-		for x in range(0, CHUNK_SIZE, 5):
+	var half = CHUNK_SIZE / 2.0
+	for z in range(0, CHUNK_SIZE, 4):
+		for x in range(0, CHUNK_SIZE, 4):
 			if count >= mm.instance_count: break
 			
-			var cx = x - CHUNK_SIZE / 2.0
-			var cz = z - CHUNK_SIZE / 2.0
-			
-			# Jitter
+			var cx = x - half
+			var cz = z - half
 			var ox = rng.randf_range(-2.0, 2.0)
 			var oz = rng.randf_range(-2.0, 2.0)
-			
 			var h = get_height_at(cx + ox, cz + oz)
 			
 			if h > 1.2 and h < 8.0:
 				var v_n = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
-				if v_n > 0.0: # Moderate density
+				if v_n > 0.0:
 					var pos = Vector3(cx + ox, h, cz + oz)
 					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
-					var s = 1.0 + rng.randf() * 1.0 # Larger scale
+					var s = 1.0 + rng.randf() * 1.0
 					basis = basis.scaled(Vector3(s, s, s))
-					
 					mm.set_instance_transform(count, Transform3D(basis, pos))
 					count += 1
 			
 	mm.visible_instance_count = count
 	var mmi = MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	# Add custom name for easy identification
 	mmi.name = "PalmTreeInstances"
 	add_child(mmi)
 	print("TerrainGenerator: Spawned ", count, " palm trees")
 
-func generate_grass():
-	# SimpleGrassTextured addon was removed by user.
-	# Grass generation logic disabled.
-	pass
+# --- ROCKS ---
 
-func create_palm_mesh() -> ArrayMesh:
+func generate_rocks():
+	var rock_mesh = _create_rock_mesh()
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = rock_mesh
+	mm.instance_count = 2000
+	
+	var count = 0
+	var rng = RandomNumberGenerator.new()
+	rng.seed = noise.seed + 100
+	
+	var half = CHUNK_SIZE / 2.0
+	for z in range(0, CHUNK_SIZE, 5):
+		for x in range(0, CHUNK_SIZE, 5):
+			if count >= mm.instance_count: break
+			
+			var cx = x - half
+			var cz = z - half
+			var ox = rng.randf_range(-2.5, 2.5)
+			var oz = rng.randf_range(-2.5, 2.5)
+			var h = get_height_at(cx + ox, cz + oz)
+			
+			# Rocks on beaches (0.2-1.5), slopes (3-8), and underwater near shore (-1 to 0.2)
+			var place = false
+			var rock_noise = noise.get_noise_2d((cx + ox) * 4.0, (cz + oz) * 4.0)
+			
+			if h > -1.0 and h < 1.5 and rock_noise > 0.2:
+				place = true # Beach/shore rocks
+			elif h > 4.0 and h < 8.0 and rock_noise > 0.1:
+				place = true # Mountain rocks
+			
+			if place:
+				var pos = Vector3(cx + ox, h - 0.15, cz + oz)
+				var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
+				# Tilt rocks slightly
+				basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.3, 0.3))
+				basis = basis.rotated(Vector3.FORWARD, rng.randf_range(-0.3, 0.3))
+				var s = rng.randf_range(0.3, 1.8)
+				var sy = s * rng.randf_range(0.4, 1.2)
+				basis = basis.scaled(Vector3(s, sy, s))
+				mm.set_instance_transform(count, Transform3D(basis, pos))
+				count += 1
+	
+	mm.visible_instance_count = count
+	var mmi = MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.name = "RockInstances"
+	add_child(mmi)
+	print("TerrainGenerator: Spawned ", count, " rocks")
+
+func _create_rock_mesh() -> ArrayMesh:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	
+	var rock_mat = StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.45, 0.43, 0.40)
+	rock_mat.roughness = 0.95
+	st.set_material(rock_mat)
+	
+	# Irregular icosphere-like rock (deformed octahedron)
+	var rock_rng = RandomNumberGenerator.new()
+	rock_rng.seed = 42
+	
+	# Base vertices of a rough rock shape
+	var verts: Array[Vector3] = []
+	# Top
+	verts.append(Vector3(0, 0.7 + rock_rng.randf_range(-0.1, 0.15), 0))
+	# Middle ring (6 verts)
+	for i in range(6):
+		var angle = (float(i) / 6.0) * TAU + rock_rng.randf_range(-0.2, 0.2)
+		var r = 0.5 + rock_rng.randf_range(-0.15, 0.15)
+		var y = 0.25 + rock_rng.randf_range(-0.1, 0.1)
+		verts.append(Vector3(cos(angle) * r, y, sin(angle) * r))
+	# Bottom
+	verts.append(Vector3(0, -0.1, 0))
+	
+	# Top fan
+	for i in range(6):
+		var i_next = (i + 1) % 6
+		st.add_vertex(verts[0])
+		st.add_vertex(verts[1 + i])
+		st.add_vertex(verts[1 + i_next])
+	
+	# Bottom fan
+	for i in range(6):
+		var i_next = (i + 1) % 6
+		st.add_vertex(verts[7])
+		st.add_vertex(verts[1 + i_next])
+		st.add_vertex(verts[1 + i])
+	
+	st.generate_normals()
+	return st.commit()
+
+# --- BUSHES ---
+
+func generate_bushes():
+	var bush_mesh = _create_bush_mesh()
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = bush_mesh
+	mm.instance_count = 1500
+	
+	var count = 0
+	var rng = RandomNumberGenerator.new()
+	rng.seed = noise.seed + 200
+	
+	var half = CHUNK_SIZE / 2.0
+	for z in range(0, CHUNK_SIZE, 5):
+		for x in range(0, CHUNK_SIZE, 5):
+			if count >= mm.instance_count: break
+			
+			var cx = x - half
+			var cz = z - half
+			var ox = rng.randf_range(-2.0, 2.0)
+			var oz = rng.randf_range(-2.0, 2.0)
+			var h = get_height_at(cx + ox, cz + oz)
+			
+			# Bushes on grassy areas
+			if h > 1.5 and h < 5.5:
+				var bush_noise = noise.get_noise_2d((cx + ox) * 6.0, (cz + oz) * 6.0)
+				if bush_noise > 0.05:
+					var pos = Vector3(cx + ox, h, cz + oz)
+					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
+					var s = rng.randf_range(0.5, 1.5)
+					var sy = rng.randf_range(0.6, 1.2)
+					basis = basis.scaled(Vector3(s, sy, s))
+					mm.set_instance_transform(count, Transform3D(basis, pos))
+					count += 1
+	
+	mm.visible_instance_count = count
+	var mmi = MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.name = "BushInstances"
+	add_child(mmi)
+	print("TerrainGenerator: Spawned ", count, " bushes")
+
+func _create_bush_mesh() -> ArrayMesh:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	
+	var bush_mat = StandardMaterial3D.new()
+	bush_mat.albedo_color = Color(0.18, 0.42, 0.12)
+	bush_mat.roughness = 0.9
+	st.set_material(bush_mat)
+	
+	# Three overlapping spheroids for bushy look
+	var bush_rng = RandomNumberGenerator.new()
+	bush_rng.seed = 77
+	
+	for cluster in range(3):
+		var offset = Vector3(
+			bush_rng.randf_range(-0.2, 0.2),
+			bush_rng.randf_range(0.0, 0.15),
+			bush_rng.randf_range(-0.2, 0.2)
+		)
+		var rx = 0.35 + bush_rng.randf_range(-0.1, 0.1)
+		var ry = 0.25 + bush_rng.randf_range(-0.05, 0.1)
+		var rz = 0.35 + bush_rng.randf_range(-0.1, 0.1)
+		
+		# Simple 8-sided dome
+		var top = offset + Vector3(0, ry, 0)
+		for i in range(8):
+			var theta1 = (float(i) / 8.0) * TAU
+			var theta2 = (float(i + 1) / 8.0) * TAU
+			var p1 = offset + Vector3(cos(theta1) * rx, 0, sin(theta1) * rz)
+			var p2 = offset + Vector3(cos(theta2) * rx, 0, sin(theta2) * rz)
+			
+			# Top triangles
+			st.add_vertex(top)
+			st.add_vertex(p1)
+			st.add_vertex(p2)
+	
+	st.generate_normals()
+	return st.commit()
+
+# --- DRIFTWOOD ---
+
+func generate_driftwood():
+	var wood_mesh = _create_driftwood_mesh()
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = wood_mesh
+	mm.instance_count = 500
+	
+	var count = 0
+	var rng = RandomNumberGenerator.new()
+	rng.seed = noise.seed + 300
+	
+	var half = CHUNK_SIZE / 2.0
+	for z in range(0, CHUNK_SIZE, 8):
+		for x in range(0, CHUNK_SIZE, 8):
+			if count >= mm.instance_count: break
+			
+			var cx = x - half
+			var cz = z - half
+			var ox = rng.randf_range(-3.0, 3.0)
+			var oz = rng.randf_range(-3.0, 3.0)
+			var h = get_height_at(cx + ox, cz + oz)
+			
+			# Driftwood on beaches near waterline
+			if h > -0.2 and h < 1.2:
+				var wood_noise = noise.get_noise_2d((cx + ox) * 8.0, (cz + oz) * 8.0)
+				if wood_noise > 0.3:
+					var pos = Vector3(cx + ox, h, cz + oz)
+					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
+					# Lay flat with slight tilt
+					basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.15, 0.15))
+					var s = rng.randf_range(0.4, 1.2)
+					basis = basis.scaled(Vector3(s, s * 0.6, s))
+					mm.set_instance_transform(count, Transform3D(basis, pos))
+					count += 1
+	
+	mm.visible_instance_count = count
+	var mmi = MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.name = "DriftwoodInstances"
+	add_child(mmi)
+	print("TerrainGenerator: Spawned ", count, " driftwood pieces")
+
+func _create_driftwood_mesh() -> ArrayMesh:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	
+	var wood_mat = StandardMaterial3D.new()
+	wood_mat.albedo_color = Color(0.55, 0.42, 0.28)
+	wood_mat.roughness = 0.95
+	st.set_material(wood_mat)
+	
+	# Irregular log shape — elongated hexagonal prism
+	var length = 1.2
+	var radius = 0.08
+	var segments = 5
+	
+	for j in range(segments):
+		var theta1 = (float(j) / segments) * TAU
+		var theta2 = (float(j + 1) / segments) * TAU
+		
+		var r1a = radius * (1.0 + sin(theta1 * 3.0) * 0.3)
+		var r1b = radius * (1.0 + sin(theta2 * 3.0) * 0.3)
+		
+		var p1 = Vector3(-length / 2.0, cos(theta1) * r1a, sin(theta1) * r1a)
+		var p2 = Vector3(-length / 2.0, cos(theta2) * r1b, sin(theta2) * r1b)
+		var p3 = Vector3(length / 2.0, cos(theta1) * r1a * 0.7, sin(theta1) * r1a * 0.7)
+		var p4 = Vector3(length / 2.0, cos(theta2) * r1b * 0.7, sin(theta2) * r1b * 0.7)
+		
+		st.add_vertex(p1)
+		st.add_vertex(p2)
+		st.add_vertex(p3)
+		
+		st.add_vertex(p2)
+		st.add_vertex(p4)
+		st.add_vertex(p3)
+	
+	st.generate_normals()
+	return st.commit()
+
+# --- PALM TREE MESH ---
+
+func _create_palm_mesh() -> ArrayMesh:
 	var st = SurfaceTool.new()
 	
 	# TRUNK
@@ -242,7 +636,7 @@ func create_palm_mesh() -> ArrayMesh:
 		var p3 = Vector3(cos(theta1) * r_top, height, sin(theta1) * r_top)
 		var p4 = Vector3(cos(theta2) * r_top, height, sin(theta2) * r_top)
 		
-		st.set_normal(Vector3(cos(theta1), 0, sin(theta1))) # Flat shading
+		st.set_normal(Vector3(cos(theta1), 0, sin(theta1)))
 		st.add_vertex(p1)
 		st.add_vertex(p2)
 		st.add_vertex(p3)
@@ -260,11 +654,11 @@ func create_palm_mesh() -> ArrayMesh:
 	leaf_mat.roughness = 1.0
 	st.set_material(leaf_mat)
 	
-	var num_leaves = 6 # One more for luck
+	var num_leaves = 6
 	for l in range(num_leaves):
 		var angle = (float(l) / num_leaves) * TAU
-		var w = 0.5 # Wider leaves
-		var leaf_length = 2.5 # Longer leaves
+		var w = 0.5
+		var leaf_length = 2.5
 		
 		var center = Vector3(0, height, 0)
 		var dir = Vector3(cos(angle), -0.25, sin(angle)).normalized()
@@ -279,11 +673,9 @@ func create_palm_mesh() -> ArrayMesh:
 		var v3 = p_end - right * 0.1
 		var v4 = p_end + right * 0.1
 		
-		# Top
 		st.set_normal(up)
 		st.add_vertex(v1); st.add_vertex(v2); st.add_vertex(v3)
 		st.add_vertex(v2); st.add_vertex(v4); st.add_vertex(v3)
-		# Bottom
 		st.set_normal(-up)
 		st.add_vertex(v2); st.add_vertex(v1); st.add_vertex(v3)
 		st.add_vertex(v2); st.add_vertex(v3); st.add_vertex(v4)

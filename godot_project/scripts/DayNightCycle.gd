@@ -104,8 +104,8 @@ func _process(delta: float) -> void:
 		var stars = (1.0 - day_blend) * 3.0
 		sky_mat.set_shader_parameter("stars_intensity", stars)
 		
-		# Cloud density (less at night)
-		var cloud_density = lerp(0.2, 0.5, day_blend)
+		# Cloud density (significantly reduced)
+		var cloud_density = lerp(0.1, 0.25, day_blend)
 		sky_mat.set_shader_parameter("clouds_density", cloud_density)
 	
 	# Ambient light

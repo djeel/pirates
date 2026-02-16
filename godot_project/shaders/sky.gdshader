@@ -10,11 +10,13 @@ uniform sampler2D cloud_curves;
 uniform int clouds_samples : hint_range(8, 32, 8) = 16;
 uniform int shadow_sample : hint_range(1, 4, 1) = 4;
 
-uniform float clouds_density : hint_range(0.0, 1.0, 0.1) = 0.5;
+uniform float clouds_density : hint_range(0.0, 1.0, 0.1) = 0.3;
 uniform float clouds_scale : hint_range(0.5, 1.5, 0.1) = 1.0;
 uniform float clouds_smoothness : hint_range(0.01, 0.1, 0.01) = 0.035;
 uniform vec3 clouds_light_color : source_color;
 uniform float clouds_shadow_intensity : hint_range(0.1, 10.0, 0.1) = 1.0;
+uniform float cloud_speed : hint_range(0.0, 0.1, 0.001) = 0.01;
+uniform vec2 cloud_direction = vec2(1.0, 1.0);
 
 group_uniforms sky;
 
@@ -72,10 +74,9 @@ mat3 direction_to_matrix(vec3 direction) {
 }
 
 float cloud_density(vec3 p, float progress){
-	float t_o = TIME * 0.001;
-	float t_o_small = TIME * -0.005;
-	float noise = texture(cloud_noise_sampler, p.xy * 4.0 + t_o_small).x * 0.1 + 0.9;
-	float clouds_shape = texture(cloud_shape_sampler, (p.xy + t_o) * clouds_scale).x;
+	vec2 moving_p = p.xy + normalize(cloud_direction) * (TIME * cloud_speed);
+	float noise = texture(cloud_noise_sampler, moving_p * 4.0).x * 0.1 + 0.9;
+	float clouds_shape = texture(cloud_shape_sampler, moving_p * clouds_scale).x;
 	float height_curve = texture(cloud_curves, vec2(progress, 0.0)).x;
 	float base_density = 1.0 - clouds_density;
 	float density = 

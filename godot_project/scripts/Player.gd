@@ -56,7 +56,8 @@ var scope_vignette_inner: float = 0.0 # Animated # Root container inside viewpor
 var last_terrain_seed: int = -1 # To detect map regeneration
 var map_generating: bool = false
 var map_ready: bool = false
-var is_frozen: bool = true # Prevent falling through world during load
+var is_frozen: bool = false
+var was_in_water: bool = false # Water detection
 var settings_manager: Node = null
 
 func _enter_tree():
@@ -789,6 +790,15 @@ func _physics_process(delta):
 
 	var speed = WALK_SPEED
 	var is_moving = false
+	
+	# Water splash detection
+	var in_water = global_position.y < -0.1
+	if in_water and not was_in_water:
+		if velocity.y < -4.0: # Significant impact
+			var net = get_node_or_null("/root/Main/NetworkManager")
+			if net:
+				net.rpc_spawn_splash.rpc(global_position, 1.0)
+	was_in_water = in_water
 	
 	var is_crouching = Input.is_action_pressed("crouch") and is_on_floor()
 	if is_crouching:

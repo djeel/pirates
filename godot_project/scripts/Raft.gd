@@ -21,6 +21,7 @@ const WATER_LEVEL: float = 0.0
 
 # --- State ---
 var pilot: Node3D = null
+var was_submerged_flags: Dictionary = {} # probe_name -> bool
 
 # --- References ---
 @onready var probes: Node3D = $Probes
@@ -84,6 +85,17 @@ func _physics_process(_delta: float) -> void:
 			var force_point: Vector3 = probe.global_position - global_position
 			apply_force(Vector3.UP * float_force * depth, force_point)
 			submerged += 1
+			
+			# Splash logic
+			if not was_submerged_flags.get(probe.name, false):
+				if linear_velocity.y < -3.0: # Significant impact
+					var net = get_node_or_null("/root/Main/NetworkManager")
+					if net:
+						net.rpc_spawn_splash.rpc(probe.global_position, 1.2)
+			
+			was_submerged_flags[probe.name] = true
+		else:
+			was_submerged_flags[probe.name] = false
 	
 	# --- Self-righting (anti-flip) ---
 	var up = global_transform.basis.y

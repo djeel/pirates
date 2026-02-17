@@ -16,6 +16,8 @@ var player_scene = load("res://scenes/Player.tscn")
 @warning_ignore("unused_signal")
 signal upnp_completed(ip)
 
+var splash_scene = load("res://scenes/WaterSplash.tscn")
+
 func _ready():
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -281,6 +283,13 @@ func _teleport_raft_to_spawn(raft_node):
 		)
 	else:
 		raft_node.visible = true
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_spawn_splash(pos: Vector3, splash_scale: float = 1.1):
+	var s = splash_scene.instantiate()
+	add_child(s)
+	s.global_position = pos
+	s.scale = Vector3(splash_scale, splash_scale, splash_scale)
 
 func _input(_event):
 	# Input handled by PauseMenu.gd now for the most part, 

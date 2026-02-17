@@ -3,7 +3,7 @@ extends Control
 @onready var main_page = $MainPage
 @onready var join_page = $JoinPage
 @onready var host_page = $HostPage
-@onready var options_page = $OptionsPage
+# Options UI is separate instance
 @onready var loading_overlay = $LoadingOverlay
 
 @onready var host_btn = $MainPage/HostButton
@@ -21,10 +21,7 @@ extends Control
 @onready var confirm_join_btn = $JoinPage/VBox/ConfirmJoin
 @onready var back_join_btn = $JoinPage/VBox/BackFromJoin
 
-# Options Page
-@onready var fov_slider = $OptionsPage/VBox/FOVSlider
-@onready var sens_slider = $OptionsPage/VBox/SensSlider
-@onready var close_options_btn = $OptionsPage/VBox/CloseOptions
+@onready var options_ui = $OptionsUI
 
 @onready var ip_label = $IPLabel
 
@@ -48,20 +45,25 @@ func _ready():
 	back_join_btn.pressed.connect(_show_main_page)
 	address_input.text_submitted.connect(_on_address_submitted)
 	
-	# Options Page
-	close_options_btn.pressed.connect(_show_main_page)
-	fov_slider.value_changed.connect(_on_fov_changed)
-	sens_slider.value_changed.connect(_on_sens_changed)
+	# Options Page (handled internally by OptionsUI)
+	options_ui.close_requested.connect(_show_main_page)
 	
 	network_manager.upnp_completed.connect(_on_upnp_completed)
 	
 	_show_main_page()
 
+func _input(event):
+	if event.is_action_pressed("ui_cancel") and visible:
+		# If we are on a sub-page, go back to main menu
+		if join_page.visible or host_page.visible or options_ui.visible:
+			_show_main_page()
+			get_viewport().set_input_as_handled()
+
 func _show_main_page():
 	main_page.visible = true
 	join_page.visible = false
 	host_page.visible = false
-	options_page.visible = false
+	options_ui.visible = false
 
 func _on_join_nav_pressed():
 	main_page.visible = false
@@ -70,7 +72,7 @@ func _on_join_nav_pressed():
 
 func _on_options_nav_pressed():
 	main_page.visible = false
-	options_page.visible = true
+	options_ui.visible = true
 
 func _on_upnp_completed(ip):
 	ip_label.text = "External IP: " + str(ip)
@@ -102,11 +104,3 @@ func get_seed_input() -> String:
 	if seed_input:
 		return seed_input.text
 	return ""
-
-# --- Settings Logic ---
-
-func _on_fov_changed(_val):
-	pass
-
-func _on_sens_changed(_val):
-	pass

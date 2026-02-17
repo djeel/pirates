@@ -1,7 +1,7 @@
 extends Node3D
 ## Day/Night Cycle - Controls stylized sky shader
 
-@export var day_duration: float = 120.0
+@export var day_duration: float = 600.0
 @export var time_of_day: float = 0.3
 
 @onready var sun: DirectionalLight3D = $"../DirectionalLight3D"

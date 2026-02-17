@@ -1,16 +1,12 @@
 extends Control
 
 @onready var main_panel = $Panel
-@onready var options_page = $OptionsPage
+@onready var options_ui = $OptionsUI
 
 @onready var resume_btn = $Panel/VBox/ResumeButton
 @onready var disconnect_btn = $Panel/VBox/DisconnectButton
 @onready var settings_btn = $Panel/VBox/SettingsButton
 
-# Options UI
-@onready var fov_slider = $OptionsPage/VBox/FOVSlider
-@onready var sens_slider = $OptionsPage/VBox/SensSlider
-@onready var close_options_btn = $OptionsPage/VBox/CloseOptions
 
 var network_manager
 
@@ -21,7 +17,7 @@ func _ready():
 	disconnect_btn.pressed.connect(_on_disconnect_pressed)
 	settings_btn.pressed.connect(_on_settings_pressed)
 	
-	close_options_btn.pressed.connect(_show_main_panel)
+	options_ui.close_requested.connect(_show_main_panel)
 	
 	visible = false
 
@@ -30,7 +26,11 @@ func _input(event):
 		if visible:
 			_on_resume_pressed()
 		else:
-			# Only show if in-game (connected)
+			# Only show if in-game (connected) and NOT in main menu
+			var main_menu = get_node_or_null("/root/Main/NetworkManager/CanvasLayer/MainMenu")
+			if main_menu and main_menu.visible:
+				return
+				
 			if multiplayer.has_multiplayer_peer():
 				show_menu()
 
@@ -42,7 +42,7 @@ func show_menu():
 
 func _show_main_panel():
 	main_panel.visible = true
-	options_page.visible = false
+	options_ui.visible = false
 
 func _on_resume_pressed():
 	visible = false
@@ -55,4 +55,4 @@ func _on_disconnect_pressed():
 
 func _on_settings_pressed():
 	main_panel.visible = false
-	options_page.visible = true
+	options_ui.visible = true

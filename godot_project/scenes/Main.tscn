@@ -124,7 +124,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -60)
 
 [node name="DayNightCycle" type="Node3D" parent="."]
 script = ExtResource("4_daynightcycle")
-day_duration = 30.0
 time_of_day = 0.3
 
 [node name="HUD" type="CanvasLayer" parent="."]

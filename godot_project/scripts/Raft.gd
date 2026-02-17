@@ -129,8 +129,8 @@ func _physics_process(_delta: float) -> void:
 		linear_damp = water_drag
 		angular_damp = angular_drag
 	else:
-		linear_damp = 5.0
-		angular_damp = 5.0
+		linear_damp = 0.1 # Real air damping
+		angular_damp = 0.5
 
 func set_pilot(node: Node3D) -> void:
 	pilot = node

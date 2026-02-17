@@ -1,28 +1,33 @@
-[gd_scene load_steps=3 format=3 uid="uid://mainmenu_uid"]
+[gd_scene load_steps=4 format=3 uid="uid://mainmenu_uid"]
+
+[ext_resource type="Script" path="res://scripts/MainMenu.gd" id="1_script"]
+[ext_resource type="PackedScene" uid="uid://options_ui_uid" path="res://scenes/OptionsUI.tscn" id="OptionsUI_scn"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_normal"]
-bg_color = Color(0.1, 0.08, 0.05, 0.8)
+bg_color = Color(0.1, 0.08, 0.05, 0.9)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
 border_color = Color(0.6, 0.5, 0.3, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.5)
+shadow_size = 10
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hover"]
-bg_color = Color(0.2, 0.16, 0.1, 0.9)
+bg_color = Color(0.2, 0.16, 0.1, 0.95)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
 border_color = Color(0.8, 0.7, 0.4, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -31,6 +36,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+script = ExtResource("1_script")
 
 [node name="Background" type="ColorRect" parent="."]
 layout_mode = 1
@@ -118,10 +124,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -100.0
-offset_right = 200.0
-offset_bottom = 100.0
+offset_left = -250.0
+offset_top = -180.0
+offset_right = 250.0
+offset_bottom = 120.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
@@ -142,12 +148,15 @@ alignment = 1
 
 [node name="Label" type="Label" parent="JoinPage/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(0.9, 0.8, 0.6, 1)
+theme_override_font_sizes/font_size = 32
 text = "JOIN CREW"
 horizontal_alignment = 1
 
 [node name="AddressInput" type="LineEdit" parent="JoinPage/VBox"]
+custom_minimum_size = Vector2(0, 45)
 layout_mode = 2
+theme_override_font_sizes/font_size = 18
 placeholder_text = "Enter Captain's IP..."
 alignment = 1
 
@@ -167,9 +176,9 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -120.0
-offset_right = 200.0
+offset_left = -250.0
+offset_top = -180.0
+offset_right = 250.0
 offset_bottom = 120.0
 grow_horizontal = 2
 grow_vertical = 2
@@ -191,12 +200,15 @@ alignment = 1
 
 [node name="Label" type="Label" parent="HostPage/VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(0.9, 0.8, 0.6, 1)
+theme_override_font_sizes/font_size = 32
 text = "PREPARE EXPEDITION"
 horizontal_alignment = 1
 
 [node name="SeedInput" type="LineEdit" parent="HostPage/VBox"]
+custom_minimum_size = Vector2(0, 45)
 layout_mode = 2
+theme_override_font_sizes/font_size = 18
 placeholder_text = "Random Seed (or enter text)"
 alignment = 1
 tooltip_text = "Leave empty for a random world!"
@@ -254,68 +266,6 @@ theme_override_font_sizes/font_size = 32
 text = "Building World..."
 horizontal_alignment = 1
 
-[node name="OptionsPage" type="Panel" parent="."]
+[node name="OptionsUI" parent="." instance=ExtResource("OptionsUI_scn")]
 visible = false
 layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -150.0
-offset_right = 200.0
-offset_bottom = 150.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
-
-[node name="VBox" type="VBoxContainer" parent="OptionsPage"]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 20.0
-offset_top = 20.0
-offset_right = -20.0
-offset_bottom = -20.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_constants/separation = 15
-
-[node name="Label" type="Label" parent="OptionsPage/VBox"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 28
-text = "OPTIONS"
-horizontal_alignment = 1
-
-[node name="FOVLabel" type="Label" parent="OptionsPage/VBox"]
-layout_mode = 2
-text = "Field of View"
-
-[node name="FOVSlider" type="HSlider" parent="OptionsPage/VBox"]
-layout_mode = 2
-min_value = 60.0
-max_value = 110.0
-value = 75.0
-
-[node name="SensLabel" type="Label" parent="OptionsPage/VBox"]
-layout_mode = 2
-text = "Mouse Sensitivity"
-
-[node name="SensSlider" type="HSlider" parent="OptionsPage/VBox"]
-layout_mode = 2
-min_value = 0.001
-max_value = 0.01
-step = 0.001
-value = 0.002
-
-[node name="KeysLabel" type="Label" parent="OptionsPage/VBox"]
-layout_mode = 2
-text = "Keybinds (Not implemented)"
-horizontal_alignment = 1
-
-[node name="CloseOptions" type="Button" parent="OptionsPage/VBox"]
-layout_mode = 2
-size_flags_vertical = 10
-text = "BACK"

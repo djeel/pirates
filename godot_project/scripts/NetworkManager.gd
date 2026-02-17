@@ -58,22 +58,16 @@ func _setup_cinematic_effect():
 func _on_terrain_ready():
 	var my_id = multiplayer.get_unique_id()
 	var p = get_node_or_null(str(my_id))
-	# Player already spawned in host_game, so just teleport
 	if p:
-		# Teleport to PRECISE spawn (from initial guess)
 		_teleport_player_to_spawn(p, my_id)
 		p.is_frozen = false
 		p.visible = true
 	
-	# Teleport Raft
-	var raft = get_node_or_null("/root/Main/Raft")
+	# Raft visibility initially (stays hidden in sky until triggered by arrival sequence)
+	var raft = get_node("/root/Main/Raft") if has_node("/root/Main/Raft") else get_node_or_null("../Raft")
 	if raft:
-		raft.global_position = terrain.raft_spawn_pos
-		raft.rotation = Vector3.ZERO
-		if raft is RigidBody3D:
-			raft.linear_velocity = Vector3.ZERO
-			raft.angular_velocity = Vector3.ZERO
-		raft.visible = true
+		# Initial safety hide
+		raft.visible = false
 
 func host_game():
 	var peer = ENetMultiplayerPeer.new()
@@ -248,11 +242,45 @@ func _teleport_player_to_spawn(p_node, id):
 		color_tween.tween_property(cinematic_mat, "shader_parameter/saturation", 1.0, 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		color_tween.tween_callback(func(): cinematic_rect.visible = false)
 	
+	# Trigger Raft drop half-way through arrival
+	var raft = get_node("/root/Main/Raft") if has_node("/root/Main/Raft") else get_node_or_null("../Raft")
+	if raft:
+		var raft_timer = get_tree().create_timer(0.5)
+		raft_timer.timeout.connect(func(): _teleport_raft_to_spawn(raft))
+
 	# Unfreeze only after arriving
 	tween.tween_callback(func():
 		p_node.is_frozen = false
 		print("NetworkManager: Player drop initiated!")
 	)
+
+func _teleport_raft_to_spawn(raft_node):
+	# Position high in the sky directly above the calculated raft spawn
+	var target_pos = terrain.raft_spawn_pos
+	target_pos.y = 120.0
+	
+	print("NetworkManager: Dropping raft near beach at ", target_pos)
+	
+	if multiplayer.is_server():
+		raft_node.global_position = target_pos
+		raft_node.rotation = Vector3.ZERO
+		
+		if raft_node is RigidBody3D:
+			raft_node.linear_velocity = Vector3.ZERO
+			raft_node.angular_velocity = Vector3.ZERO
+			raft_node.freeze = true
+			
+		raft_node.visible = true
+		
+		# Short delay before it actually falls
+		var fall_timer = get_tree().create_timer(1.0)
+		fall_timer.timeout.connect(func():
+			if is_instance_valid(raft_node) and raft_node is RigidBody3D:
+				raft_node.freeze = false
+				print("NetworkManager: Raft fall started!")
+		)
+	else:
+		raft_node.visible = true
 
 func _input(_event):
 	# Input handled by PauseMenu.gd now for the most part, 

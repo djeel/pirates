@@ -57,6 +57,7 @@ var last_terrain_seed: int = -1 # To detect map regeneration
 var map_generating: bool = false
 var map_ready: bool = false
 var is_frozen: bool = true # Prevent falling through world during load
+var settings_manager: Node = null
 
 func _enter_tree():
 	set_multiplayer_authority(name.to_int())
@@ -82,6 +83,18 @@ func _ready():
 	var item_wheel = get_node_or_null("/root/Main/ItemWheel")
 	if item_wheel:
 		item_wheel.item_selected.connect(_on_item_selected)
+	
+	# Settings
+	settings_manager = get_node("/root/SettingsManager")
+	if settings_manager:
+		settings_manager.settings_changed.connect(_on_settings_changed)
+		_on_settings_changed()
+
+func _on_settings_changed():
+	if not settings_manager: return
+	mouse_sensitivity = settings_manager.mouse_sensitivity
+	if camera:
+		camera.fov = settings_manager.fov
 
 func _capture_mouse():
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)

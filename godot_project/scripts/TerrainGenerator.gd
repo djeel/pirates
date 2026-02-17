@@ -93,7 +93,6 @@ func _find_spawn_points():
 	# Try multiple angles to find a good beach spot
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed + 999
-	var best_angle = 0.0
 	
 	for i in range(16):
 		var angle = (float(i) / 16.0) * TAU
@@ -109,7 +108,6 @@ func _find_spawn_points():
 				var raft_px = main.x + cos(angle) * float(dist_step + 12)
 				var raft_pz = main.z + sin(angle) * float(dist_step + 12)
 				best_raft = Vector3(raft_px, -0.3, raft_pz)
-				best_angle = angle
 				break
 		if best_beach.y < 3.0:
 			break
@@ -319,67 +317,27 @@ func generate_vegetation():
 	
 	generate_palm_trees()
 	generate_rocks()
+	_create_bush_variants()
 	generate_bushes()
 	generate_driftwood()
 
 # --- PALM TREES ---
 
 func generate_palm_trees():
-	var tree_mesh = _create_palm_mesh()
-	var mm = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = tree_mesh
-	mm.instance_count = 3000
-	
-	var count = 0
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed
 	
-	var half = CHUNK_SIZE / 2.0
-	for z in range(0, CHUNK_SIZE, 4):
-		for x in range(0, CHUNK_SIZE, 4):
-			if count >= mm.instance_count: break
-			
-			var cx = x - half
-			var cz = z - half
-			var ox = rng.randf_range(-2.0, 2.0)
-			var oz = rng.randf_range(-2.0, 2.0)
-			var h = get_height_at(cx + ox, cz + oz)
-			
-			if h > 1.2 and h < 8.0:
-				var v_n = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
-				if v_n > 0.0:
-					var pos = Vector3(cx + ox, h, cz + oz)
-					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
-					var s = 1.0 + rng.randf() * 1.0
-					basis = basis.scaled(Vector3(s, s, s))
-					mm.set_instance_transform(count, Transform3D(basis, pos))
-					count += 1
-			
-	mm.visible_instance_count = count
-	var mmi = MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.name = "PalmTreeInstances"
-	add_child(mmi)
-	print("TerrainGenerator: Spawned ", count, " palm trees")
-
-# --- ROCKS ---
-
-func generate_rocks():
-	var rock_mesh = _create_rock_mesh()
-	var mm = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = rock_mesh
-	mm.instance_count = 2000
+	var trees_root = Node3D.new()
+	trees_root.name = "PalmTrees"
+	add_child(trees_root)
 	
 	var count = 0
-	var rng = RandomNumberGenerator.new()
-	rng.seed = noise.seed + 100
-	
+	var max_trees = 1200 # Balanced density vs physics cost
 	var half = CHUNK_SIZE / 2.0
+	
 	for z in range(0, CHUNK_SIZE, 5):
 		for x in range(0, CHUNK_SIZE, 5):
-			if count >= mm.instance_count: break
+			if count >= max_trees: break
 			
 			var cx = x - half
 			var cz = z - half
@@ -387,188 +345,282 @@ func generate_rocks():
 			var oz = rng.randf_range(-2.5, 2.5)
 			var h = get_height_at(cx + ox, cz + oz)
 			
-			# Rocks on beaches (0.2-1.5), slopes (3-8), and underwater near shore (-1 to 0.2)
-			var place = false
-			# Cellular noise for clumping (rocks like to group)
+			if h > 1.2 and h < 8.0:
+				var v_n = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
+				if v_n > 0.0:
+					var tree_node = _create_collidable_palm(rng)
+					tree_node.position = Vector3(cx + ox, h, cz + oz)
+					trees_root.add_child(tree_node)
+					count += 1
+			
+	print("TerrainGenerator: Spawned ", count, " physical curved palm trees")
+
+func _create_collidable_palm(rng: RandomNumberGenerator) -> StaticBody3D:
+	var tree_body = StaticBody3D.new()
+	
+	var mesh_inst = MeshInstance3D.new()
+	# Pass a sub-seed for unique curve per tree
+	mesh_inst.mesh = _create_palm_mesh(rng.randi())
+	
+	var s = rng.randf_range(0.8, 1.5)
+	mesh_inst.scale = Vector3(s, s, s)
+	mesh_inst.rotation_degrees.y = rng.randf() * 360.0
+	tree_body.add_child(mesh_inst)
+	
+	# Stable primitive collision for trunk (fixes falling through floor)
+	var col = CollisionShape3D.new()
+	var trunk_shape = CylinderShape3D.new()
+	trunk_shape.height = 4.5
+	trunk_shape.radius = 0.22 # Tighter hitbox as requested
+	col.shape = trunk_shape
+	col.position.y = 2.25 # Center of 4.5m height
+	col.scale = mesh_inst.scale
+	tree_body.add_child(col)
+	
+	return tree_body
+
+# --- ROCKS ---
+
+func generate_rocks():
+	var rng = RandomNumberGenerator.new()
+	rng.seed = noise.seed + 100
+	
+	# Group rocks in a container for easy cleanup
+	var rocks_root = Node3D.new()
+	rocks_root.name = "Rocks"
+	add_child(rocks_root)
+	
+	var half = CHUNK_SIZE / 2.0
+	var count = 0
+	var max_rocks = 600 # Limiting for performance since we now have collision nodes
+	
+	# Use a coarser grid for rock placement to keep node count sane
+	for z in range(0, CHUNK_SIZE, 8):
+		for x in range(0, CHUNK_SIZE, 8):
+			if count >= max_rocks: break
+			
+			var cx = x - half
+			var cz = z - half
+			var ox = rng.randf_range(-3.5, 3.5)
+			var oz = rng.randf_range(-3.5, 3.5)
+			var h = get_height_at(cx + ox, cz + oz)
+			
 			var rock_noise = noise.get_noise_2d((cx + ox) * 4.0, (cz + oz) * 4.0)
-			var cluster_noise = noise.get_noise_2d((cx + ox) * 0.5, (cz + oz) * 0.5) # Large clusters
+			var cluster_noise = noise.get_noise_2d((cx + ox) * 0.5, (cz + oz) * 0.5)
 			
-			if h > -1.0 and h < 1.5 and rock_noise > 0.25:
-				place = true # Beach/shore rocks
-			elif h > 4.0 and h < 8.0 and (rock_noise > 0.1 or cluster_noise > 0.4):
-				place = true # Mountain/Cliff outcroppings
-			
+			var place = false
+			if h > -1.0 and h < 1.5 and rock_noise > 0.3:
+				place = true # Beach
+			elif h > 4.0 and h < 8.0 and (rock_noise > 0.15 or cluster_noise > 0.45):
+				place = true # Peaks
+				
 			if place:
-				var pos = Vector3(cx + ox, h - 0.2, cz + oz) # Slightly deeper in ground
-				var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
-				# Tilt rocks more organically
-				basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.5, 0.5))
-				basis = basis.rotated(Vector3.FORWARD, rng.randf_range(-0.5, 0.5))
-				
-				# Scale: very small to huge boulders
-				var size_roll = rng.randf()
-				var s: float
-				if size_roll < 0.5:
-					s = rng.randf_range(0.2, 1.2) # Small rocks
-				elif size_roll < 0.8:
-					s = rng.randf_range(1.5, 3.5) # Medium
-				else:
-					s = rng.randf_range(4.0, 9.0) # Massive crags
-				
-				# Non-uniform scaling for rocky look
-				var sx = s * rng.randf_range(0.8, 1.4)
-				var sy = s * rng.randf_range(0.5, 1.2)
-				var sz = s * rng.randf_range(0.8, 1.4)
-				basis = basis.scaled(Vector3(sx, sy, sz))
-				
-				mm.set_instance_transform(count, Transform3D(basis, pos))
+				var rock_node = _create_collidable_rock(rng)
+				rock_node.position = Vector3(cx + ox, h - 0.2, cz + oz)
+				rocks_root.add_child(rock_node)
 				count += 1
 	
-	mm.visible_instance_count = count
-	var mmi = MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.name = "RockInstances"
-	add_child(mmi)
-	print("TerrainGenerator: Spawned ", count, " rocks")
+	print("TerrainGenerator: Spawned ", count, " collidable rocks")
 
-func _create_rock_mesh() -> ArrayMesh:
+func _create_collidable_rock(rng: RandomNumberGenerator) -> StaticBody3D:
+	var rock_body = StaticBody3D.new()
+	
+	var mesh_inst = MeshInstance3D.new()
+	mesh_inst.mesh = _create_rock_mesh(rng.randi()) # Unique rock shape per instance
+	
+	# Random orientation and scale
+	var s = 1.0
+	var roll = rng.randf()
+	if roll < 0.5: s = rng.randf_range(0.3, 1.5)
+	elif roll < 0.85: s = rng.randf_range(1.5, 4.0)
+	else: s = rng.randf_range(4.0, 10.0)
+	
+	mesh_inst.scale = Vector3(
+		s * rng.randf_range(0.8, 1.4),
+		s * rng.randf_range(0.5, 1.2),
+		s * rng.randf_range(0.8, 1.4)
+	)
+	mesh_inst.rotation_degrees = Vector3(
+		rng.randf_range(-30, 30),
+		rng.randf() * 360.0,
+		rng.randf_range(-30, 30)
+	)
+	
+	rock_body.add_child(mesh_inst)
+	
+	# Simplified collision shape (convex)
+	var col = CollisionShape3D.new()
+	col.shape = mesh_inst.mesh.create_convex_shape()
+	col.scale = mesh_inst.scale
+	col.rotation = mesh_inst.rotation
+	rock_body.add_child(col)
+	
+	return rock_body
+
+func _create_rock_mesh(p_seed: int) -> ArrayMesh:
 	var st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	
 	var rock_mat = StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.42, 0.4, 0.38)
-	rock_mat.roughness = 0.9
+	rock_mat.albedo_color = Color(0.4, 0.38, 0.36)
+	rock_mat.roughness = 0.92
+	# Force double sided in case of winding flips on craggy parts
+	rock_mat.cull_mode = StandardMaterial3D.CULL_DISABLED
 	st.set_material(rock_mat)
 	
-	# Create a "shattered" look using noise displacement on segments
-	var rock_noise = FastNoiseLite.new()
-	rock_noise.seed = 123
-	rock_noise.frequency = 0.1
+	var r_noise = FastNoiseLite.new()
+	r_noise.seed = p_seed
+	r_noise.frequency = 0.3
+	r_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	
-	# A sphere-like box mesh
-	var res = 3
-	var verts: Array[Vector3] = []
+	# Sharper octahedron approach for crystalline look
+	var verts: Array[Vector3] = [
+		Vector3(0, 1, 0), Vector3(0, -1, 0),
+		Vector3(1, 0, 0), Vector3(-1, 0, 0),
+		Vector3(0, 0, 1), Vector3(0, 0, -1)
+	]
 	
-	# Generate points on a cube and project to sphere with noise
-	for side in range(6):
-		for y in range(res + 1):
-			for x in range(res + 1):
-				var u = float(x) / res * 2.0 - 1.0
-				var v = float(y) / res * 2.0 - 1.0
-				var p: Vector3
-				match side:
-					0: p = Vector3(u, v, 1.0)
-					1: p = Vector3(u, v, -1.0)
-					2: p = Vector3(1.0, u, v)
-					3: p = Vector3(-1.0, u, v)
-					4: p = Vector3(u, 1.0, v)
-					5: p = Vector3(u, -1.0, v)
-				
-				p = p.normalized() * 0.5
-				# Apply jagged noise to vertices
-				var dist = rock_noise.get_noise_3dv(p * 15.0) * 0.25
-				p += p.normalized() * dist
-				verts.append(p)
+	# Displace with sharp noise
+	for i in range(verts.size()):
+		var noise_val = r_noise.get_noise_3dv(verts[i] * 5.0)
+		var d = (0.5 + noise_val * 0.8) # Stronger displacement
+		verts[i] = verts[i].normalized() * d
 	
-	# Add faces (approximate for the 6 sides)
-	var per_side = (res + 1) * (res + 1)
-	for side in range(6):
-		var offset = side * per_side
-		for y in range(res):
-			for x in range(res):
-				var i = offset + y * (res + 1) + x
-				# Triangle 1
-				st.add_vertex(verts[i])
-				st.add_vertex(verts[i + 1])
-				st.add_vertex(verts[i + res + 1])
-				# Triangle 2
-				st.add_vertex(verts[i + 1])
-				st.add_vertex(verts[i + res + 2])
-				st.add_vertex(verts[i + res + 1])
+	var tris = [
+		0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2,
+		1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5
+	]
 	
-	st.generate_normals()
-	st.generate_tangents()
+	for i in range(0, tris.size(), 3):
+		var v1 = verts[tris[i]]
+		var v2 = verts[tris[i + 1]]
+		var v3 = verts[tris[i + 2]]
+		# Flat face normal
+		var n = (v2 - v1).cross(v3 - v1).normalized()
+		st.set_normal(n)
+		st.add_vertex(v1)
+		st.add_vertex(v2)
+		st.add_vertex(v3)
+		
 	return st.commit()
 
 # --- BUSHES ---
 
+var bush_variants: Array[ArrayMesh] = []
+
+func _create_bush_variants():
+	bush_variants.clear()
+	for i in range(5): # Increase to 5 variants
+		bush_variants.append(_create_bush_mesh(i * 555 + 123))
+
 func generate_bushes():
-	var bush_mesh = _create_bush_mesh()
-	var mm = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = bush_mesh
-	mm.instance_count = 1500
-	
-	var count = 0
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed + 200
 	
+	var bushes_root = Node3D.new()
+	bushes_root.name = "Bushes"
+	add_child(bushes_root)
+	
+	var count = 0
+	var max_bushes = 1000 # Increased since no collision cost
 	var half = CHUNK_SIZE / 2.0
-	for z in range(0, CHUNK_SIZE, 5):
+	
+	for z in range(0, CHUNK_SIZE, 5): # Denser grid for variety
 		for x in range(0, CHUNK_SIZE, 5):
-			if count >= mm.instance_count: break
+			if count >= max_bushes: break
 			
 			var cx = x - half
 			var cz = z - half
-			var ox = rng.randf_range(-2.0, 2.0)
-			var oz = rng.randf_range(-2.0, 2.0)
+			var ox = rng.randf_range(-2.5, 2.5)
+			var oz = rng.randf_range(-2.5, 2.5)
 			var h = get_height_at(cx + ox, cz + oz)
 			
-			# Bushes on grassy areas
-			if h > 1.5 and h < 5.5:
+			if h > 1.5 and h < 6.5:
 				var bush_noise = noise.get_noise_2d((cx + ox) * 6.0, (cz + oz) * 6.0)
-				# Proximity to trees: bushes like to grow near palm trees
 				var tree_noise = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
 				
-				if bush_noise > 0.1 or tree_noise > 0.4:
-					var pos = Vector3(cx + ox, h, cz + oz)
-					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
-					var s = rng.randf_range(0.8, 2.0)
-					var sy = rng.randf_range(0.5, 1.2)
-					basis = basis.scaled(Vector3(s, sy, s))
-					mm.set_instance_transform(count, Transform3D(basis, pos))
+				if bush_noise > 0.12 or tree_noise > 0.35:
+					var mesh_inst = MeshInstance3D.new()
+					mesh_inst.mesh = bush_variants[rng.randi() % bush_variants.size()]
+					mesh_inst.position = Vector3(cx + ox, h, cz + oz)
+					
+					var s = rng.randf_range(1.0, 2.8)
+					mesh_inst.scale = Vector3(s, s * rng.randf_range(0.7, 1.2), s)
+					
+					# Random tilts on all axes for overgrown look
+					mesh_inst.rotation_degrees = Vector3(
+						rng.randf_range(-15, 15),
+						rng.randf() * 360.0,
+						rng.randf_range(-15, 15)
+					)
+					
+					bushes_root.add_child(mesh_inst)
 					count += 1
 	
-	mm.visible_instance_count = count
-	var mmi = MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.name = "BushInstances"
-	add_child(mmi)
-	print("TerrainGenerator: Spawned ", count, " bushes")
+	print("TerrainGenerator: Spawned ", count, " non-solid varied bushes")
 
-func _create_bush_mesh() -> ArrayMesh:
+func _create_bush_mesh(p_seed: int) -> ArrayMesh:
 	var st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	
-	var bush_mat = StandardMaterial3D.new()
-	bush_mat.albedo_color = Color(0.15, 0.45, 0.1) # Vibrant tropical green
-	bush_mat.roughness = 0.8
-	bush_mat.cull_mode = StandardMaterial3D.CULL_DISABLED # Double sided leaves
+	var b_rng = RandomNumberGenerator.new()
+	b_rng.seed = p_seed
+	
+	# Luxury Cloud Shader
+	var bush_mat = ShaderMaterial.new()
+	bush_mat.shader = load("res://shaders/bush.gdshader")
+	var green_val = b_rng.randf_range(0.3, 0.5)
+	bush_mat.set_shader_parameter("albedo", Color(green_val * 0.5, green_val, green_val * 0.2))
+	bush_mat.set_shader_parameter("wind_speed", b_rng.randf_range(1.0, 2.0))
+	bush_mat.set_shader_parameter("wind_strength", 0.15) # Increased for visibility
 	st.set_material(bush_mat)
 	
-	var bush_rng = RandomNumberGenerator.new()
-	bush_rng.seed = 99
+	# Create a "Blob" mesh using a subdivided icosphere
+	# Start with an octahedron and subdivide once for low-poly cloud look
+	var base_verts: Array[Vector3] = [
+		Vector3(0, 1, 0), Vector3(0, -1, 0),
+		Vector3(1, 0, 0), Vector3(-1, 0, 0),
+		Vector3(0, 0, 1), Vector3(0, 0, -1)
+	]
+	var tris = [
+		0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2,
+		1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5
+	]
 	
-	# Volumetric quads for "leafy" bush look
-	for i in range(12):
-		var angle = (float(i) / 12.0) * TAU
-		var p1 = Vector3(cos(angle) * 0.5, 0, sin(angle) * 0.5)
-		var p2 = Vector3(cos(angle + PI) * 0.2, 0.8 + bush_rng.randf_range(-0.2, 0.2), sin(angle + PI) * 0.2)
-		var p3 = Vector3(cos(angle + PI / 2) * 0.3, 0.4, sin(angle + PI / 2) * 0.3)
+	var final_verts: Array[Vector3] = []
+	for i in range(0, tris.size(), 3):
+		var v1 = base_verts[tris[i]]
+		var v2 = base_verts[tris[i + 1]]
+		var v3 = base_verts[tris[i + 2]]
+		# Midpoints to subdivide
+		var m12 = (v1 + v2).normalized()
+		var m23 = (v2 + v3).normalized()
+		var m31 = (v3 + v1).normalized()
 		
-		# Leaf-like triangle
-		st.add_vertex(p1)
-		st.add_vertex(p2)
-		st.add_vertex(p3)
-		
-		# Another set of planes
-		var tilt = bush_rng.randf() * TAU
-		var v1 = Vector3(cos(tilt), 0.2, sin(tilt)) * 0.4
-		var v2 = Vector3(cos(tilt + 2.0), 0.6, sin(tilt + 2.0)) * 0.5
-		var v3 = Vector3(0, 0.5, 0)
-		st.add_vertex(v1); st.add_vertex(v2); st.add_vertex(v3)
+		final_verts.append_array([v1, m12, m31])
+		final_verts.append_array([v2, m23, m12])
+		final_verts.append_array([v3, m31, m23])
+		final_verts.append_array([m12, m23, m31])
+
+	# Apply "Cloud" noise displacement
+	var c_noise = FastNoiseLite.new()
+	c_noise.seed = p_seed
+	c_noise.frequency = 0.4
 	
-	st.generate_normals()
+	for i in range(0, final_verts.size(), 3):
+		var triangle: Array[Vector3] = [final_verts[i], final_verts[i + 1], final_verts[i + 2]]
+		for j in range(3):
+			var p = triangle[j]
+			var d = c_noise.get_noise_3dv(p * 4.0)
+			triangle[j] = p * (0.6 + d * 0.5)
+		
+		# Flat shaded look (Cloud look)
+		var n = (triangle[1] - triangle[0]).cross(triangle[2] - triangle[0]).normalized()
+		st.set_normal(n)
+		st.add_vertex(triangle[0])
+		st.add_vertex(triangle[1])
+		st.add_vertex(triangle[2])
+		
 	return st.commit()
 
 # --- DRIFTWOOD ---
@@ -600,12 +652,12 @@ func generate_driftwood():
 				var wood_noise = noise.get_noise_2d((cx + ox) * 8.0, (cz + oz) * 8.0)
 				if wood_noise > 0.3:
 					var pos = Vector3(cx + ox, h, cz + oz)
-					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
+					var wood_basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
 					# Lay flat with slight tilt
-					basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.15, 0.15))
+					wood_basis = wood_basis.rotated(Vector3.RIGHT, rng.randf_range(-0.15, 0.15))
 					var s = rng.randf_range(0.4, 1.2)
-					basis = basis.scaled(Vector3(s, s * 0.6, s))
-					mm.set_instance_transform(count, Transform3D(basis, pos))
+					wood_basis = wood_basis.scaled(Vector3(s, s * 0.6, s))
+					mm.set_instance_transform(count, Transform3D(wood_basis, pos))
 					count += 1
 	
 	mm.visible_instance_count = count
@@ -654,74 +706,92 @@ func _create_driftwood_mesh() -> ArrayMesh:
 
 # --- PALM TREE MESH ---
 
-func _create_palm_mesh() -> ArrayMesh:
+func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 	var st = SurfaceTool.new()
+	var rng = RandomNumberGenerator.new()
+	rng.seed = p_seed
 	
-	# TRUNK
+	# TRUNK - Simple segmented cylinder with slight random bends
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var trunk_mat = StandardMaterial3D.new()
 	trunk_mat.albedo_color = Color("#8b5a2b")
 	trunk_mat.roughness = 1.0
 	st.set_material(trunk_mat)
 	
-	var segments = 5
-	var height = 3.5
+	var height = 4.5
 	var r_base = 0.3
 	var r_top = 0.15
+	var num_segs = 4 # More segments for smoother slight curve
 	
-	for j in range(segments):
-		var theta1 = (float(j) / segments) * TAU
-		var theta2 = (float(j + 1) / segments) * TAU
+	var curr_pos = Vector3.ZERO
+	var lean = Vector3(rng.randf_range(-0.1, 0.1), 0, rng.randf_range(-0.1, 0.1))
+	
+	for i in range(num_segs):
+		var h_step = height / num_segs
+		var next_pos = curr_pos + Vector3(lean.x, h_step, lean.z)
 		
-		var p1 = Vector3(cos(theta1) * r_base, 0, sin(theta1) * r_base)
-		var p2 = Vector3(cos(theta2) * r_base, 0, sin(theta2) * r_base)
-		var p3 = Vector3(cos(theta1) * r_top, height, sin(theta1) * r_top)
-		var p4 = Vector3(cos(theta2) * r_top, height, sin(theta2) * r_top)
+		var r1 = lerp(r_base, r_top, float(i) / num_segs)
+		var r2 = lerp(r_base, r_top, float(i + 1) / num_segs)
 		
-		st.set_normal(Vector3(cos(theta1), 0, sin(theta1)))
-		st.add_vertex(p1)
-		st.add_vertex(p2)
-		st.add_vertex(p3)
-		
-		st.add_vertex(p2)
-		st.add_vertex(p4)
-		st.add_vertex(p3)
+		# Faces
+		var sides = 6
+		for j in range(sides):
+			var a1 = (float(j) / sides) * TAU
+			var a2 = (float(j + 1) / sides) * TAU
+			
+			var p1 = curr_pos + Vector3(cos(a1) * r1, 0, sin(a1) * r1)
+			var p2 = curr_pos + Vector3(cos(a2) * r1, 0, sin(a2) * r1)
+			var p3 = next_pos + Vector3(cos(a1) * r2, 0, sin(a1) * r2)
+			var p4 = next_pos + Vector3(cos(a2) * r2, 0, sin(a2) * r2)
+			
+			st.add_vertex(p1); st.add_vertex(p2); st.add_vertex(p3)
+			st.add_vertex(p2); st.add_vertex(p4); st.add_vertex(p3)
+			
+		curr_pos = next_pos
+		# Add a bit more lean for the next segment
+		lean += Vector3(rng.randf_range(-0.05, 0.05), 0, rng.randf_range(-0.05, 0.05))
 			
 	var trunk_mesh = st.commit()
 	
 	# LEAVES
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var leaf_mat = StandardMaterial3D.new()
-	leaf_mat.albedo_color = Color("#5fa926")
-	leaf_mat.roughness = 1.0
+	var leaf_mat = ShaderMaterial.new()
+	leaf_mat.shader = load("res://shaders/bush.gdshader")
+	leaf_mat.set_shader_parameter("albedo", Color("#5fa926"))
+	leaf_mat.set_shader_parameter("wind_speed", 1.4)
+	leaf_mat.set_shader_parameter("wind_strength", 0.18)
 	st.set_material(leaf_mat)
 	
 	var num_leaves = 6
 	for l in range(num_leaves):
 		var angle = (float(l) / num_leaves) * TAU
-		var w = 0.5
-		var leaf_length = 2.5
+		var w = 0.6
+		var l_len = 2.5
 		
-		var center = Vector3(0, height, 0)
-		var dir = Vector3(cos(angle), -0.25, sin(angle)).normalized()
-		var right = Vector3.UP.cross(dir).normalized()
-		var up = dir.cross(right).normalized()
+		var p_start = curr_pos
+		var p_end = curr_pos + Vector3(cos(angle) * l_len, -1.0, sin(angle) * l_len)
+		var right = Vector3.UP.cross((p_end - p_start).normalized()).normalized() * (w / 2.0)
 		
-		var p_start = center + dir * 0.2
-		var p_end = center + dir * leaf_length
+		var v1 = p_start - right
+		var v2 = p_start + right
+		var v3 = p_end - right * 0.2
+		var v4 = p_end + right * 0.2
 		
-		var v1 = p_start - right * w / 2.0
-		var v2 = p_start + right * w / 2.0
-		var v3 = p_end - right * 0.1
-		var v4 = p_end + right * 0.1
+		# Set vertex color Alpha as wind weight (0 = anchored at trunk, 1 = tip sways)
+		st.set_color(Color(1, 1, 1, 0.0)) # Base
+		st.add_vertex(v1)
+		st.set_color(Color(1, 1, 1, 0.0)) # Base
+		st.add_vertex(v2)
+		st.set_color(Color(1, 1, 1, 1.0)) # Tip
+		st.add_vertex(v3)
 		
-		st.set_normal(up)
-		st.add_vertex(v1); st.add_vertex(v2); st.add_vertex(v3)
-		st.add_vertex(v2); st.add_vertex(v4); st.add_vertex(v3)
-		st.set_normal(-up)
-		st.add_vertex(v2); st.add_vertex(v1); st.add_vertex(v3)
-		st.add_vertex(v2); st.add_vertex(v3); st.add_vertex(v4)
-
+		st.set_color(Color(1, 1, 1, 0.0)) # Base
+		st.add_vertex(v2)
+		st.set_color(Color(1, 1, 1, 1.0)) # Tip
+		st.add_vertex(v4)
+		st.set_color(Color(1, 1, 1, 1.0)) # Tip
+		st.add_vertex(v3)
+		
 	var leaves_mesh = st.commit()
 	
 	var final_mesh = ArrayMesh.new()

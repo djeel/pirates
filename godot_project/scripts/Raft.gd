@@ -66,7 +66,7 @@ func _create_mast():
 	flag_instance.name = "Flag"
 	add_child(flag_instance)
 
-func _physics_process(delta: float) -> void:
+func _physics_process(_delta: float) -> void:
 	var submerged := 0
 	
 	# --- Buoyancy ---

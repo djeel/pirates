@@ -9,12 +9,17 @@ uniform vec3 sand_color : source_color = vec3(0.85, 0.78, 0.5);
 uniform vec3 grass_color : source_color = vec3(0.2, 0.55, 0.1);
 uniform vec3 rock_color : source_color = vec3(0.4, 0.42, 0.45);
 
+uniform float fade : hint_range(0.0, 1.0) = 1.0;
+
 varying float v_height;
 varying vec3 v_normal;
+varying float v_dist;
 
 void vertex() {
 	v_height = VERTEX.y;
 	v_normal = NORMAL;
+	// Calculate distance from camera
+	v_dist = length( (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz );
 }
 
 void fragment() {
@@ -37,5 +42,25 @@ void fragment() {
 	
 	ALBEDO = color;
 	ROUGHNESS = 0.8;
-	SPECULAR = 0.2; // A bit more to see the light response
+	SPECULAR = 0.2; 
+	
+	// --- Dithered Transparency / Fade ---
+	// Distance fog: fade out between 300 and 500 units
+	float dist_fade = 1.0 - smoothstep(300.0, 500.0, v_dist);
+	float final_alpha = fade * dist_fade;
+	
+	// Screen-space dither pattern (4x4)
+	float dither_matrix[16] = float[](
+		0.0625, 0.5625, 0.1875, 0.6875,
+		0.8125, 0.3125, 0.9375, 0.4375,
+		0.25, 0.75, 0.125, 0.625,
+		1.0, 0.5, 0.875, 0.375
+	);
+	int dither_x = int(FRAGCOORD.x) % 4;
+	int dither_y = int(FRAGCOORD.y) % 4;
+	float threshold = dither_matrix[dither_y * 4 + dither_x];
+	
+	if (final_alpha < threshold) {
+		discard;
+	}
 }

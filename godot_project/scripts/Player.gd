@@ -54,12 +54,16 @@ var scope_canvas: CanvasLayer
 var scope_overlay: Control
 var scope_vignette_inner: float = 0.0 # Animated # Root container inside viewport
 var last_terrain_seed: int = -1 # To detect map regeneration
+var map_generating: bool = false
+var map_ready: bool = false
+var is_frozen: bool = true # Prevent falling through world during load
 
 func _ready():
 	call_deferred("_capture_mouse")
 	_setup_hand_anchor()
 	_create_held_items()
 	_create_scope_overlay()
+	_start_map_generation()
 	
 	await get_tree().process_frame
 	var item_wheel = get_node_or_null("/root/Main/ItemWheel")
@@ -323,9 +327,10 @@ func _create_map_item():
 	
 	# Root container inside viewport
 	map_viewport_container = Control.new()
-	map_viewport_container.set_anchors_preset(Control.PRESET_FULL_RECT)
-	map_viewport_container.size = Vector2(512, 512)
 	map_viewport.add_child(map_viewport_container)
+	# Set size/anchors after add_child to avoid warning
+	map_viewport_container.size = Vector2(512, 512)
+	map_viewport_container.set_anchors_preset(Control.PRESET_FULL_RECT)
 	
 	# Plane mesh textured with the SubViewport
 	var map_mesh = PlaneMesh.new()
@@ -376,64 +381,101 @@ func _update_scope_overlay():
 var map_terrain_image: Image = null # Cached terrain image
 var map_terrain_texture: ImageTexture = null
 
-func _generate_terrain_image():
-	"""Generate a pixel-by-pixel top-down terrain map from actual height data."""
+func _start_map_generation():
+	if map_generating: return
+	
 	var terrain = get_node_or_null("/root/Main/TerrainGenerator")
 	if not terrain: return
 	
+	map_generating = true
+	map_ready = false
+	last_terrain_seed = terrain.noise.seed
+	
+	print("Player: Starting background map generation...")
+	
+	# Snapshot data for thread safety (avoid scene tree access in thread)
+	var islands_data = terrain.islands.duplicate()
+	var noise_ref = terrain.noise
+	
+	# Offload to background thread with bound data
+	WorkerThreadPool.add_task(_generate_terrain_image.bind(islands_data, noise_ref))
+
+func _generate_terrain_image(islands_data: Array, noise_ref: FastNoiseLite):
+	"""Thread-safe terrain image generation using snapshot data."""
 	var img_size = 512
 	var img = Image.create(img_size, img_size, false, Image.FORMAT_RGBA8)
-	
-	# World bounds: terrain goes from -CHUNK_SIZE/2 to +CHUNK_SIZE/2
-	var world_extent = 300.0 # Show 300 units in each direction from center
+	var world_extent = 550.0
 	
 	for py in range(img_size):
 		for px in range(img_size):
-			# Map pixel to world coordinates
 			var world_x = (float(px) / img_size - 0.5) * 2.0 * world_extent
 			var world_z = (float(py) / img_size - 0.5) * 2.0 * world_extent
-			
-			var h = terrain.get_height_at(world_x, world_z)
+			var h = _get_height_at_thread_safe(world_x, world_z, islands_data, noise_ref)
 			
 			var color: Color
-			if h <= -12.0:
-				# Deep ocean
-				color = Color(0.15, 0.25, 0.45)
+			if h <= -12.0: color = Color(0.15, 0.25, 0.45)
 			elif h <= -5.0:
-				# Ocean
 				var t = (h + 12.0) / 7.0
 				color = Color(0.15, 0.25, 0.45).lerp(Color(0.2, 0.35, 0.55), t)
 			elif h <= 0.0:
-				# Shallow water
 				var t = (h + 5.0) / 5.0
 				color = Color(0.2, 0.35, 0.55).lerp(Color(0.35, 0.55, 0.65), t)
 			elif h <= 1.5:
-				# Beach / sand
 				var t = h / 1.5
 				color = Color(0.82, 0.75, 0.55).lerp(Color(0.75, 0.7, 0.5), t)
 			elif h <= 4.0:
-				# Grass
 				var t = (h - 1.5) / 2.5
 				color = Color(0.35, 0.55, 0.25).lerp(Color(0.28, 0.48, 0.2), t)
 			elif h <= 6.5:
-				# Dense vegetation / forest
 				var t = (h - 4.0) / 2.5
 				color = Color(0.28, 0.48, 0.2).lerp(Color(0.2, 0.38, 0.15), t)
 			else:
-				# Rocky / mountain top
 				var t = clamp((h - 6.5) / 3.0, 0.0, 1.0)
 				color = Color(0.2, 0.38, 0.15).lerp(Color(0.45, 0.42, 0.35), t)
 			
-			# Add subtle noise variation for natural look
-			var noise_val = terrain.noise.get_noise_2d(world_x * 5.0, world_z * 5.0) * 0.03
+			var noise_val = noise_ref.get_noise_2d(world_x * 5.0, world_z * 5.0) * 0.03
 			color.r = clamp(color.r + noise_val, 0.0, 1.0)
 			color.g = clamp(color.g + noise_val, 0.0, 1.0)
 			color.b = clamp(color.b + noise_val * 0.5, 0.0, 1.0)
 			
 			img.set_pixel(px, py, color)
-	
+			
+	# Resource creation MUST happen on main thread
+	call_deferred("_finalize_map_generation", img)
+
+func _finalize_map_generation(img: Image):
 	map_terrain_image = img
 	map_terrain_texture = ImageTexture.create_from_image(img)
+	map_ready = true
+	map_generating = false
+	print("Player: Map generation complete")
+	
+	# Refresh UI if currently showing map
+	if equipped_item == "map":
+		_render_map_to_viewport()
+
+func _get_height_at_thread_safe(px: float, pz: float, islands_snapshot: Array, noise_ref: FastNoiseLite) -> float:
+	var max_h = -15.0 # SEABED_LEVEL
+	for island in islands_snapshot:
+		var dx = px - island.x
+		var dz = pz - island.z
+		
+		var cos_r = cos(island.rotation)
+		var sin_r = sin(island.rotation)
+		var rx = dx * cos_r - dz * sin_r
+		var rz = dx * sin_r + dz * cos_r
+		rx /= island.elongation
+		
+		var dist = sqrt(rx * rx + rz * rz)
+		var norm_dist = dist / (island.radius * 2.5)
+		
+		if norm_dist < 1.0:
+			var base_height = 8.0 * island.height_mult
+			var h = lerp(base_height, -15.0, pow(norm_dist, 2.0))
+			h += noise_ref.get_noise_2d(px, pz) * 2.5
+			if h > max_h: max_h = h
+			
+	return snapped(max_h, 0.1)
 
 func _render_map_to_viewport():
 	if not map_viewport: return
@@ -443,17 +485,20 @@ func _render_map_to_viewport():
 		child.queue_free()
 	
 	var vp_size = 512
-	var world_extent = 300.0
+	var world_extent = 550.0
 	
-	# Generate terrain image if not cached or seed changed
 	var terrain = get_node_or_null("/root/Main/TerrainGenerator")
 	if terrain and terrain.noise.seed != last_terrain_seed:
-		map_terrain_texture = null
-		last_terrain_seed = terrain.noise.seed
+		_start_map_generation()
 		
-	if map_terrain_texture == null:
-		_generate_terrain_image()
-	if map_terrain_texture == null: return
+	if not map_ready:
+		var loading_lbl = Label.new()
+		loading_lbl.text = "Map generating..."
+		loading_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		loading_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		loading_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		map_viewport_container.add_child(loading_lbl)
+		return
 	
 	# Terrain texture background
 	var terrain_rect = TextureRect.new()
@@ -680,7 +725,8 @@ func try_interact() -> void:
 # --- Physics ---
 
 func _physics_process(delta):
-	if is_piloting:
+	if is_frozen or is_piloting:
+		if is_frozen: velocity = Vector3.ZERO
 		_update_item_visuals(delta)
 		return
 
@@ -839,3 +885,8 @@ func _update_map_player_marker():
 	
 	# Force viewport redraw for marker
 	map_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func force_map_update():
+	print("Player: Map texture update triggered by generator")
+	if map_viewport:
+		map_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE

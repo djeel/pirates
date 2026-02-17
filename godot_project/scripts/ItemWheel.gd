@@ -56,14 +56,12 @@ func _ready():
 	]
 	for i in range(paths.size()):
 		var path = paths[i]
-		if FileAccess.file_exists(path):
-			var img = Image.load_from_file(path)
-			if img:
-				var tex = ImageTexture.create_from_image(img)
-				items[i].texture = tex
-				print("ItemWheel: Robustly loaded icon for ", items[i].name)
+		var tex = load(path)
+		if tex:
+			items[i]["texture"] = tex
+			print("ItemWheel: Loaded icon: ", path)
 		else:
-			push_error("ItemWheel: Icon file missing: " + path)
+			push_error("ItemWheel: Failed to load icon: " + path)
 	
 	_create_ui()
 	_hide_wheel()

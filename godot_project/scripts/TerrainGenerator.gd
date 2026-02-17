@@ -1,7 +1,7 @@
 extends Node3D
 
 # Constants
-const CHUNK_SIZE = 512
+const CHUNK_SIZE = 1024
 const STEP_SIZE = 1.0
 const TERRAIN_HEIGHT = 20.0
 const WATER_LEVEL = 0.0
@@ -11,7 +11,7 @@ const SEABED_LEVEL = -15.0
 var noise = FastNoiseLite.new()
 
 # Mesh Data
-var mesh_instance: MeshInstance3D
+var terrain_chunks: Node3D
 var surface_tool = SurfaceTool.new()
 
 # Material
@@ -24,14 +24,60 @@ const SAVE_PATH = "user://save.cfg"
 var beach_spawn_pos: Vector3 = Vector3(0, 5, -40)
 var raft_spawn_pos: Vector3 = Vector3(0, 0, -55)
 
+# Performance Tuning
+var _last_yield_time: int = 0
+const FRAME_BUDGET_MS = 10 # Stay within ~60fps frame time
+
+var _is_generating: bool = false
+
+func _yield_if_needed():
+	var now = Time.get_ticks_msec()
+	if now - _last_yield_time > FRAME_BUDGET_MS:
+		await get_tree().process_frame
+		_last_yield_time = Time.get_ticks_msec()
+
 func _ready():
 	print("TerrainGenerator: _ready started")
-	var seed_value = _load_seed()
+	var seed_val = _load_seed()
+	await _rebuild_world_sequence(seed_val)
+	print("TerrainGenerator: Done")
+
+func _input(event):
+	if event.is_action_pressed("regenerate"):
+		if _is_generating:
+			print("TerrainGenerator: Already generating, ignoring request.")
+			return
+		var new_seed = randi()
+		_save_seed(new_seed)
+		_handle_regeneration(new_seed)
+
+func _handle_regeneration(p_seed: int):
+	await _rebuild_world_sequence(p_seed)
+
+func _rebuild_world_sequence(p_seed: int):
+	if _is_generating: return
+	_is_generating = true
 	
-	if not noise:
-		noise = FastNoiseLite.new()
-		
-	noise.seed = seed_value
+	print("TerrainGenerator: Building world with seed: ", p_seed)
+	_last_yield_time = Time.get_ticks_msec()
+	var start_ms = Time.get_ticks_msec()
+	
+	# 1. Freeze & Cleanup
+	var player = get_node_or_null("/root/Main/Player")
+	if player:
+		player.is_frozen = true
+		player.velocity = Vector3.ZERO
+	
+	# Clear everything (Props, Water, Seabed, Chunks)
+	for child in get_children():
+		child.queue_free()
+	
+	# Wait for cleanup to finish
+	await get_tree().process_frame
+	
+	# 2. Setup Noise & Materials
+	if not noise: noise = FastNoiseLite.new()
+	noise.seed = p_seed
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	noise.frequency = 0.01
 	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
@@ -41,46 +87,43 @@ func _ready():
 	terrain_material = ShaderMaterial.new()
 	terrain_material.shader = shader
 	
-	print("TerrainGenerator: Generating terrain (seed: ", seed_value, ")...")
-	generate_terrain()
+	# 3. Initialize Foundations
+	terrain_chunks = Node3D.new()
+	terrain_chunks.name = "TerrainChunks"
+	add_child(terrain_chunks)
 	
-	print("TerrainGenerator: Creating collision...")
-	create_collision()
+	_init_islands() # CRITICAL: MUST be called before find_spawn and generate
 	
-	print("TerrainGenerator: Finding spawn points...")
+	# 4. Terrain Generation (Parallel + Budgeted)
+	print("TerrainGenerator: Generating terrain foundation...")
+	await generate_terrain()
+	
+	# 5. Critical Physics Sync
+	print("TerrainGenerator: Syncing physics server...")
+	for i in range(5):
+		await get_tree().process_frame
+	
+	# 6. Spawn & Placement (Now that ground is solid)
 	_find_spawn_points()
-	_apply_spawn_positions()
+	await _apply_spawn_positions()
 	
-	print("TerrainGenerator: Generating props...")
-	generate_vegetation()
-	
+	# 7. Aesthetics & Props (After player is safely on ground)
+	print("TerrainGenerator: Generating aesthetics...")
+	await generate_vegetation()
 	create_water()
 	create_seabed()
 	
-	print("TerrainGenerator: Done")
-
-func _input(event):
-	if event.is_action_pressed("regenerate"):
-		regenerate_world()
-
-func regenerate_world():
-	print("TerrainGenerator: Regenerating world...")
-	for child in get_children():
-		child.queue_free()
+	# Trigger handheld map update so it's ready on spawn
+	if player and player.has_method("force_map_update"):
+		player.force_map_update()
 	
-	mesh_instance = null
-	noise.seed = randi()
-	_save_seed(noise.seed)
+	# 8. Release
+	if player:
+		player.is_frozen = false
+		var total_time = float(Time.get_ticks_msec() - start_ms) / 1000.0
+		print("TerrainGenerator: Player released on stable terrain (Total load: ", total_time, "s)")
 	
-	generate_terrain()
-	create_collision()
-	_find_spawn_points()
-	_apply_spawn_positions()
-	generate_vegetation()
-	create_water()
-	create_seabed()
-	
-	print("TerrainGenerator: World regenerated with seed: ", noise.seed)
+	_is_generating = false
 
 # --- Spawn Points ---
 
@@ -120,6 +163,7 @@ func _find_spawn_points():
 func _apply_spawn_positions():
 	# Move player and raft to computed spawn points
 	await get_tree().process_frame
+	await get_tree().process_frame # Double safety
 	
 	var player = get_node_or_null("/root/Main/Player")
 	if player:
@@ -155,7 +199,7 @@ func _save_seed(seed_value: int):
 
 func create_water():
 	var water_mesh = PlaneMesh.new()
-	water_mesh.size = Vector2(2000, 2000)
+	water_mesh.size = Vector2(4000, 4000)
 	
 	var water_shader = load("res://shaders/water.gdshader")
 	var water_mat = ShaderMaterial.new()
@@ -172,7 +216,7 @@ func create_water():
 
 func create_seabed():
 	var seabed_mesh = PlaneMesh.new()
-	seabed_mesh.size = Vector2(2000, 2000)
+	seabed_mesh.size = Vector2(4000, 4000)
 	
 	var seabed_mat = StandardMaterial3D.new()
 	seabed_mat.albedo_color = Color("#1a2a1a")
@@ -190,10 +234,14 @@ class IslandDef:
 	var z: float
 	var radius: float
 	var island_seed: int
-	var shape: String
 	var rotation: float
 	var elongation: float
 	var height_mult: float
+	
+	# Cached values for optimization
+	var cos_r: float
+	var sin_r: float
+	var aabb_sq: Rect2 # Simple squared AABB for quick rejection
 
 var islands: Array[IslandDef] = []
 
@@ -202,123 +250,194 @@ func _init_islands():
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed
 	
+	# 1. Main Island (Center)
 	var main_island = IslandDef.new()
 	main_island.x = 0
 	main_island.z = 0
-	main_island.radius = CHUNK_SIZE * 0.12
-	main_island.island_seed = rng.randi()
-	main_island.shape = "blob"
+	main_island.radius = CHUNK_SIZE * 0.12 # Keep it large and impressive
 	main_island.rotation = rng.randf() * TAU
 	main_island.elongation = 1.3
 	main_island.height_mult = 1.0
 	islands.append(main_island)
 	
-	var num_secondary = rng.randi_range(4, 6)
-	# Spread islands evenly around, close enough to be reachable by raft
+	# 2. Secondary Islands (Ring)
+	var num_secondary = rng.randi_range(6, 10)
 	for i in range(num_secondary):
 		var island = IslandDef.new()
-		# Distribute evenly with some jitter
 		var base_angle = (float(i) / num_secondary) * TAU
-		var angle = base_angle + rng.randf_range(-0.3, 0.3)
-		var dist = rng.randf_range(100.0, 180.0)
+		var angle = base_angle + rng.randf_range(-0.4, 0.4)
+		var dist = rng.randf_range(280.0, 480.0)
 		island.x = cos(angle) * dist
 		island.z = sin(angle) * dist
-		island.radius = rng.randf_range(30.0, 55.0) # Bigger islands
-		island.island_seed = rng.randi()
-		island.shape = "blob"
+		island.radius = rng.randf_range(50.0, 90.0)
 		island.rotation = rng.randf() * TAU
-		island.elongation = rng.randf_range(1.0, 1.6)
+		island.elongation = rng.randf_range(1.1, 1.7)
 		island.height_mult = rng.randf_range(0.6, 1.0)
 		islands.append(island)
 	
-	print("TerrainGenerator: Generated ", islands.size(), " islands")
-	for idx in range(islands.size()):
-		var isl = islands[idx]
-		print("  Island ", idx, ": pos=(", int(isl.x), ", ", int(isl.z), ") radius=", int(isl.radius))
+	# Cache values for optimization
+	for isl in islands:
+		isl.cos_r = cos(isl.rotation)
+		isl.sin_r = sin(isl.rotation)
+		# Rejection box (circular blob + elongation safety)
+		var max_r = isl.radius * 2.8 * max(1.0, isl.elongation)
+		isl.aabb_sq = Rect2(isl.x - max_r, isl.z - max_r, max_r * 2.0, max_r * 2.0)
+	
+	print("TerrainGenerator: Restored ", islands.size(), " classic islands")
 
 # --- Terrain Generation ---
 
 func generate_terrain():
-	_init_islands()
-	if mesh_instance:
-		mesh_instance.queue_free()
-	mesh_instance = MeshInstance3D.new()
-	add_child(mesh_instance)
-	
-	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	
+	# Use smaller chunks for better parallelism and faster trimesh creation
+	var sub_chunk_size = 128.0
 	var half = CHUNK_SIZE / 2.0
-	var steps: int = int(CHUNK_SIZE / STEP_SIZE)
-	var cull_threshold = SEABED_LEVEL + 0.5 # Skip quads at pure seabed level
-	for zi in range(steps - 1):
-		for xi in range(steps - 1):
-			var x_start = xi * STEP_SIZE - half
-			var z_start = zi * STEP_SIZE - half
+	var num_chunks = int(CHUNK_SIZE / sub_chunk_size)
+	
+	var coords = []
+	for zi in range(num_chunks):
+		for xi in range(num_chunks):
+			coords.append(Vector2(xi * sub_chunk_size - half, zi * sub_chunk_size - half))
+	
+	# Priority to center
+	coords.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+	
+	# Prepare storage for thread results
+	var chunk_data_list = []
+	chunk_data_list.resize(coords.size())
+	
+	# Calculation phase (Multi-threaded)
+	var tasks = []
+	for i in range(coords.size()):
+		var c = coords[i]
+		# Distance based LOD: Far chunks are less dense
+		var lod_step = 1.0
+		if c.length() > 350.0: lod_step = 2.0
+		
+		var task_id = WorkerThreadPool.add_task(
+			func():
+				chunk_data_list[i] = _prepare_chunk_arrays(c.x, c.y, sub_chunk_size, lod_step)
+		)
+		tasks.append(task_id)
+	
+	# Wait for calculations while staying responsive
+	var all_done = false
+	while not all_done:
+		all_done = true
+		for tid in tasks:
+			if not WorkerThreadPool.is_task_completed(tid):
+				all_done = false
+				break
+		if not all_done:
+			await get_tree().process_frame
+	
+	# Commit phase (Main thread, budgeted)
+	for i in range(coords.size()):
+		if not is_instance_valid(terrain_chunks): break
+		var arrays = chunk_data_list[i]
+		if arrays and arrays.size() > 0:
+			_commit_chunk_mesh(arrays, coords[i])
+		await _yield_if_needed()
+
+func _prepare_chunk_arrays(x_off: float, z_off: float, size: float, p_step: float) -> Array:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	
+	var steps = int(size / p_step)
+	var cull_threshold = SEABED_LEVEL + 0.5
+	var has_data = false
+	
+	for zi in range(steps):
+		for xi in range(steps):
+			var x_start = x_off + xi * p_step
+			var z_start = z_off + zi * p_step
 			
 			var h1 = get_height_at(x_start, z_start)
-			var h2 = get_height_at(x_start + STEP_SIZE, z_start)
-			var h3 = get_height_at(x_start, z_start + STEP_SIZE)
-			var h4 = get_height_at(x_start + STEP_SIZE, z_start + STEP_SIZE)
+			var h2 = get_height_at(x_start + p_step, z_start)
+			var h3 = get_height_at(x_start, z_start + p_step)
+			var h4 = get_height_at(x_start + p_step, z_start + p_step)
 			
-			# Skip quads entirely underwater (eliminates square seabed edge)
 			if h1 <= cull_threshold and h2 <= cull_threshold and h3 <= cull_threshold and h4 <= cull_threshold:
 				continue
 			
-			add_vertex_simple(x_start, z_start, h1)
-			add_vertex_simple(x_start + STEP_SIZE, z_start, h2)
-			add_vertex_simple(x_start, z_start + STEP_SIZE, h3)
+			has_data = true
+			st.set_uv(Vector2(x_start, z_start)); st.add_vertex(Vector3(x_start, h1, z_start))
+			st.set_uv(Vector2(x_start + p_step, z_start)); st.add_vertex(Vector3(x_start + p_step, h2, z_start))
+			st.set_uv(Vector2(x_start, z_start + p_step)); st.add_vertex(Vector3(x_start, h3, z_start + p_step))
+			st.set_uv(Vector2(x_start + p_step, z_start)); st.add_vertex(Vector3(x_start + p_step, h2, z_start))
+			st.set_uv(Vector2(x_start + p_step, z_start + p_step)); st.add_vertex(Vector3(x_start + p_step, h4, z_start + p_step))
+			st.set_uv(Vector2(x_start, z_start + p_step)); st.add_vertex(Vector3(x_start, h3, z_start + p_step))
 			
-			add_vertex_simple(x_start + STEP_SIZE, z_start, h2)
-			add_vertex_simple(x_start + STEP_SIZE, z_start + STEP_SIZE, h4)
-			add_vertex_simple(x_start, z_start + STEP_SIZE, h3)
+	if not has_data: return []
 	
-	surface_tool.generate_normals()
-	mesh_instance.mesh = surface_tool.commit()
-	mesh_instance.material_override = terrain_material
+	st.generate_normals()
+	return st.commit_to_arrays()
 
-func add_vertex_simple(px, pz, ph):
-	surface_tool.set_uv(Vector2(px, pz))
-	surface_tool.add_vertex(Vector3(px, ph, pz))
+func _commit_chunk_mesh(arrays: Array, _pos: Vector2):
+	if not is_instance_valid(terrain_chunks): return
+	
+	var mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	
+	var inst = MeshInstance3D.new()
+	inst.mesh = mesh
+	var mat = terrain_material.duplicate()
+	mat.set_shader_parameter("fade", 0.0)
+	inst.material_override = mat
+	
+	terrain_chunks.add_child(inst)
+	inst.create_trimesh_collision()
+	
+	var tween = get_tree().create_tween()
+	tween.tween_property(mat, "shader_parameter/fade", 1.0, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
 
 const HEIGHT_SNAP = 0.1
 
 func get_height_at(px: float, pz: float) -> float:
 	var max_h = SEABED_LEVEL
+	var p = Vector2(px, pz)
+	
 	for island in islands:
+		# 1. Broad-phase AABB check (Optimization)
+		if not island.aabb_sq.has_point(p):
+			continue
+			
 		var dx = px - island.x
 		var dz = pz - island.z
 		
-		var cos_r = cos(island.rotation)
-		var sin_r = sin(island.rotation)
-		var rx = dx * cos_r - dz * sin_r
-		var rz = dx * sin_r + dz * cos_r
+		# 2. Local space transform (Rotation + Elongation)
+		var rx = dx * island.cos_r - dz * island.sin_r
+		var rz = dx * island.sin_r + dz * island.cos_r
 		rx /= island.elongation
 		
 		var dist = sqrt(rx * rx + rz * rz)
-		var norm_dist = dist / (island.radius * 2.5)
 		
-		if norm_dist < 1.0:
+		# 3. Simple radial blob math
+		var shape_influence = clamp(1.0 - (dist / (island.radius * 2.5)), 0.0, 1.0)
+
+		if shape_influence > 0.01:
 			var base_height = 8.0 * island.height_mult
-			var h = lerp(base_height, SEABED_LEVEL, pow(norm_dist, 2.0))
+			# Smoother falloff
+			var falloff = pow(shape_influence, 0.8)
+			var h = lerp(SEABED_LEVEL, base_height, falloff)
+			
+			# Add noise for texture/peaks
 			h += noise.get_noise_2d(px, pz) * 2.5
 			if h > max_h: max_h = h
 			
 	return snapped(max_h, HEIGHT_SNAP)
 
-func create_collision():
-	mesh_instance.create_trimesh_collision()
-
 # --- Vegetation & Props ---
 
 func generate_vegetation():
 	for child in get_children():
-		if child is MultiMeshInstance3D:
+		if child is MultiMeshInstance3D or child.name == "PalmTrees" or child.name == "Rocks" or child.name == "Bushes":
 			child.queue_free()
 	
-	generate_palm_trees()
-	generate_rocks()
+	await generate_palm_trees()
+	await generate_rocks()
 	_create_bush_variants()
-	generate_bushes()
+	await generate_bushes()
 	generate_driftwood()
 
 # --- PALM TREES ---
@@ -331,27 +450,64 @@ func generate_palm_trees():
 	trees_root.name = "PalmTrees"
 	add_child(trees_root)
 	
-	var count = 0
-	var max_trees = 1200 # Balanced density vs physics cost
+	var max_trees = 1200
 	var half = CHUNK_SIZE / 2.0
 	
-	for z in range(0, CHUNK_SIZE, 5):
-		for x in range(0, CHUNK_SIZE, 5):
-			if count >= max_trees: break
+	# Parallel candidate gathering
+	var candidates = []
+	var pool_size = 16
+	var zone_size = float(CHUNK_SIZE) / pool_size
+	var tasks = []
+	var thread_results = []
+	thread_results.resize(pool_size * pool_size)
+	
+	for zi in range(pool_size):
+		for xi in range(pool_size):
+			var idx = zi * pool_size + xi
+			var tx = xi * zone_size
+			var tz = zi * zone_size
+			var task_id = WorkerThreadPool.add_task(func():
+				var local_rng = RandomNumberGenerator.new()
+				local_rng.seed = noise.seed + idx
+				var local_candidates = []
+				for z in range(tz, tz + zone_size, 5):
+					for x in range(tx, tx + zone_size, 5):
+						var cx = x - half
+						var cz = z - half
+						var ox = local_rng.randf_range(-2.5, 2.5)
+						var oz = local_rng.randf_range(-2.5, 2.5)
+						var h = get_height_at(cx + ox, cz + oz)
+						if h > 1.2 and h < 8.0:
+							var v_n = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
+							if v_n > 0.0:
+								local_candidates.append(Vector3(cx + ox, h, cz + oz))
+				thread_results[idx] = local_candidates
+			)
+			tasks.append(task_id)
 			
-			var cx = x - half
-			var cz = z - half
-			var ox = rng.randf_range(-2.5, 2.5)
-			var oz = rng.randf_range(-2.5, 2.5)
-			var h = get_height_at(cx + ox, cz + oz)
-			
-			if h > 1.2 and h < 8.0:
-				var v_n = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
-				if v_n > 0.0:
-					var tree_node = _create_collidable_palm(rng)
-					tree_node.position = Vector3(cx + ox, h, cz + oz)
-					trees_root.add_child(tree_node)
-					count += 1
+	while true:
+		var done = true
+		for tid in tasks:
+			if not WorkerThreadPool.is_task_completed(tid):
+				done = false
+				break
+		if done: break
+		await get_tree().process_frame
+		
+	for res in thread_results:
+		candidates.append_array(res)
+		
+	candidates.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+	
+	var count = 0
+	for i in range(min(candidates.size(), max_trees)):
+		if not is_instance_valid(trees_root): break
+		var pos = candidates[i]
+		var tree_node = _create_collidable_palm(rng)
+		tree_node.position = pos
+		trees_root.add_child(tree_node)
+		count += 1
+		await _yield_if_needed()
 			
 	print("TerrainGenerator: Spawned ", count, " physical curved palm trees")
 
@@ -385,40 +541,73 @@ func generate_rocks():
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed + 100
 	
-	# Group rocks in a container for easy cleanup
 	var rocks_root = Node3D.new()
 	rocks_root.name = "Rocks"
 	add_child(rocks_root)
 	
 	var half = CHUNK_SIZE / 2.0
-	var count = 0
-	var max_rocks = 600 # Limiting for performance since we now have collision nodes
+	var max_rocks = 600
 	
-	# Use a coarser grid for rock placement to keep node count sane
-	for z in range(0, CHUNK_SIZE, 8):
-		for x in range(0, CHUNK_SIZE, 8):
-			if count >= max_rocks: break
+	# Parallel gathering
+	var candidates = []
+	var pool_size = 8
+	var zone_size = float(CHUNK_SIZE) / pool_size
+	var tasks = []
+	var thread_results = []
+	thread_results.resize(pool_size * pool_size)
+	
+	for zi in range(pool_size):
+		for xi in range(pool_size):
+			var idx = zi * pool_size + xi
+			var tx = xi * zone_size
+			var tz = zi * zone_size
+			var task_id = WorkerThreadPool.add_task(func():
+				var local_rng = RandomNumberGenerator.new()
+				local_rng.seed = noise.seed + 100 + idx
+				var local_candidates = []
+				for z in range(tz, tz + zone_size, 8):
+					for x in range(tx, tx + zone_size, 8):
+						var cx = x - half
+						var cz = z - half
+						var ox = local_rng.randf_range(-3.5, 3.5)
+						var oz = local_rng.randf_range(-3.5, 3.5)
+						var h = get_height_at(cx + ox, cz + oz)
+						var rock_noise = noise.get_noise_2d((cx + ox) * 4.0, (cz + oz) * 4.0)
+						var cluster_noise = noise.get_noise_2d((cx + ox) * 0.5, (cz + oz) * 0.5)
+						var place = false
+						if h > -1.0 and h < 1.5 and rock_noise > 0.3:
+							place = true
+						elif h > 4.0 and h < 8.0 and (rock_noise > 0.15 or cluster_noise > 0.45):
+							place = true
+						if place:
+							local_candidates.append(Vector3(cx + ox, h - 0.2, cz + oz))
+				thread_results[idx] = local_candidates
+			)
+			tasks.append(task_id)
 			
-			var cx = x - half
-			var cz = z - half
-			var ox = rng.randf_range(-3.5, 3.5)
-			var oz = rng.randf_range(-3.5, 3.5)
-			var h = get_height_at(cx + ox, cz + oz)
-			
-			var rock_noise = noise.get_noise_2d((cx + ox) * 4.0, (cz + oz) * 4.0)
-			var cluster_noise = noise.get_noise_2d((cx + ox) * 0.5, (cz + oz) * 0.5)
-			
-			var place = false
-			if h > -1.0 and h < 1.5 and rock_noise > 0.3:
-				place = true # Beach
-			elif h > 4.0 and h < 8.0 and (rock_noise > 0.15 or cluster_noise > 0.45):
-				place = true # Peaks
-				
-			if place:
-				var rock_node = _create_collidable_rock(rng)
-				rock_node.position = Vector3(cx + ox, h - 0.2, cz + oz)
-				rocks_root.add_child(rock_node)
-				count += 1
+	while true:
+		var done = true
+		for tid in tasks:
+			if not WorkerThreadPool.is_task_completed(tid):
+				done = false
+				break
+		if done: break
+		await get_tree().process_frame
+		
+	for res in thread_results:
+		candidates.append_array(res)
+		
+	candidates.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+	
+	var count = 0
+	for i in range(min(candidates.size(), max_rocks)):
+		if not is_instance_valid(rocks_root): break
+		var pos = candidates[i]
+		var rock_node = _create_collidable_rock(rng)
+		rock_node.position = pos
+		rocks_root.add_child(rock_node)
+		count += 1
+		await _yield_if_needed()
 	
 	print("TerrainGenerator: Spawned ", count, " collidable rocks")
 
@@ -540,41 +729,69 @@ func generate_bushes():
 	bushes_root.name = "Bushes"
 	add_child(bushes_root)
 	
-	var count = 0
-	var max_bushes = 1000 # Increased since no collision cost
+	var max_bushes = 1000
 	var half = CHUNK_SIZE / 2.0
 	
-	for z in range(0, CHUNK_SIZE, 5): # Denser grid for variety
-		for x in range(0, CHUNK_SIZE, 5):
-			if count >= max_bushes: break
+	# Parallel gathering
+	var candidates = []
+	var pool_size = 12
+	var zone_size = float(CHUNK_SIZE) / pool_size
+	var tasks = []
+	var thread_results = []
+	thread_results.resize(pool_size * pool_size)
+	
+	for zi in range(pool_size):
+		for xi in range(pool_size):
+			var idx = zi * pool_size + xi
+			var tx = xi * zone_size
+			var tz = zi * zone_size
+			var task_id = WorkerThreadPool.add_task(func():
+				var local_rng = RandomNumberGenerator.new()
+				local_rng.seed = noise.seed + 200 + idx
+				var local_candidates = []
+				for z in range(tz, tz + zone_size, 5):
+					for x in range(tx, tx + zone_size, 5):
+						var cx = x - half
+						var cz = z - half
+						var ox = local_rng.randf_range(-2.5, 2.5)
+						var oz = local_rng.randf_range(-2.5, 2.5)
+						var h = get_height_at(cx + ox, cz + oz)
+						if h > 1.5 and h < 6.5:
+							var bush_noise = noise.get_noise_2d((cx + ox) * 6.0, (cz + oz) * 6.0)
+							var tree_noise = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
+							if bush_noise > 0.12 or tree_noise > 0.35:
+								local_candidates.append(Vector3(cx + ox, h, cz + oz))
+				thread_results[idx] = local_candidates
+			)
+			tasks.append(task_id)
 			
-			var cx = x - half
-			var cz = z - half
-			var ox = rng.randf_range(-2.5, 2.5)
-			var oz = rng.randf_range(-2.5, 2.5)
-			var h = get_height_at(cx + ox, cz + oz)
-			
-			if h > 1.5 and h < 6.5:
-				var bush_noise = noise.get_noise_2d((cx + ox) * 6.0, (cz + oz) * 6.0)
-				var tree_noise = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
-				
-				if bush_noise > 0.12 or tree_noise > 0.35:
-					var mesh_inst = MeshInstance3D.new()
-					mesh_inst.mesh = bush_variants[rng.randi() % bush_variants.size()]
-					mesh_inst.position = Vector3(cx + ox, h, cz + oz)
-					
-					var s = rng.randf_range(1.0, 2.8)
-					mesh_inst.scale = Vector3(s, s * rng.randf_range(0.7, 1.2), s)
-					
-					# Random tilts on all axes for overgrown look
-					mesh_inst.rotation_degrees = Vector3(
-						rng.randf_range(-15, 15),
-						rng.randf() * 360.0,
-						rng.randf_range(-15, 15)
-					)
-					
-					bushes_root.add_child(mesh_inst)
-					count += 1
+	while true:
+		var done = true
+		for tid in tasks:
+			if not WorkerThreadPool.is_task_completed(tid):
+				done = false
+				break
+		if done: break
+		await get_tree().process_frame
+		
+	for res in thread_results:
+		candidates.append_array(res)
+		
+	candidates.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+	
+	var count = 0
+	for i in range(min(candidates.size(), max_bushes)):
+		if not is_instance_valid(bushes_root): break
+		var pos = candidates[i]
+		var mesh_inst = MeshInstance3D.new()
+		mesh_inst.mesh = bush_variants[rng.randi() % bush_variants.size()]
+		mesh_inst.position = pos
+		var s = rng.randf_range(1.0, 2.8)
+		mesh_inst.scale = Vector3(s, s * rng.randf_range(0.7, 1.2), s)
+		mesh_inst.rotation_degrees = Vector3(rng.randf_range(-15, 15), rng.randf() * 360.0, rng.randf_range(-15, 15))
+		bushes_root.add_child(mesh_inst)
+		count += 1
+		await _yield_if_needed()
 	
 	print("TerrainGenerator: Spawned ", count, " non-solid varied bushes")
 

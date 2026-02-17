@@ -389,30 +389,38 @@ func generate_rocks():
 			
 			# Rocks on beaches (0.2-1.5), slopes (3-8), and underwater near shore (-1 to 0.2)
 			var place = false
+			# Cellular noise for clumping (rocks like to group)
 			var rock_noise = noise.get_noise_2d((cx + ox) * 4.0, (cz + oz) * 4.0)
+			var cluster_noise = noise.get_noise_2d((cx + ox) * 0.5, (cz + oz) * 0.5) # Large clusters
 			
-			if h > -1.0 and h < 1.5 and rock_noise > 0.2:
+			if h > -1.0 and h < 1.5 and rock_noise > 0.25:
 				place = true # Beach/shore rocks
-			elif h > 4.0 and h < 8.0 and rock_noise > 0.1:
-				place = true # Mountain rocks
+			elif h > 4.0 and h < 8.0 and (rock_noise > 0.1 or cluster_noise > 0.4):
+				place = true # Mountain/Cliff outcroppings
 			
 			if place:
-				var pos = Vector3(cx + ox, h - 0.15, cz + oz)
+				var pos = Vector3(cx + ox, h - 0.2, cz + oz) # Slightly deeper in ground
 				var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
-				# Tilt rocks slightly
-				basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.3, 0.3))
-				basis = basis.rotated(Vector3.FORWARD, rng.randf_range(-0.3, 0.3))
-				# Scale: mostly small, occasionally very large boulders
+				# Tilt rocks more organically
+				basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.5, 0.5))
+				basis = basis.rotated(Vector3.FORWARD, rng.randf_range(-0.5, 0.5))
+				
+				# Scale: very small to huge boulders
 				var size_roll = rng.randf()
 				var s: float
-				if size_roll < 0.6:
-					s = rng.randf_range(0.3, 1.5) # Small rocks
-				elif size_roll < 0.85:
-					s = rng.randf_range(1.5, 4.0) # Medium boulders
+				if size_roll < 0.5:
+					s = rng.randf_range(0.2, 1.2) # Small rocks
+				elif size_roll < 0.8:
+					s = rng.randf_range(1.5, 3.5) # Medium
 				else:
-					s = rng.randf_range(4.0, 7.0) # Large boulders
-				var sy = s * rng.randf_range(0.4, 1.2)
-				basis = basis.scaled(Vector3(s, sy, s))
+					s = rng.randf_range(4.0, 9.0) # Massive crags
+				
+				# Non-uniform scaling for rocky look
+				var sx = s * rng.randf_range(0.8, 1.4)
+				var sy = s * rng.randf_range(0.5, 1.2)
+				var sz = s * rng.randf_range(0.8, 1.4)
+				basis = basis.scaled(Vector3(sx, sy, sz))
+				
 				mm.set_instance_transform(count, Transform3D(basis, pos))
 				count += 1
 	
@@ -428,42 +436,58 @@ func _create_rock_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	
 	var rock_mat = StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.45, 0.43, 0.40)
-	rock_mat.roughness = 0.95
+	rock_mat.albedo_color = Color(0.42, 0.4, 0.38)
+	rock_mat.roughness = 0.9
 	st.set_material(rock_mat)
 	
-	# Irregular icosphere-like rock (deformed octahedron)
-	var rock_rng = RandomNumberGenerator.new()
-	rock_rng.seed = 42
+	# Create a "shattered" look using noise displacement on segments
+	var rock_noise = FastNoiseLite.new()
+	rock_noise.seed = 123
+	rock_noise.frequency = 0.1
 	
-	# Base vertices of a rough rock shape
+	# A sphere-like box mesh
+	var res = 3
 	var verts: Array[Vector3] = []
-	# Top
-	verts.append(Vector3(0, 0.7 + rock_rng.randf_range(-0.1, 0.15), 0))
-	# Middle ring (6 verts)
-	for i in range(6):
-		var angle = (float(i) / 6.0) * TAU + rock_rng.randf_range(-0.2, 0.2)
-		var r = 0.5 + rock_rng.randf_range(-0.15, 0.15)
-		var y = 0.25 + rock_rng.randf_range(-0.1, 0.1)
-		verts.append(Vector3(cos(angle) * r, y, sin(angle) * r))
-	# Bottom
-	verts.append(Vector3(0, -0.1, 0))
 	
-	# Top fan
-	for i in range(6):
-		var i_next = (i + 1) % 6
-		st.add_vertex(verts[0])
-		st.add_vertex(verts[1 + i])
-		st.add_vertex(verts[1 + i_next])
+	# Generate points on a cube and project to sphere with noise
+	for side in range(6):
+		for y in range(res + 1):
+			for x in range(res + 1):
+				var u = float(x) / res * 2.0 - 1.0
+				var v = float(y) / res * 2.0 - 1.0
+				var p: Vector3
+				match side:
+					0: p = Vector3(u, v, 1.0)
+					1: p = Vector3(u, v, -1.0)
+					2: p = Vector3(1.0, u, v)
+					3: p = Vector3(-1.0, u, v)
+					4: p = Vector3(u, 1.0, v)
+					5: p = Vector3(u, -1.0, v)
+				
+				p = p.normalized() * 0.5
+				# Apply jagged noise to vertices
+				var dist = rock_noise.get_noise_3dv(p * 15.0) * 0.25
+				p += p.normalized() * dist
+				verts.append(p)
 	
-	# Bottom fan
-	for i in range(6):
-		var i_next = (i + 1) % 6
-		st.add_vertex(verts[7])
-		st.add_vertex(verts[1 + i_next])
-		st.add_vertex(verts[1 + i])
+	# Add faces (approximate for the 6 sides)
+	var per_side = (res + 1) * (res + 1)
+	for side in range(6):
+		var offset = side * per_side
+		for y in range(res):
+			for x in range(res):
+				var i = offset + y * (res + 1) + x
+				# Triangle 1
+				st.add_vertex(verts[i])
+				st.add_vertex(verts[i + 1])
+				st.add_vertex(verts[i + res + 1])
+				# Triangle 2
+				st.add_vertex(verts[i + 1])
+				st.add_vertex(verts[i + res + 2])
+				st.add_vertex(verts[i + res + 1])
 	
 	st.generate_normals()
+	st.generate_tangents()
 	return st.commit()
 
 # --- BUSHES ---
@@ -493,11 +517,14 @@ func generate_bushes():
 			# Bushes on grassy areas
 			if h > 1.5 and h < 5.5:
 				var bush_noise = noise.get_noise_2d((cx + ox) * 6.0, (cz + oz) * 6.0)
-				if bush_noise > 0.05:
+				# Proximity to trees: bushes like to grow near palm trees
+				var tree_noise = noise.get_noise_2d((cx + ox) * 3.0, (cz + oz) * 3.0)
+				
+				if bush_noise > 0.1 or tree_noise > 0.4:
 					var pos = Vector3(cx + ox, h, cz + oz)
 					var basis = Basis().rotated(Vector3.UP, rng.randf() * TAU)
-					var s = rng.randf_range(0.5, 1.5)
-					var sy = rng.randf_range(0.6, 1.2)
+					var s = rng.randf_range(0.8, 2.0)
+					var sy = rng.randf_range(0.5, 1.2)
 					basis = basis.scaled(Vector3(s, sy, s))
 					mm.set_instance_transform(count, Transform3D(basis, pos))
 					count += 1
@@ -514,36 +541,32 @@ func _create_bush_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	
 	var bush_mat = StandardMaterial3D.new()
-	bush_mat.albedo_color = Color(0.18, 0.42, 0.12)
-	bush_mat.roughness = 0.9
+	bush_mat.albedo_color = Color(0.15, 0.45, 0.1) # Vibrant tropical green
+	bush_mat.roughness = 0.8
+	bush_mat.cull_mode = StandardMaterial3D.CULL_DISABLED # Double sided leaves
 	st.set_material(bush_mat)
 	
-	# Three overlapping spheroids for bushy look
 	var bush_rng = RandomNumberGenerator.new()
-	bush_rng.seed = 77
+	bush_rng.seed = 99
 	
-	for cluster in range(3):
-		var offset = Vector3(
-			bush_rng.randf_range(-0.2, 0.2),
-			bush_rng.randf_range(0.0, 0.15),
-			bush_rng.randf_range(-0.2, 0.2)
-		)
-		var rx = 0.35 + bush_rng.randf_range(-0.1, 0.1)
-		var ry = 0.25 + bush_rng.randf_range(-0.05, 0.1)
-		var rz = 0.35 + bush_rng.randf_range(-0.1, 0.1)
+	# Volumetric quads for "leafy" bush look
+	for i in range(12):
+		var angle = (float(i) / 12.0) * TAU
+		var p1 = Vector3(cos(angle) * 0.5, 0, sin(angle) * 0.5)
+		var p2 = Vector3(cos(angle + PI) * 0.2, 0.8 + bush_rng.randf_range(-0.2, 0.2), sin(angle + PI) * 0.2)
+		var p3 = Vector3(cos(angle + PI / 2) * 0.3, 0.4, sin(angle + PI / 2) * 0.3)
 		
-		# Simple 8-sided dome
-		var top = offset + Vector3(0, ry, 0)
-		for i in range(8):
-			var theta1 = (float(i) / 8.0) * TAU
-			var theta2 = (float(i + 1) / 8.0) * TAU
-			var p1 = offset + Vector3(cos(theta1) * rx, 0, sin(theta1) * rz)
-			var p2 = offset + Vector3(cos(theta2) * rx, 0, sin(theta2) * rz)
-			
-			# Top triangles
-			st.add_vertex(top)
-			st.add_vertex(p1)
-			st.add_vertex(p2)
+		# Leaf-like triangle
+		st.add_vertex(p1)
+		st.add_vertex(p2)
+		st.add_vertex(p3)
+		
+		# Another set of planes
+		var tilt = bush_rng.randf() * TAU
+		var v1 = Vector3(cos(tilt), 0.2, sin(tilt)) * 0.4
+		var v2 = Vector3(cos(tilt + 2.0), 0.6, sin(tilt + 2.0)) * 0.5
+		var v3 = Vector3(0, 0.5, 0)
+		st.add_vertex(v1); st.add_vertex(v2); st.add_vertex(v3)
 	
 	st.generate_normals()
 	return st.commit()

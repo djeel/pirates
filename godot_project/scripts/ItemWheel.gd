@@ -21,9 +21,9 @@ var wheel_draw: Control
 var center: Vector2
 var anim_progress: float = 0.0
 
-# Modern AAA Minimalist geometry (Increased size)
-const INNER_RADIUS = 120.0
-const OUTER_RADIUS = 300.0
+# Modern AAA Minimalist geometry (Massive)
+const INNER_RADIUS = 130.0
+const OUTER_RADIUS = 320.0
 const GAP_ANGLE = 0.1
 const ARC_SEGMENTS = 64
 
@@ -46,7 +46,7 @@ func _ready():
 	layer = 10
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	
-	# Load textures with ResourceLoader for better stability
+	# Load textures with low-level methods for maximum reliability
 	var paths = [
 		"res://assets/icons/spyglass.png",
 		"res://assets/icons/compass.png",
@@ -55,8 +55,15 @@ func _ready():
 		"res://assets/icons/bucket.png"
 	]
 	for i in range(paths.size()):
-		if FileAccess.file_exists(paths[i]):
-			items[i].texture = ResourceLoader.load(paths[i])
+		var path = paths[i]
+		if FileAccess.file_exists(path):
+			var img = Image.load_from_file(path)
+			if img:
+				var tex = ImageTexture.create_from_image(img)
+				items[i].texture = tex
+				print("ItemWheel: Robustly loaded icon for ", items[i].name)
+		else:
+			push_error("ItemWheel: Icon file missing: " + path)
 	
 	_create_ui()
 	_hide_wheel()
@@ -233,6 +240,8 @@ func _show_wheel():
 	is_open = true
 	anim_progress = 0.0
 	wheel_draw.visible = true
+	for icon in icon_labels:
+		icon.visible = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var viewport_size = get_viewport().get_visible_rect().size
 	center = viewport_size / 2.0

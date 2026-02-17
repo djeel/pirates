@@ -38,6 +38,7 @@ var equipped_item: String = ""
 var item_raised: bool = false # Universal raise state (right click)
 var lantern_on: bool = false
 var lantern_light: OmniLight3D = null
+var last_equipped_item: String = "" # For X toggle
 
 # 3D held items (children of camera)
 var held_items: Dictionary = {} # name -> Node3D
@@ -521,23 +522,31 @@ func _render_map_to_viewport():
 # --- Item Selection ---
 
 func _on_item_selected(item_name: String):
+	if item_name != "" and item_name != equipped_item:
+		last_equipped_item = item_name # Save for X toggle
+	
 	_deactivate_current_item()
 	equipped_item = item_name
 	
-	# Show the 3D model
-	for key in held_items:
-		held_items[key].visible = (key == item_name)
+	if equipped_item != "":
+		held_items[equipped_item].visible = true
 	
 	# Map: render content when equipping (but don't raise)
 	if item_name == "map":
 		_render_map_to_viewport()
 
 func _stow_item():
-	_deactivate_current_item()
-	equipped_item = ""
-	# Hide all held items
-	for key in held_items:
-		held_items[key].visible = false
+	if equipped_item == "":
+		# Restore previous item
+		if last_equipped_item != "":
+			_on_item_selected(last_equipped_item)
+	else:
+		# Stow current item
+		_deactivate_current_item()
+		equipped_item = ""
+		# Hide all held items
+		for key in held_items:
+			held_items[key].visible = false
 
 func _deactivate_current_item():
 	item_raised = false
@@ -559,8 +568,8 @@ func _input(event):
 	if event.is_action_pressed("ui_cancel"):
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	
-	# X to stow item
-	if event is InputEventKey and event.pressed and event.keycode == KEY_X:
+	# X to stow item (prevent spamming with echo check)
+	if event is InputEventKey and event.keycode == KEY_X and event.pressed and not event.is_echo():
 		_stow_item()
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -678,7 +687,8 @@ func _physics_process(delta):
 	var speed = WALK_SPEED
 	var is_moving = false
 	
-	if Input.is_action_pressed("crouch"):
+	var is_crouching = Input.is_action_pressed("crouch") and is_on_floor()
+	if is_crouching:
 		speed = CROUCH_SPEED
 		collision_shape.shape.height = move_toward(collision_shape.shape.height, CAPSULE_HEIGHT_CROUCH, delta * 5.0)
 		collision_shape.position.y = move_toward(collision_shape.position.y, CAPSULE_HEIGHT_CROUCH / 2.0, delta * 5.0)
@@ -770,9 +780,10 @@ func _update_item_visuals(delta):
 	# Compass raise/lower + needle
 	if equipped_item == "compass":
 		var compass_node = held_items["compass"]
-		# Raised: Tilt towards player face to see the dial (Z back = towards player in Godot)
-		var target_pos = Vector3(-0.06, 0.08, 0.12) if item_raised else Vector3(0.0, 0.0, 0.0)
-		var target_rot_x = 85.0 if item_raised else -30.0 # Positive X tilts top towards camera
+		# Raised: flat towards player face (Negative X pitch DOWN to see dial)
+		# Lowered: Sited slightly down
+		var target_pos = Vector3(-0.06, 0.05, 0.15) if item_raised else Vector3(0.0, 0.0, 0.0)
+		var target_rot_x = 75.0 if item_raised else -20.0
 		compass_node.position = compass_node.position.lerp(target_pos, delta * 8.0)
 		compass_node.rotation_degrees.x = lerp(compass_node.rotation_degrees.x, target_rot_x, delta * 8.0)
 		var needle = compass_node.get_node_or_null("Needle")

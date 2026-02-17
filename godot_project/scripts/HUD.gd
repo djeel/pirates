@@ -27,41 +27,41 @@ func _create_ui():
 func _create_bottom_info():
 	# Coordinates (bottom-left, very subtle)
 	coord_label = Label.new()
-	coord_label.add_theme_font_size_override("font_size", 13)
+	coord_label.add_theme_font_size_override("font_size", 10)
 	coord_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
 	coord_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.4))
 	coord_label.add_theme_constant_override("shadow_offset_x", 1)
 	coord_label.add_theme_constant_override("shadow_offset_y", 1)
-	coord_label.position = Vector2(20, -35)
+	coord_label.position = Vector2(16, -28)
 	coord_label.anchors_preset = Control.PRESET_BOTTOM_LEFT
-	coord_label.size = Vector2(150, 20)
+	coord_label.size = Vector2(120, 16)
 	coord_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(coord_label)
 	
 	# Time (bottom-left, below coords)
 	time_label = Label.new()
-	time_label.add_theme_font_size_override("font_size", 13)
+	time_label.add_theme_font_size_override("font_size", 10)
 	time_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
 	time_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.4))
 	time_label.add_theme_constant_override("shadow_offset_x", 1)
 	time_label.add_theme_constant_override("shadow_offset_y", 1)
-	time_label.position = Vector2(20, -18)
+	time_label.position = Vector2(16, -15)
 	time_label.anchors_preset = Control.PRESET_BOTTOM_LEFT
-	time_label.size = Vector2(200, 20)
+	time_label.size = Vector2(160, 16)
 	time_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(time_label)
 	
 	# Interaction prompt (bottom center, clean)
 	interaction_label = Label.new()
-	interaction_label.add_theme_font_size_override("font_size", 18)
+	interaction_label.add_theme_font_size_override("font_size", 14)
 	interaction_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
 	interaction_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
 	interaction_label.add_theme_constant_override("shadow_offset_x", 1)
 	interaction_label.add_theme_constant_override("shadow_offset_y", 1)
 	interaction_label.anchors_preset = Control.PRESET_CENTER_BOTTOM
-	interaction_label.position = Vector2(-150, -65)
+	interaction_label.position = Vector2(-120, -52)
 	interaction_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	interaction_label.custom_minimum_size = Vector2(300, 30)
+	interaction_label.custom_minimum_size = Vector2(240, 24)
 	interaction_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(interaction_label)
 

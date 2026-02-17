@@ -333,6 +333,7 @@ func create_seabed():
 	seabed_visual.position = Vector3(0, SEABED_LEVEL - 0.1, 0)
 	seabed_visual.name = "Seabed"
 	add_child(seabed_visual)
+	seabed_visual.create_trimesh_collision()
 
 # --- Island System ---
 

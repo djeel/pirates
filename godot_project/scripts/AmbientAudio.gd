@@ -33,7 +33,7 @@ func _ready():
 	wave_player.volume_db = 0.0 # Gain handled by 3D attenuation
 	wave_player.unit_size = 20.0
 	wave_player.max_distance = 200.0
-	wave_player.bus = "Master"
+	wave_player.bus = "SFX"
 	add_child(wave_player)
 	wave_player.play()
 	
@@ -45,7 +45,7 @@ func _ready():
 	wind_player = AudioStreamPlayer.new() # Wind stays head-locked (2D)
 	wind_player.stream = wind_generator
 	wind_player.volume_db = -14.0
-	wind_player.bus = "Master"
+	wind_player.bus = "SFX"
 	add_child(wind_player)
 	wind_player.play()
 	

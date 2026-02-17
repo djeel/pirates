@@ -22,8 +22,8 @@ var center: Vector2
 var anim_progress: float = 0.0
 
 # Modern AAA Minimalist geometry (Massive)
-const INNER_RADIUS = 130.0
-const OUTER_RADIUS = 320.0
+const INNER_RADIUS = 100.0
+const OUTER_RADIUS = 250.0
 const GAP_ANGLE = 0.1
 const ARC_SEGMENTS = 64
 
@@ -60,12 +60,12 @@ func _create_ui():
 	for i in range(items.size()):
 		var icon = Label.new()
 		icon.text = items[i].emoji
-		icon.add_theme_font_size_override("font_size", 64)
+		icon.add_theme_font_size_override("font_size", 50)
 		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		icon.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		icon.size = Vector2(120, 120)
+		icon.size = Vector2(100, 100)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.pivot_offset = Vector2(60, 60)
+		icon.pivot_offset = Vector2(50, 50)
 		icon.name = "Icon_" + str(i)
 		wheel_draw.add_child(icon)
 		icon_labels.append(icon)

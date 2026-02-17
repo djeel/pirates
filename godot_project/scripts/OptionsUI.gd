@@ -29,6 +29,7 @@ func _ready():
 		sens_value_label.text = "%.3f" % settings_manager.mouse_sensitivity
 		
 		_create_keybinds()
+		_create_audio_tab()
 
 func _create_keybinds():
 	# Clear existing
@@ -58,6 +59,64 @@ func _create_keybinds():
 		hbox.add_child(btn)
 		
 		keybinds_container.add_child(hbox)
+
+func _create_audio_tab():
+	var tab_container = $VBox/TabContainer
+	if not tab_container: return
+	
+	var audio_vbox = VBoxContainer.new()
+	audio_vbox.name = "Audio"
+	audio_vbox.add_theme_constant_override("separation", 25)
+	tab_container.add_child(audio_vbox)
+	
+	var margin = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 40)
+	margin.add_theme_constant_override("margin_top", 30)
+	margin.add_theme_constant_override("margin_right", 40)
+	audio_vbox.add_child(margin)
+	
+	var grid = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 30)
+	grid.add_theme_constant_override("v_separation", 30)
+	margin.add_child(grid)
+	
+	_add_volume_slider(grid, "Master", settings_manager.master_volume)
+	_add_volume_slider(grid, "Music", settings_manager.music_volume)
+	_add_volume_slider(grid, "SFX", settings_manager.sfx_volume)
+
+func _add_volume_slider(grid: GridContainer, bus_name: String, initial_val: float):
+	var label = Label.new()
+	label.text = bus_name + " Volume"
+	label.add_theme_font_size_override("font_size", 16)
+	grid.add_child(label)
+	
+	var hbox = HBoxContainer.new()
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.add_theme_constant_override("separation", 15)
+	grid.add_child(hbox)
+	
+	var slider = HSlider.new()
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.min_value = 0.0
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = initial_val
+	hbox.add_child(slider)
+	
+	var val_label = Label.new()
+	val_label.custom_minimum_size = Vector2(40, 0)
+	val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	val_label.text = str(int(initial_val * 100)) + "%"
+	hbox.add_child(val_label)
+	
+	slider.value_changed.connect(func(val):
+		val_label.text = str(int(val * 100)) + "%"
+		if settings_manager:
+			settings_manager.set_volume(bus_name, val)
+			settings_manager.save_settings()
+	)
 
 func _get_key_text(action: String) -> String:
 	var events = InputMap.action_get_events(action)

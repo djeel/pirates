@@ -4,7 +4,7 @@ extends CharacterBody3D
 const WALK_SPEED = 5.0
 const SPRINT_SPEED = 9.0
 const CROUCH_SPEED = 2.5
-const SWIM_SPEED = 3.5
+const SWIM_SPEED = 5.0
 const JUMP_VELOCITY = 6.5
 const GRAVITY_MULTIPLIER = 1.5
 
@@ -176,27 +176,32 @@ func _create_held_items():
 	face_inst.position.y = 0.012
 	compass.add_child(face_inst)
 	
+	var needle_holder = Node3D.new()
+	needle_holder.name = "NeedleHolder"
+	needle_holder.position.y = 0.012
+	compass.add_child(needle_holder)
+	
 	var needle_mesh = BoxMesh.new()
 	needle_mesh.size = Vector3(0.005, 0.008, 0.045)
 	var needle_mat = StandardMaterial3D.new()
-	needle_mat.albedo_color = Color(0.85, 0.12, 0.1)
+	needle_mat.albedo_color = Color(0.85, 0.12, 0.1) # North (Red)
 	var needle_inst = MeshInstance3D.new()
 	needle_inst.mesh = needle_mesh
 	needle_inst.material_override = needle_mat
-	needle_inst.position.y = 0.02
-	needle_inst.name = "Needle"
-	compass.add_child(needle_inst)
+	needle_inst.position.z = -0.022 # Pointing forward
+	needle_inst.name = "NeedleN"
+	needle_holder.add_child(needle_inst)
 	
-	var needle_s = BoxMesh.new()
-	needle_s.size = Vector3(0.005, 0.008, 0.035)
+	var needle_s_mesh = BoxMesh.new()
+	needle_s_mesh.size = Vector3(0.005, 0.008, 0.045)
 	var needle_s_mat = StandardMaterial3D.new()
-	needle_s_mat.albedo_color = Color(0.2, 0.2, 0.5)
+	needle_s_mat.albedo_color = Color(0.2, 0.2, 0.5) # South (Blue)
 	var needle_s_inst = MeshInstance3D.new()
-	needle_s_inst.mesh = needle_s
+	needle_s_inst.mesh = needle_s_mesh
 	needle_s_inst.material_override = needle_s_mat
-	needle_s_inst.position = Vector3(0, 0.02, -0.04)
+	needle_s_inst.position.z = 0.022 # Pointing backward
 	needle_s_inst.name = "NeedleS"
-	compass.add_child(needle_s_inst)
+	needle_holder.add_child(needle_s_inst)
 	
 	compass.rotation_degrees = Vector3(-30, 0, 5)
 	compass.position = Vector3(0.0, 0.05, 0.08)
@@ -275,8 +280,10 @@ func _create_held_items():
 	lantern_light.light_color = Color(1.0, 0.85, 0.5)
 	lantern_light.light_energy = 0.0
 	lantern_light.omni_range = 15.0
-	lantern_light.omni_attenuation = 1.2
+	lantern_light.omni_attenuation = 1.0 # Softer falloff
 	lantern_light.shadow_enabled = true
+	lantern_light.shadow_blur = 3.0
+	lantern_light.position.y = 0.25 # Raised to reduce ground shadow
 	lantern_light.name = "LanternLight"
 	lantern.add_child(lantern_light)
 	
@@ -816,6 +823,8 @@ func _physics_process(delta):
 	if not is_on_floor():
 		if global_position.y < WATER_LEVEL:
 			speed = SWIM_SPEED
+			if Input.is_action_pressed("sprint"):
+				speed *= 1.8 # Fast paddle
 			velocity.y -= (gravity * 0.1) * delta
 			if velocity.y < -2.0: velocity.y = -2.0
 			if Input.is_action_pressed("jump"):
@@ -898,19 +907,16 @@ func _update_item_visuals(delta):
 	
 	# Compass raise/lower + needle
 	if equipped_item == "compass":
-		var compass_node = held_items["compass"]
-		# Raised: flat towards player face (Negative X pitch DOWN to see dial)
-		# Lowered: Sited slightly down
-		var target_pos = Vector3(-0.06, 0.05, 0.15) if item_raised else Vector3(0.0, 0.0, 0.0)
-		var target_rot_x = 75.0 if item_raised else -20.0
-		compass_node.position = compass_node.position.lerp(target_pos, delta * 8.0)
-		compass_node.rotation_degrees.x = lerp(compass_node.rotation_degrees.x, target_rot_x, delta * 8.0)
-		var needle = compass_node.get_node_or_null("Needle")
-		var needle_s = compass_node.get_node_or_null("NeedleS")
-		if needle:
-			needle.rotation.y = - rotation.y
-		if needle_s:
-			needle_s.rotation.y = - rotation.y
+		var holder = held_items["compass"].get_node_or_null("NeedleHolder")
+		if holder:
+			# The needle should point North (global Z axis)
+			# We rotate the holder to counteract the character's global rotation
+			holder.global_rotation = Vector3(0, 0, 0)
+		
+		var target_pos = Vector3(0.0, 0.05, 0.08)
+		if item_raised:
+			target_pos = Vector3(0.0, 0.2, 0.15)
+		held_items["compass"].position = lerp(held_items["compass"].position, target_pos, delta * 10.0)
 	
 	# Map raise/lower animation
 	if equipped_item == "map":
@@ -927,6 +933,8 @@ func _update_item_visuals(delta):
 	
 	# Lantern raise/lower animation
 	if equipped_item == "lantern":
+		if lantern_light:
+			lantern_light.omni_range = lerp(lantern_light.omni_range, 25.0 if item_raised else 15.0, delta * 5.0)
 		var lantern_node = held_items["lantern"]
 		# Raised: held up high to illuminate
 		# Lowered: at hip level

@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://cl8fs04ilrqn1"
+path="res://.godot/imported/Tide of Lanterns.mp3-3ce0ee7e25c9f847c8b9446d2ac7bb41.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Tide of Lanterns.mp3"
+dest_files=["res://.godot/imported/Tide of Lanterns.mp3-3ce0ee7e25c9f847c8b9446d2ac7bb41.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

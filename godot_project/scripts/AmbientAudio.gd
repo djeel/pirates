@@ -1,7 +1,7 @@
 extends Node3D
 ## Ambient Audio — procedural ocean waves and wind
 
-var wave_player: AudioStreamPlayer
+var wave_player: AudioStreamPlayer3D
 var wind_player: AudioStreamPlayer
 
 var wave_generator: AudioStreamGenerator
@@ -28,9 +28,11 @@ func _ready():
 	wave_generator.mix_rate = WAVE_SAMPLE_RATE
 	wave_generator.buffer_length = 0.5
 	
-	wave_player = AudioStreamPlayer.new()
+	wave_player = AudioStreamPlayer3D.new()
 	wave_player.stream = wave_generator
-	wave_player.volume_db = -8.0
+	wave_player.volume_db = 0.0 # Gain handled by 3D attenuation
+	wave_player.unit_size = 20.0
+	wave_player.max_distance = 200.0
 	wave_player.bus = "Master"
 	add_child(wave_player)
 	wave_player.play()
@@ -40,7 +42,7 @@ func _ready():
 	wind_generator.mix_rate = WAVE_SAMPLE_RATE
 	wind_generator.buffer_length = 0.5
 	
-	wind_player = AudioStreamPlayer.new()
+	wind_player = AudioStreamPlayer.new() # Wind stays head-locked (2D)
 	wind_player.stream = wind_generator
 	wind_player.volume_db = -14.0
 	wind_player.bus = "Master"
@@ -108,12 +110,8 @@ func _adjust_volume():
 		return
 	
 	var height = player.global_position.y
-	var water_level = 0.0
 	
-	# Waves louder when near water level
-	var wave_volume = lerp(-4.0, -18.0, clamp(height / 10.0, 0.0, 1.0))
-	wave_player.volume_db = wave_volume
-	
-	# Wind slightly louder at elevation
+	# Waves volume is now naturally 3D, but we can still modulate wind
+	# wind_player stays 2D
 	var wind_volume = lerp(-16.0, -12.0, clamp(height / 8.0, 0.0, 1.0))
 	wind_player.volume_db = wind_volume

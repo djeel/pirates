@@ -458,51 +458,70 @@ func _create_collidable_rock(rng: RandomNumberGenerator) -> StaticBody3D:
 	return rock_body
 
 func _create_rock_mesh(p_seed: int) -> ArrayMesh:
-	var st = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	
-	var rock_mat = StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.4, 0.38, 0.36)
-	rock_mat.roughness = 0.92
-	# Force double sided in case of winding flips on craggy parts
-	rock_mat.cull_mode = StandardMaterial3D.CULL_DISABLED
-	st.set_material(rock_mat)
-	
 	var r_noise = FastNoiseLite.new()
 	r_noise.seed = p_seed
-	r_noise.frequency = 0.3
+	r_noise.frequency = 0.4
 	r_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	
-	# Sharper octahedron approach for crystalline look
-	var verts: Array[Vector3] = [
-		Vector3(0, 1, 0), Vector3(0, -1, 0),
-		Vector3(1, 0, 0), Vector3(-1, 0, 0),
-		Vector3(0, 0, 1), Vector3(0, 0, -1)
+	# ICosphere for more faces / detail
+	var st_rock = SurfaceTool.new()
+	st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rock_mat = StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.4, 0.4, 0.4)
+	rock_mat.roughness = 0.9
+	st_rock.set_material(rock_mat)
+	
+	var st_moss = SurfaceTool.new()
+	st_moss.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var moss_mat = StandardMaterial3D.new()
+	moss_mat.albedo_color = Color(0.2, 0.3, 0.1) # Natural moss
+	moss_mat.roughness = 1.0
+	st_moss.set_material(moss_mat)
+	
+	# Base octahedron
+	var v: Array[Vector3] = [
+		Vector3(0, 1, 0), Vector3(0, -1, 0), Vector3(1, 0, 0),
+		Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)
 	]
+	var t = [0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5]
 	
-	# Displace with sharp noise
-	for i in range(verts.size()):
-		var noise_val = r_noise.get_noise_3dv(verts[i] * 5.0)
-		var d = (0.5 + noise_val * 0.8) # Stronger displacement
-		verts[i] = verts[i].normalized() * d
-	
-	var tris = [
-		0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2,
-		1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5
-	]
-	
-	for i in range(0, tris.size(), 3):
-		var v1 = verts[tris[i]]
-		var v2 = verts[tris[i + 1]]
-		var v3 = verts[tris[i + 2]]
-		# Flat face normal
-		var n = (v2 - v1).cross(v3 - v1).normalized()
-		st.set_normal(n)
-		st.add_vertex(v1)
-		st.add_vertex(v2)
-		st.add_vertex(v3)
+	# Subdivide once for more detail
+	var v_final: Array[Vector3] = []
+	for i in range(0, t.size(), 3):
+		var v1 = v[t[i]]
+		var v2 = v[t[i + 1]]
+		var v3 = v[t[i + 2]]
+		var m12 = (v1 + v2).normalized()
+		var m23 = (v2 + v3).normalized()
+		var m31 = (v3 + v1).normalized()
+		v_final.append_array([v1, m12, m31, v2, m23, m12, v3, m31, m23, m12, m23, m31])
 		
-	return st.commit()
+	# Displace and commit
+	for i in range(0, v_final.size(), 3):
+		var tri: Array[Vector3] = [v_final[i], v_final[i + 1], v_final[i + 2]]
+		for j in range(3):
+			var d = r_noise.get_noise_3dv(tri[j] * 4.0)
+			tri[j] = tri[j] * (0.6 + d * 0.5)
+		
+		var n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized()
+		# Add to Rock or Moss surface based on normal
+		var target_st = st_moss if n.y > 0.5 else st_rock
+		target_st.set_normal(n)
+		target_st.add_vertex(tri[0]); target_st.add_vertex(tri[1]); target_st.add_vertex(tri[2])
+	
+	var final_mesh = ArrayMesh.new()
+	var rock_mesh = st_rock.commit()
+	var moss_mesh = st_moss.commit()
+	
+	if rock_mesh.get_surface_count() > 0:
+		final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, rock_mesh.surface_get_arrays(0))
+		final_mesh.surface_set_material(0, rock_mat)
+	if moss_mesh.get_surface_count() > 0:
+		var s_idx = final_mesh.get_surface_count()
+		final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, moss_mesh.surface_get_arrays(0))
+		final_mesh.surface_set_material(s_idx, moss_mat)
+		
+	return final_mesh
 
 # --- BUSHES ---
 
@@ -571,8 +590,8 @@ func _create_bush_mesh(p_seed: int) -> ArrayMesh:
 	bush_mat.shader = load("res://shaders/bush.gdshader")
 	var green_val = b_rng.randf_range(0.3, 0.5)
 	bush_mat.set_shader_parameter("albedo", Color(green_val * 0.5, green_val, green_val * 0.2))
-	bush_mat.set_shader_parameter("wind_speed", b_rng.randf_range(1.0, 2.0))
-	bush_mat.set_shader_parameter("wind_strength", 0.15) # Increased for visibility
+	bush_mat.set_shader_parameter("wind_speed", b_rng.randf_range(0.8, 1.2))
+	bush_mat.set_shader_parameter("wind_strength", 0.08) # Lowered for subtlety
 	st.set_material(bush_mat)
 	
 	# Create a "Blob" mesh using a subdivided icosphere
@@ -759,8 +778,8 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 	leaf_mat.shader = load("res://shaders/bush.gdshader")
 	# Natural desaturated green instead of fluo
 	leaf_mat.set_shader_parameter("albedo", Color("#4a7023"))
-	leaf_mat.set_shader_parameter("wind_speed", 1.4)
-	leaf_mat.set_shader_parameter("wind_strength", 0.18)
+	leaf_mat.set_shader_parameter("wind_speed", 1.0)
+	leaf_mat.set_shader_parameter("wind_strength", 0.1) # Lowered for subtlety
 	st.set_material(leaf_mat)
 	
 	var num_leaves = 6

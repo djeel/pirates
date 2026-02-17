@@ -876,7 +876,8 @@ func _update_map_player_marker():
 	if not marker: return
 	
 	var vp_size = 512
-	var map_scale = float(vp_size - 60) / 600.0
+	# Scale for 2048 world bound (radius 1024)
+	var map_scale = float(vp_size - 60) / 1200.0
 	var map_center = Vector2(vp_size / 2.0, vp_size / 2.0 + 15)
 	var px = map_center.x + global_position.x * map_scale
 	var py = map_center.y + global_position.z * map_scale

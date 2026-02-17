@@ -6,11 +6,11 @@ extends CanvasLayer
 signal item_selected(item_name: String)
 
 var items: Array[Dictionary] = [
-	{"name": "spyglass", "tr_key": "ITEM_SPYGLASS", "texture": null, "color": Color(0.55, 0.75, 0.95)},
-	{"name": "compass", "tr_key": "ITEM_COMPASS", "texture": null, "color": Color(0.85, 0.65, 0.2)},
-	{"name": "lantern", "tr_key": "ITEM_LANTERN", "texture": null, "color": Color(0.95, 0.7, 0.2)},
-	{"name": "map", "tr_key": "ITEM_MAP", "texture": null, "color": Color(0.6, 0.75, 0.4)},
-	{"name": "bucket", "tr_key": "ITEM_BUCKET", "texture": null, "color": Color(0.6, 0.6, 0.7)},
+	{"name": "spyglass", "tr_key": "ITEM_SPYGLASS", "emoji": "🔭", "color": Color(0.55, 0.75, 0.95)},
+	{"name": "compass", "tr_key": "ITEM_COMPASS", "emoji": "🧭", "color": Color(0.85, 0.65, 0.2)},
+	{"name": "lantern", "tr_key": "ITEM_LANTERN", "emoji": "🏮", "color": Color(0.95, 0.7, 0.2)},
+	{"name": "map", "tr_key": "ITEM_MAP", "emoji": "🗺️", "color": Color(0.6, 0.75, 0.4)},
+	{"name": "bucket", "tr_key": "ITEM_BUCKET", "emoji": "🪣", "color": Color(0.6, 0.6, 0.7)},
 ]
 
 var is_open: bool = false
@@ -34,7 +34,7 @@ const ACCENT_GOLD_LOW = Color(0.95, 0.8, 0.4, 0.3)
 const TEXT_WHITE = Color(0.95, 0.95, 0.95)
 const TEXT_DIM = Color(0.95, 0.95, 0.95, 0.5)
 
-var icon_labels: Array[TextureRect] = []
+var icon_labels: Array[Control] = []
 var name_labels: Array[Label] = []
 var selected_label: Label
 var hint_label: Label
@@ -46,23 +46,7 @@ func _ready():
 	layer = 10
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	
-	# Load textures with low-level methods for maximum reliability
-	var paths = [
-		"res://assets/icons/spyglass.png",
-		"res://assets/icons/compass.png",
-		"res://assets/icons/lantern.png",
-		"res://assets/icons/map.png",
-		"res://assets/icons/bucket.png"
-	]
-	for i in range(paths.size()):
-		var path = paths[i]
-		var tex = load(path)
-		if tex:
-			items[i]["texture"] = tex
-			print("ItemWheel: Loaded icon: ", path)
-		else:
-			push_error("ItemWheel: Failed to load icon: " + path)
-	
+	# Asset-free mode: using emojis until icons are fixed
 	_create_ui()
 	_hide_wheel()
 
@@ -74,10 +58,11 @@ func _create_ui():
 	add_child(wheel_draw)
 	
 	for i in range(items.size()):
-		var icon = TextureRect.new()
-		icon.texture = items[i].texture
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		var icon = Label.new()
+		icon.text = items[i].emoji
+		icon.add_theme_font_size_override("font_size", 64)
+		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		icon.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		icon.size = Vector2(120, 120)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.pivot_offset = Vector2(60, 60)

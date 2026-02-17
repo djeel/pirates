@@ -48,6 +48,24 @@ func _ready() -> void:
 		print("[DayNight] Stylized sky shader ready!")
 	else:
 		push_error("[DayNight] No ShaderMaterial on sky!")
+		
+	# --- Shadow Overhaul (Fixed "Black Mess" flickering) ---
+	if sun:
+		sun.shadow_enabled = true
+		# High bias is CRITICAL for 2km scale to avoid self-shadow artifacts
+		sun.shadow_bias = 0.1
+		sun.shadow_normal_bias = 2.5
+		sun.shadow_blur = 1.8
+		
+		# PSSM Optimization: 4 splits for 2km depth
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_max_distance = 1200.0 # Match terrain fog range
+		sun.directional_shadow_blend_splits = true
+		sun.directional_shadow_fade_start = 0.9
+		# Concentrating resolution near the player (radius 1024 world)
+		sun.directional_shadow_split_1 = 0.05 # very close detail
+		sun.directional_shadow_split_2 = 0.15
+		sun.directional_shadow_split_3 = 0.4
 
 func _process(delta: float) -> void:
 	if not sun:

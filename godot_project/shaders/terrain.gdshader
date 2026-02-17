@@ -44,9 +44,9 @@ void fragment() {
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.2; 
 	
-	// --- Dithered Transparency / Fade ---
-	// Distance fog: fade out between 300 and 500 units
-	float dist_fade = 1.0 - smoothstep(300.0, 500.0, v_dist);
+	// --- Smoother distance fog ---
+	// Start fading later and over a longer distance for stability
+	float dist_fade = 1.0 - smoothstep(600.0, 1000.0, v_dist);
 	float final_alpha = fade * dist_fade;
 	
 	// Screen-space dither pattern (4x4)

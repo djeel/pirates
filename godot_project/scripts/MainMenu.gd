@@ -2,6 +2,7 @@ extends Control
 
 @onready var main_page = $MainPage
 @onready var join_page = $JoinPage
+@onready var host_page = $HostPage
 @onready var options_page = $OptionsPage
 @onready var loading_overlay = $LoadingOverlay
 
@@ -9,6 +10,11 @@ extends Control
 @onready var join_btn = $MainPage/JoinButton
 @onready var options_btn = $MainPage/OptionsButton
 @onready var quit_btn = $MainPage/QuitButton
+
+# Host Page
+@onready var seed_input = $HostPage/VBox/SeedInput
+@onready var start_btn = $HostPage/VBox/StartButton
+@onready var back_host_btn = $HostPage/VBox/BackFromHost
 
 # Join Page
 @onready var address_input = $JoinPage/VBox/AddressInput
@@ -33,6 +39,10 @@ func _ready():
 	options_btn.pressed.connect(_on_options_nav_pressed)
 	quit_btn.pressed.connect(_on_quit_pressed)
 	
+	# Host Page
+	start_btn.pressed.connect(_on_start_pressed)
+	back_host_btn.pressed.connect(_show_main_page)
+	
 	# Join Page
 	confirm_join_btn.pressed.connect(_on_confirm_join_pressed)
 	back_join_btn.pressed.connect(_show_main_page)
@@ -50,6 +60,7 @@ func _ready():
 func _show_main_page():
 	main_page.visible = true
 	join_page.visible = false
+	host_page.visible = false
 	options_page.visible = false
 
 func _on_join_nav_pressed():
@@ -67,6 +78,11 @@ func _on_upnp_completed(ip):
 	if address_input: address_input.text = str(ip)
 
 func _on_host_pressed():
+	main_page.visible = false
+	host_page.visible = true
+	seed_input.grab_focus()
+
+func _on_start_pressed():
 	network_manager.host_game()
 
 func _on_confirm_join_pressed():
@@ -81,6 +97,11 @@ func _on_quit_pressed():
 func show_loading(visible_state: bool):
 	if loading_overlay:
 		loading_overlay.visible = visible_state
+
+func get_seed_input() -> String:
+	if seed_input:
+		return seed_input.text
+	return ""
 
 # --- Settings Logic ---
 

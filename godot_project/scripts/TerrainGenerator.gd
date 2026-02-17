@@ -143,19 +143,6 @@ func sync_seed(p_seed: int):
 	# Trigger full generation on client
 	start_game_generation(p_seed)
 
-func _input(event):
-	if event.is_action_pressed("regenerate"):
-		if not multiplayer.is_server():
-			print("TerrainGenerator: Only host can regenerate.")
-			return
-			
-		if _is_generating:
-			print("TerrainGenerator: Already generating, ignoring request.")
-			return
-		var new_seed = randi()
-		_save_seed(new_seed)
-		_handle_regeneration(new_seed)
-		sync_seed.rpc(new_seed)
 
 func _handle_regeneration(p_seed: int):
 	await _rebuild_world_sequence(p_seed)

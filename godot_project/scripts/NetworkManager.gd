@@ -8,6 +8,9 @@ const DEFAULT_SERVER_IP = "127.0.0.1"
 @onready var terrain = $"../TerrainGenerator"
 @onready var menu_cam = $"../MenuCamera"
 
+var cinematic_rect: ColorRect
+var cinematic_mat: ShaderMaterial
+
 var player_scene = load("res://scenes/Player.tscn")
 
 @warning_ignore("unused_signal")
@@ -21,6 +24,36 @@ func _ready():
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	
 	terrain.terrain_ready.connect(_on_terrain_ready)
+	
+	_setup_cinematic_effect()
+
+func _setup_cinematic_effect():
+	cinematic_rect = ColorRect.new()
+	cinematic_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cinematic_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	
+	var shader = Shader.new()
+	shader.code = """
+	shader_type canvas_item;
+	
+	uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
+	uniform float saturation : hint_range(0.0, 1.0) = 1.0;
+	
+	void fragment() {
+		vec4 tex = texture(screen_texture, SCREEN_UV);
+		float grey = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+		COLOR.rgb = mix(vec3(grey), tex.rgb, saturation);
+		COLOR.a = tex.a;
+	}
+	"""
+	cinematic_mat = ShaderMaterial.new()
+	cinematic_mat.shader = shader
+	cinematic_mat.set_shader_parameter("saturation", 1.0)
+	
+	cinematic_rect.material = cinematic_mat
+	cinematic_rect.visible = false
+	
+	$CanvasLayer.add_child(cinematic_rect)
 
 func _on_terrain_ready():
 	var my_id = multiplayer.get_unique_id()
@@ -36,6 +69,10 @@ func _on_terrain_ready():
 	var raft = get_node_or_null("/root/Main/Raft")
 	if raft:
 		raft.global_position = terrain.raft_spawn_pos
+		raft.rotation = Vector3.ZERO
+		if raft is RigidBody3D:
+			raft.linear_velocity = Vector3.ZERO
+			raft.angular_velocity = Vector3.ZERO
 		raft.visible = true
 
 func host_game():
@@ -55,7 +92,20 @@ func host_game():
 	var raft = get_node_or_null("/root/Main/Raft")
 	if raft: raft.visible = false
 	
-	terrain.start_game_generation(terrain._load_seed())
+	_setup_cinematic_effect_start()
+	var seed_text = menu.get_seed_input()
+	var final_seed: int
+	
+	if seed_text.strip_edges().is_empty():
+		final_seed = randi()
+		print("NetworkManager: No seed provided, using RANDOM seed: ", final_seed)
+	else:
+		final_seed = seed_text.hash()
+		print("NetworkManager: Using Custom Seed '", seed_text, "' -> ", final_seed)
+		
+	# Day/Night Cycle is now fixed to 2 minutes in DayNightCycle.gd
+	
+	terrain.start_game_generation(final_seed)
 	menu.hide()
 	
 	# Host is player 1
@@ -115,6 +165,8 @@ func join_game(address = ""):
 	menu.show_loading(false)
 	menu.hide()
 	
+	_setup_cinematic_effect_start()
+	
 	print("NetworkManager: Joining ", address)
 
 func _on_peer_connected(id):
@@ -155,7 +207,7 @@ func _spawn_player(id):
 	
 	# Initial spawn - High Sky View for "God Mode" generation watching
 	# Using approximate center of archipelago to minimize horizontal jump
-	var initial_pos = Vector3(0, 150, -45)
+	var initial_pos = Vector3(0, 100, -45)
 	p.position = initial_pos
 	
 	# Freeze to hover while world builds
@@ -174,9 +226,9 @@ func _spawn_player(id):
 func _teleport_player_to_spawn(p_node, id):
 	var rng = RandomNumberGenerator.new()
 	rng.seed = id
-	# No more "cut"! Teleport to the exact X/Z of the beach but KEEP the 150m height.
+	# No more "cut"! Teleport to the exact X/Z of the beach but KEEP the 100m height.
 	# Then unfreeze so they fall naturally from the sky.
-	var drop_height = 150.0
+	var drop_height = 100.0
 	
 	# Small random horizontal offset for multiple players
 	var offset = Vector3(rng.randf_range(-2, 2), 0, rng.randf_range(-2, 2))
@@ -189,6 +241,12 @@ func _teleport_player_to_spawn(p_node, id):
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(p_node, "global_position", target_pos, 1.5)
+	
+	# Parallel tween for cinematic color fade (B&W -> Color)
+	if cinematic_mat:
+		var color_tween = create_tween()
+		color_tween.tween_property(cinematic_mat, "shader_parameter/saturation", 1.0, 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		color_tween.tween_callback(func(): cinematic_rect.visible = false)
 	
 	# Unfreeze only after arriving
 	tween.tween_callback(func():
@@ -216,3 +274,8 @@ func _disconnect_game():
 	# Show cameras if any (reset state)
 	var raft = get_node_or_null("/root/Main/Raft")
 	if raft: raft.set_pilot(null)
+
+func _setup_cinematic_effect_start():
+	if cinematic_rect and cinematic_mat:
+		cinematic_rect.visible = true
+		cinematic_mat.set_shader_parameter("saturation", 0.0) # Start Black & White

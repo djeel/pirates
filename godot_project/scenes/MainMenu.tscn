@@ -159,6 +159,57 @@ text = "CONNECT"
 layout_mode = 2
 text = "BACK"
 
+[node name="HostPage" type="Panel" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -120.0
+offset_right = 200.0
+offset_bottom = 120.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
+
+[node name="VBox" type="VBoxContainer" parent="HostPage"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = 20.0
+offset_right = -20.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 15
+alignment = 1
+
+[node name="Label" type="Label" parent="HostPage/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "PREPARE EXPEDITION"
+horizontal_alignment = 1
+
+[node name="SeedInput" type="LineEdit" parent="HostPage/VBox"]
+layout_mode = 2
+placeholder_text = "Random Seed (or enter text)"
+alignment = 1
+tooltip_text = "Leave empty for a random world!"
+
+[node name="StartButton" type="Button" parent="HostPage/VBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "START ADVENTURE"
+
+[node name="BackFromHost" type="Button" parent="HostPage/VBox"]
+layout_mode = 2
+text = "BACK"
+
 [node name="IPLabel" type="Label" parent="."]
 visible = false
 layout_mode = 1

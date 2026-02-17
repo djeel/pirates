@@ -5,9 +5,9 @@ uniform float grass_level = 1.8;
 uniform float rock_level = 8.5;
 uniform float rock_slope = 0.6;
 
-uniform vec3 sand_color : source_color = vec3(0.85, 0.78, 0.5);
-uniform vec3 grass_color : source_color = vec3(0.2, 0.55, 0.1);
-uniform vec3 rock_color : source_color = vec3(0.4, 0.42, 0.45);
+uniform vec3 sand_color : source_color = vec3(0.9, 0.85, 0.65);
+uniform vec3 grass_color : source_color = vec3(0.15, 0.7, 0.1);
+uniform vec3 rock_color : source_color = vec3(0.45, 0.47, 0.5);
 
 uniform float fade : hint_range(0.0, 1.0) = 1.0;
 

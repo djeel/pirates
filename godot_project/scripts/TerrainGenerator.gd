@@ -210,6 +210,9 @@ func _save_seed(seed_value: int):
 func create_water():
 	var water_mesh = PlaneMesh.new()
 	water_mesh.size = Vector2(4000, 4000)
+	# CRITICAL for vertex shader waves
+	water_mesh.subdivide_width = 150
+	water_mesh.subdivide_depth = 150
 	
 	var water_shader = load("res://shaders/water.gdshader")
 	var water_mat = ShaderMaterial.new()
@@ -263,35 +266,35 @@ func _init_islands():
 	var rng = RandomNumberGenerator.new()
 	rng.seed = noise.seed
 	
-	# 1. Main Island (Center)
+	# 1. Main Island (Center) - Denser & Concentrated
 	var main_island = IslandDef.new()
 	main_island.x = 0
 	main_island.z = 0
-	main_island.radius = CHUNK_SIZE * 0.07 # Reduced from 0.12 for better archipelago balance
+	main_island.radius = CHUNK_SIZE * 0.05 # Smaller for more dense trees
 	main_island.rotation = rng.randf() * TAU
 	main_island.elongation = 1.3
 	main_island.height_mult = 1.0
-	main_island.ruggedness = rng.randf_range(0.8, 1.2)
-	main_island.beach_slope = rng.randf_range(0.6, 0.9)
+	main_island.ruggedness = 0.7
+	main_island.beach_slope = 0.6
 	islands.append(main_island)
 	
-	# 2. Secondary Islands (Ring)
-	var num_secondary = rng.randi_range(8, 12)
+	# 2. Secondary Islands (Ring) - Smaller & Denser
+	var num_secondary = rng.randi_range(12, 18)
 	for i in range(num_secondary):
 		var island = IslandDef.new()
 		var base_angle = (float(i) / num_secondary) * TAU
-		var angle = base_angle + rng.randf_range(-0.3, 0.3)
-		var dist = rng.randf_range(350.0, 850.0) # Spaced out further
+		var angle = base_angle + rng.randf_range(-0.4, 0.4)
+		var dist = rng.randf_range(200.0, 800.0)
 		island.x = cos(angle) * dist
 		island.z = sin(angle) * dist
-		island.radius = rng.randf_range(60.0, 110.0)
+		island.radius = rng.randf_range(30.0, 60.0)
 		island.island_seed = rng.randi()
 		island.rotation = rng.randf() * TAU
-		island.elongation = rng.randf_range(1.1, 1.8)
-		island.height_mult = rng.randf_range(0.6, 1.1)
-		island.ruggedness = rng.randf_range(0.5, 1.6)
-		island.beach_slope = rng.randf_range(0.7, 1.2)
-		island.vegetation_density = rng.randf_range(0.8, 1.5)
+		island.elongation = rng.randf_range(1.1, 1.6)
+		island.height_mult = rng.randf_range(0.6, 1.0)
+		island.ruggedness = 0.8
+		island.beach_slope = 0.7
+		island.vegetation_density = 2.5
 		islands.append(island)
 	
 	# Cache values for optimization
@@ -421,38 +424,38 @@ func get_height_at(px: float, pz: float) -> float:
 	var p = Vector2(px, pz)
 	
 	for island in islands:
-		# 1. Broad-phase AABB check (Optimization)
 		if not island.aabb_sq.has_point(p):
 			continue
 			
 		var dx = px - island.x
 		var dz = pz - island.z
 		
-		# 2. Local space transform (Rotation + Elongation)
 		var rx = dx * island.cos_r - dz * island.sin_r
 		var rz = dx * island.sin_r + dz * island.cos_r
 		rx /= island.elongation
 		
+		# Organic Fractal Shaping (Toned down warping to reduce "River Holes")
 		var dist = sqrt(rx * rx + rz * rz)
 		
-		# 3. Domain Warping (Perturb the distance to create organic edges)
-		# Only warp near the coast for performance
-		if dist < island.radius * 3.0:
-			var w_noise = warp_noise.get_noise_2d(px * 0.5, pz * 0.5)
-			dist += w_noise * island.radius * 0.4
+		var w_noise = warp_noise.get_noise_2d(px * 0.4, pz * 0.4) * 0.8 # Less aggressive warping
+		w_noise += warp_noise.get_noise_2d(px * 1.5, pz * 1.5) * 0.2
 		
-		# 4. Sigmoid-like smooth falloff for realistic slopes
-		var norm_dist = dist / (island.radius * 2.5)
+		var warp_range = island.radius * 3.5
+		var warp_influence = smoothstep(2.5, 0.0, dist / warp_range)
+		dist += w_noise * island.radius * 0.7 * warp_influence
+		
+		var norm_dist = dist / (island.radius * 2.1)
 		var shape_influence = clamp(1.0 - norm_dist, 0.0, 1.0)
 		
 		if shape_influence > 0.01:
 			var base_height = 8.0 * island.height_mult
-			# Non-linear falloff (steeper mountains, wider beaches)
-			var falloff = pow(shape_influence, island.beach_slope)
+			# Classic soft falloff
+			var falloff = pow(shape_influence, 0.8)
 			var h = lerp(SEABED_LEVEL, base_height, falloff)
 			
-			# Add terrain noise scaled by island ruggedness
-			h += noise.get_noise_2d(px, pz) * 2.5 * island.ruggedness
+			# Very subtle noise (Minimal bumps)
+			h += noise.get_noise_2d(px, pz) * 1.5 * island.ruggedness
+			
 			if h > max_h: max_h = h
 			
 	return snapped(max_h, HEIGHT_SNAP)
@@ -477,7 +480,7 @@ func generate_palm_trees():
 	add_child(trees_root)
 	
 	var half = CHUNK_SIZE / 2.0
-	var max_trees = 1000 # Increased for 2km world
+	var max_trees = 30000 # TOTAL JUNGLE OVERLOAD
 	
 	# Parallel gathering
 	var candidates = []
@@ -496,14 +499,15 @@ func generate_palm_trees():
 				var local_rng = RandomNumberGenerator.new()
 				local_rng.seed = noise.seed + idx
 				var res = []
-				for z in range(tz, tz + zone_size, 8):
-					for x in range(tx, tx + zone_size, 8):
+				for z in range(tz, tz + zone_size, 4): # More granular search (Step 4)
+					for x in range(tx, tx + zone_size, 4):
 						var cx = x - half
 						var cz = z - half
 						var h = get_height_at(cx, cz)
-						if h > 1.2 and h < 5.0:
-							var p_noise = noise.get_noise_2d(cx * 4.0, cz * 4.0)
-							if p_noise > 0.45:
+						if h > 0.1 and h < 8.5:
+							# ULTRA Clustering Logic for 30k trees
+							var grove_noise = noise.get_noise_2d(cx * 6.0, cz * 6.0)
+							if grove_noise > -0.2: # Very generous to ensure we hit 30k
 								res.append(Vector3(cx, h, cz))
 				thread_results[idx] = res
 			)
@@ -537,6 +541,7 @@ func _create_collidable_palm(rng: RandomNumberGenerator) -> StaticBody3D:
 	var tree_body = StaticBody3D.new()
 	
 	var mesh_inst = MeshInstance3D.new()
+	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON # CRITICAL for immersion
 	# Pass a sub-seed for unique curve per tree
 	mesh_inst.mesh = _create_palm_mesh(rng.randi())
 	
@@ -572,6 +577,7 @@ func generate_rocks():
 	var rocks_root = MultiMeshInstance3D.new()
 	rocks_root.multimesh = mm
 	rocks_root.name = "Rocks_Batched"
+	rocks_root.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(rocks_root)
 	
 	var rocks_physics = Node3D.new()
@@ -769,6 +775,7 @@ func generate_bushes():
 	var bushes_root = MultiMeshInstance3D.new()
 	bushes_root.multimesh = mm
 	bushes_root.name = "Bushes"
+	bushes_root.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(bushes_root)
 	
 	var half = CHUNK_SIZE / 2.0

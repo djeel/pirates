@@ -126,11 +126,29 @@ func _process(delta: float) -> void:
 		var cloud_density = lerp(0.1, 0.25, day_blend)
 		sky_mat.set_shader_parameter("clouds_density", cloud_density)
 	
-	# Ambient light
+	# Ambient light & Environment (Minecraft-Shader style)
 	if world_env and world_env.environment:
+		var env = world_env.environment
 		var ambient = NIGHT_AMBIENT.lerp(DAY_AMBIENT, day_blend)
-		world_env.environment.ambient_light_color = ambient
-		world_env.environment.ambient_light_energy = lerp(0.05, 0.4, day_blend)
+		env.ambient_light_color = ambient
+		env.ambient_light_energy = lerp(0.05, 0.5, day_blend)
+		
+		# --- Stylized Volumetric Fog & AO ---
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = lerp(0.005, 0.012, day_blend)
+		env.volumetric_fog_albedo = Color(0.7, 0.85, 0.95).lerp(NIGHT_TOP, 1.0 - day_blend)
+		env.volumetric_fog_ambient_inject = 0.5
+		
+		# Enable high-end effects for that "Shader Pack" look
+		env.ssao_enabled = true
+		env.ssao_intensity = 2.0
+		env.ssao_detail = 0.5
+		
+		env.ssil_enabled = true # Screen Space Indirect Lighting
+		
+		env.glow_enabled = true
+		env.glow_bloom = 0.3
+		env.glow_intensity = 0.8
 
 func smoothstep(edge0: float, edge1: float, x: float) -> float:
 	var t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0)

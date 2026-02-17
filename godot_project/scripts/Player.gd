@@ -58,10 +58,23 @@ var map_generating: bool = false
 var map_ready: bool = false
 var is_frozen: bool = true # Prevent falling through world during load
 
+func _enter_tree():
+	set_multiplayer_authority(name.to_int())
+
 func _ready():
-	call_deferred("_capture_mouse")
 	_setup_hand_anchor()
 	_create_held_items()
+	
+	if not is_multiplayer_authority():
+		camera.current = false
+		collision_shape.disabled = true # Authority handles collisions
+		return
+		
+	# Hide own body to avoid seeing inside it
+	$MeshInstance3D.visible = false
+	
+	call_deferred("_capture_mouse")
+	camera.make_current() # Ensure we take over from MenuCamera
 	_create_scope_overlay()
 	_start_map_generation()
 	
@@ -605,7 +618,9 @@ func _deactivate_current_item():
 
 # --- Input ---
 
-func _input(event):
+func _unhandled_input(event):
+	if not is_multiplayer_authority(): return
+	
 	var item_wheel = get_node_or_null("/root/Main/ItemWheel")
 	if item_wheel and item_wheel.is_open:
 		return
@@ -620,6 +635,7 @@ func _input(event):
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
+				# Only capture if we clicked in game world (handled by unhandled_input)
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 				return
 			# Left click PRESS
@@ -659,6 +675,8 @@ func _input(event):
 				item_raised = false
 	
 	if event is InputEventMouseMotion:
+		if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED: return
+		
 		var sens = mouse_sensitivity
 		if item_raised and equipped_item == "spyglass":
 			sens *= 0.35
@@ -696,18 +714,43 @@ var is_piloting: bool = false
 var original_parent: Node = null
 
 func try_interact() -> void:
+	if not is_multiplayer_authority(): return
+	
 	var raft = get_node_or_null("/root/Main/Raft")
 	if not raft: return
 	var dist: float = global_position.distance_to(raft.global_position)
 	if dist > 6.0: return
 	
+	rpc_id(1, "request_interact_raft")
+
+@rpc("any_peer", "call_local", "reliable")
+func request_interact_raft():
+	if not multiplayer.is_server(): return
+	
+	var raft = get_node_or_null("/root/Main/Raft")
+	if not raft: return
+	
+	var sender_id = multiplayer.get_remote_sender_id()
+	if sender_id == 0: sender_id = 1 # Local host
+	
+	var p_node = get_parent().get_node_or_null(str(sender_id))
+	if not p_node:
+		# Maybe already on raft?
+		p_node = raft.get_node_or_null(str(sender_id))
+	
+	if not p_node: return
+
+	p_node.toggle_raft_piloting.rpc(raft.get_path())
+
+@rpc("authority", "call_local", "reliable")
+func toggle_raft_piloting(raft_path: NodePath):
+	var raft = get_node(raft_path)
 	is_piloting = !is_piloting
 	
 	if is_piloting:
 		current_raft = raft
 		original_parent = get_parent()
-		original_parent.remove_child(self)
-		raft.add_child(self)
+		reparent(raft)
 		position = Vector3(0, 1.5, 0)
 		velocity = Vector3.ZERO
 		raft.set_pilot(self)
@@ -715,8 +758,7 @@ func try_interact() -> void:
 		if current_raft and original_parent:
 			var gpos = global_position
 			var raft_vel = current_raft.linear_velocity
-			current_raft.remove_child(self)
-			original_parent.add_child(self)
+			reparent(original_parent)
 			global_position = gpos + Vector3(2, 0, 0)
 			velocity = raft_vel
 			current_raft.set_pilot(null)
@@ -725,6 +767,8 @@ func try_interact() -> void:
 # --- Physics ---
 
 func _physics_process(delta):
+	if not is_multiplayer_authority(): return
+	
 	if is_frozen or is_piloting:
 		if is_frozen: velocity = Vector3.ZERO
 		_update_item_visuals(delta)
@@ -794,6 +838,12 @@ func _physics_process(delta):
 	_update_item_visuals(delta)
 
 func _update_item_visuals(delta):
+	# Update visuals for all clients if equipped_item changed
+	for key in held_items:
+		held_items[key].visible = (equipped_item == key)
+	
+	if not is_multiplayer_authority(): return
+	
 	# FOV
 	var target_fov = BASE_FOV
 	if (item_raised and equipped_item == "spyglass"):

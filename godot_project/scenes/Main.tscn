@@ -8,6 +8,13 @@
 [ext_resource type="Script" path="res://scripts/HUD.gd" id="6_hud"]
 [ext_resource type="Script" path="res://scripts/AmbientAudio.gd" id="7_audio"]
 [ext_resource type="Script" path="res://scripts/ItemWheel.gd" id="8_itemwheel"]
+[ext_resource type="Script" path="res://scripts/NetworkManager.gd" id="9_net"]
+[ext_resource type="Script" path="res://scripts/MenuCamera.gd" id="9_menucam_script"]
+
+[ext_resource type="PackedScene" uid="uid://mainmenu_uid" path="res://scenes/MainMenu.tscn" id="10_menu"]
+[ext_resource type="PackedScene" uid="uid://pausemenu_uid" path="res://scenes/PauseMenu.tscn" id="11_pause"]
+[ext_resource type="Script" path="res://scripts/MainMenu.gd" id="12_menu_script"]
+[ext_resource type="Script" path="res://scripts/PauseMenu.gd" id="13_pause_script"]
 
 [sub_resource type="Curve" id="Curve_clouds"]
 _data = [Vector2(0, 0), 0.0, 10.0, 0, 1, Vector2(0.1, 1), 0.0, 0.0, 0, 0, Vector2(1, 0.8), -0.222222, 0.0, 1, 0]
@@ -88,14 +95,32 @@ directional_shadow_fade_start = 0.8
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_1")
 
+[node name="NetworkManager" type="Node" parent="."]
+script = ExtResource("9_net")
+
+[node name="MultiplayerSpawner" type="MultiplayerSpawner" parent="NetworkManager"]
+_spawnable_scenes = PackedStringArray("res://scenes/Player.tscn")
+spawn_path = NodePath("..")
+
+[node name="CanvasLayer" type="CanvasLayer" parent="NetworkManager"]
+layer = 100
+
+[node name="MainMenu" parent="NetworkManager/CanvasLayer" instance=ExtResource("10_menu")]
+script = ExtResource("12_menu_script")
+
+[node name="PauseMenu" parent="NetworkManager/CanvasLayer" instance=ExtResource("11_pause")]
+visible = false
+script = ExtResource("13_pause_script")
+
 [node name="TerrainGenerator" type="Node3D" parent="."]
 script = ExtResource("1_terrain")
 
+[node name="MenuCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.965926, 0.258819, 0, -0.258819, 0.965926, 0, 15, 0)
+script = ExtResource("9_menucam_script")
+
 [node name="Raft" parent="." instance=ExtResource("3_raft")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -60)
-
-[node name="Player" parent="." instance=ExtResource("2_player")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10, -55)
 
 [node name="DayNightCycle" type="Node3D" parent="."]
 script = ExtResource("4_daynightcycle")
@@ -110,4 +135,5 @@ script = ExtResource("7_audio")
 
 [node name="ItemWheel" type="CanvasLayer" parent="."]
 script = ExtResource("8_itemwheel")
+
 

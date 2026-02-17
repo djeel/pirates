@@ -11,6 +11,14 @@ extends RigidBody3D
 
 const WATER_LEVEL: float = 0.0
 
+# --- Networking ---
+@export var drive_input: float = 0.0
+@export var turn_input: float = 0.0
+@export var pilot_path: NodePath = "":
+	set(val):
+		pilot_path = val
+		_update_pilot_from_path()
+
 # --- State ---
 var pilot: Node3D = null
 
@@ -94,8 +102,18 @@ func _physics_process(_delta: float) -> void:
 	
 	# --- Movement (when piloted) ---
 	if pilot:
-		var drive: float = Input.get_axis("move_backward", "move_forward")
-		var turn: float = Input.get_axis("move_right", "move_left")
+		var drive: float = drive_input
+		var turn: float = turn_input
+		
+		# If pilot is local, update inputs to sync
+		if pilot.is_multiplayer_authority():
+			drive = Input.get_axis("move_backward", "move_forward")
+			turn = Input.get_axis("move_right", "move_left")
+			# This will be picked up by MultiplayerSynchronizer if added to config
+			drive_input = drive
+			turn_input = turn
+
+		if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server(): return # Physics only on server
 		
 		var force_mult: float = 1.0 if submerged > 0 else 0.3
 		
@@ -106,7 +124,7 @@ func _physics_process(_delta: float) -> void:
 		if turn != 0.0:
 			apply_torque(Vector3.UP * turn * turn_speed * force_mult)
 	
-	# --- Damping ---
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server(): return # Damping only on server
 	if submerged > 0:
 		linear_damp = water_drag
 		angular_damp = angular_drag
@@ -117,6 +135,14 @@ func _physics_process(_delta: float) -> void:
 func set_pilot(node: Node3D) -> void:
 	pilot = node
 	if pilot:
-		print("[Raft] Pilot: ", pilot.name)
+		pilot_path = pilot.get_path()
+		print("[Raft] Pilot set: ", pilot.name)
 	else:
+		pilot_path = ""
 		print("[Raft] No pilot")
+
+func _update_pilot_from_path():
+	if pilot_path.is_empty():
+		pilot = null
+	else:
+		pilot = get_node_or_null(pilot_path)

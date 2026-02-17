@@ -1,11 +1,11 @@
 extends Node3D
 
 # Constants
-const CHUNK_SIZE = 2048
-const STEP_SIZE = 1.0
-const TERRAIN_HEIGHT = 20.0
-const WATER_LEVEL = 0.0
-const SEABED_LEVEL = -15.0
+const CHUNK_SIZE = 2000.0
+const HEIGHT_SNAP = 0.1
+const SEABED_LEVEL = -5.0
+const PALM_CHUNK_COUNT = 8 # 8x8 grid for culling
+const PHYSICS_RADIUS = 40.0 # Only trees within 40m have collisions
 
 # Noise Setup
 var noise = FastNoiseLite.new()
@@ -25,6 +25,11 @@ const SAVE_PATH = "user://save.cfg"
 var beach_spawn_pos: Vector3 = Vector3(0, 5, -40)
 var raft_spawn_pos: Vector3 = Vector3(0, 0, -55)
 
+@onready var player = get_tree().get_first_node_in_group("player")
+var palm_chunks = []
+var palm_positions = []
+var physics_tick = 0.0
+
 # Performance Tuning
 var _last_yield_time: int = 0
 var current_frame_budget: int = 10 # Default for background tasks
@@ -32,6 +37,7 @@ const GEN_FRAME_BUDGET = 100 # High throughput during loading
 const NORMAL_FRAME_BUDGET = 10
 
 var _is_generating: bool = false
+@export var auto_generate: bool = false
 
 func _yield_if_needed():
 	var now = Time.get_ticks_msec()
@@ -39,20 +45,117 @@ func _yield_if_needed():
 		await get_tree().process_frame
 		_last_yield_time = Time.get_ticks_msec()
 
+func _process(delta):
+	if not player:
+		player = get_tree().get_first_node_in_group("player")
+		return
+		
+	physics_tick += delta
+	if physics_tick > 0.2: # Update physics bubble 5 times per second
+		physics_tick = 0.0
+		_update_proximity_physics()
+		_update_shadow_lod() # New: Disable distant shadows
+
+func _update_shadow_lod():
+	var p_pos = player.global_position
+	for chunk in palm_chunks:
+		var d = chunk.mmi.global_position.distance_to(p_pos)
+		# Only cast shadows if closer than 180m (Huge FPS boost)
+		if d < 180.0:
+			chunk.mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		else:
+			chunk.mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func _update_proximity_physics():
+	var p_pos = player.global_position
+	for chunk in palm_chunks:
+		# Check if player is near this chunk's MMI (rough bounds check)
+		if chunk.mmi.global_position.distance_to(p_pos) > 400.0:
+			if not chunk.colliders.is_empty():
+				for col in chunk.colliders.values(): col.queue_free()
+				chunk.colliders.clear()
+			continue
+			
+		# Granular proximity within chunk
+		var to_remove = []
+		for tree_pos in chunk.colliders.keys():
+			if tree_pos.distance_to(p_pos) > PHYSICS_RADIUS + 10.0:
+				chunk.colliders[tree_pos].queue_free()
+				to_remove.append(tree_pos)
+		for r in to_remove: chunk.colliders.erase(r)
+		
+		for pos in chunk.positions:
+			if pos.distance_to(p_pos) < PHYSICS_RADIUS:
+				if not chunk.colliders.has(pos):
+					var col = _create_simple_collider(pos)
+					add_child(col)
+					chunk.colliders[pos] = col
+
+func _create_simple_collider(pos: Vector3) -> StaticBody3D:
+	var body = StaticBody3D.new()
+	body.position = pos
+	var col = CollisionShape3D.new()
+	var shape = CylinderShape3D.new()
+	shape.height = 4.5
+	shape.radius = 0.25
+	col.shape = shape
+	col.position.y = 2.25
+	body.add_child(col)
+	return body
+
 func _ready():
 	print("TerrainGenerator: _ready started")
-	var seed_val = _load_seed()
-	await _rebuild_world_sequence(seed_val)
-	print("TerrainGenerator: Done")
+	if auto_generate:
+		var seed_val = _load_seed()
+		await _rebuild_world_sequence(seed_val)
+		print("TerrainGenerator: Done")
+		emit_signal("terrain_ready")
+	else:
+		_setup_menu_background()
+
+func _setup_menu_background():
+	print("TerrainGenerator: Setting up lightweight menu environment")
+	# Only visuals needed for background
+	create_water()
+	create_seabed()
+	
+	# Ensure Raft is visible/positioned for menu
+	var raft = get_node_or_null("/root/Main/Raft")
+	if raft:
+		raft.position = Vector3(0, 0, -60)
+		raft.rotation_degrees = Vector3(0, 0, 0)
+
+func start_game_generation(p_seed: int):
+	print("TerrainGenerator: Starting GAME generation with seed: ", p_seed)
+	_save_seed(p_seed)
+	await _rebuild_world_sequence(p_seed)
+	print("TerrainGenerator: Game Generation Complete")
+	emit_signal("terrain_ready")
+
+signal terrain_ready
+
+# --- Networking ---
+
+@rpc("any_peer", "call_remote", "reliable")
+func sync_seed(p_seed: int):
+	print("TerrainGenerator: Received synced seed: ", p_seed)
+	_save_seed(p_seed)
+	# Trigger full generation on client
+	start_game_generation(p_seed)
 
 func _input(event):
 	if event.is_action_pressed("regenerate"):
+		if not multiplayer.is_server():
+			print("TerrainGenerator: Only host can regenerate.")
+			return
+			
 		if _is_generating:
 			print("TerrainGenerator: Already generating, ignoring request.")
 			return
 		var new_seed = randi()
 		_save_seed(new_seed)
 		_handle_regeneration(new_seed)
+		sync_seed.rpc(new_seed)
 
 func _handle_regeneration(p_seed: int):
 	await _rebuild_world_sequence(p_seed)
@@ -62,18 +165,23 @@ func _rebuild_world_sequence(p_seed: int):
 	_is_generating = true
 	
 	print("TerrainGenerator: Building world with seed: ", p_seed)
+	beach_spawn_pos = Vector3(0, 5, -40) # Reset to default
 	current_frame_budget = GEN_FRAME_BUDGET # Turbo mode ON
 	_last_yield_time = Time.get_ticks_msec()
 	var start_ms = Time.get_ticks_msec()
 	
 	# 1. Freeze & Cleanup
-	var player = get_node_or_null("/root/Main/Player")
-	if player:
-		player.is_frozen = true
-		player.velocity = Vector3.ZERO
+	var p_node = get_node_or_null("/root/Main/Player")
+	# NetworkManager handles player spawning/freezing now
 	
-	# Clear everything (Props, Water, Seabed, Chunks)
+	# Clear everything EXCEPT Water and Seabed (to prevent void flicker)
 	for child in get_children():
+		# Check if it's MainMenu stuff we want to keep? 
+		# Actually we want to keep the Water/Seabed created by _setup_menu_background or previous gen
+		# We can check the mesh type or name if we named them?
+		# Let's check names.
+		if child.name == "Water" or child.name == "Seabed":
+			continue
 		child.queue_free()
 	
 	# Wait for cleanup to finish
@@ -114,21 +222,23 @@ func _rebuild_world_sequence(p_seed: int):
 	
 	# 6. Spawn & Placement (Now that ground is solid)
 	_find_spawn_points()
-	await _apply_spawn_positions()
+	# Spawn positions applied by NetworkManager
 	
 	# 7. Aesthetics & Props (After player is safely on ground)
 	print("TerrainGenerator: Generating aesthetics...")
 	await generate_vegetation()
-	create_water()
-	create_seabed()
+	if not get_node_or_null("Water"): create_water()
+	if not get_node_or_null("Seabed"): create_seabed()
 	
 	# Trigger handheld map update so it's ready on spawn
 	if player and player.has_method("force_map_update"):
 		player.force_map_update()
 	
 	# 8. Release
-	if player:
-		player.is_frozen = false
+	# 8. Release
+	if p_node:
+		# p_node.is_frozen = false # Handled by NetworkManager/TerrainReady signal
+		player = p_node # Update class member
 		var total_time = float(Time.get_ticks_msec() - start_ms) / 1000.0
 		print("TerrainGenerator: Player released (Total load: ", total_time, "s)")
 	
@@ -149,7 +259,6 @@ func _find_spawn_points():
 	
 	for i in range(16):
 		var angle = (float(i) / 16.0) * TAU
-		# Walk from center outward
 		for dist_step in range(10, int(main.radius * 3), 2):
 			var px = main.x + cos(angle) * float(dist_step)
 			var pz = main.z + sin(angle) * float(dist_step)
@@ -157,11 +266,19 @@ func _find_spawn_points():
 			
 			if h > 0.3 and h < 1.5:
 				best_beach = Vector3(px, h + 0.5, pz)
-				# Raft a bit further out in water
-				var raft_px = main.x + cos(angle) * float(dist_step + 12)
-				var raft_pz = main.z + sin(angle) * float(dist_step + 12)
-				best_raft = Vector3(raft_px, -0.3, raft_pz)
-				break
+				
+				# Better Raft Check: Walk further out until we hit real water
+				var found_water = false
+				for raft_dist in range(dist_step + 10, dist_step + 25, 2):
+					var rpx = main.x + cos(angle) * float(raft_dist)
+					var rpz = main.z + sin(angle) * float(raft_dist)
+					var rh = get_height_at(rpx, rpz)
+					if rh < -1.0: # Deep enough water for a raft
+						best_raft = Vector3(rpx, -0.3, rpz)
+						found_water = true
+						break
+				
+				if found_water: break
 		if best_beach.y < 3.0:
 			break
 	
@@ -171,19 +288,7 @@ func _find_spawn_points():
 	print("TerrainGenerator: Raft spawn at ", raft_spawn_pos)
 
 func _apply_spawn_positions():
-	# Move player and raft to computed spawn points
-	await get_tree().process_frame
-	await get_tree().process_frame # Double safety
-	
-	var player = get_node_or_null("/root/Main/Player")
-	if player:
-		player.global_position = beach_spawn_pos + Vector3(0, 1, 0)
-		print("TerrainGenerator: Player moved to beach")
-	
-	var raft = get_node_or_null("/root/Main/Raft")
-	if raft:
-		raft.global_position = raft_spawn_pos
-		print("TerrainGenerator: Raft moved to water")
+	pass # Handling in NetworkManager
 
 # --- Seed Persistence ---
 
@@ -225,6 +330,7 @@ func create_water():
 	water_instance.mesh = water_mesh
 	water_instance.position.y = -0.1
 	water_instance.material_override = water_mat
+	water_instance.name = "Water"
 	add_child(water_instance)
 
 func create_seabed():
@@ -238,6 +344,7 @@ func create_seabed():
 	seabed_visual.mesh = seabed_mesh
 	seabed_visual.material_override = seabed_mat
 	seabed_visual.position = Vector3(0, SEABED_LEVEL - 0.1, 0)
+	seabed_visual.name = "Seabed"
 	add_child(seabed_visual)
 
 # --- Island System ---
@@ -417,8 +524,6 @@ func _commit_chunk_mesh(arrays: Array, _pos: Vector2):
 	tween.tween_property(mat, "shader_parameter/fade", 1.0, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 
-const HEIGHT_SNAP = 0.1
-
 func get_height_at(px: float, pz: float) -> float:
 	var max_h = SEABED_LEVEL
 	var p = Vector2(px, pz)
@@ -480,9 +585,9 @@ func generate_palm_trees():
 	add_child(trees_root)
 	
 	var half = CHUNK_SIZE / 2.0
-	var max_trees = 30000 # TOTAL JUNGLE OVERLOAD
+	var max_trees = 30000
 	
-	# Parallel gathering
+	# 1. Parallel gathering
 	var candidates = []
 	var pool_size = 14
 	var zone_size = float(CHUNK_SIZE) / pool_size
@@ -499,15 +604,23 @@ func generate_palm_trees():
 				var local_rng = RandomNumberGenerator.new()
 				local_rng.seed = noise.seed + idx
 				var res = []
-				for z in range(tz, tz + zone_size, 4): # More granular search (Step 4)
+				for z in range(tz, tz + zone_size, 4):
 					for x in range(tx, tx + zone_size, 4):
 						var cx = x - half
 						var cz = z - half
 						var h = get_height_at(cx, cz)
 						if h > 0.1 and h < 8.5:
-							# ULTRA Clustering Logic for 30k trees
-							var grove_noise = noise.get_noise_2d(cx * 6.0, cz * 6.0)
-							if grove_noise > -0.2: # Very generous to ensure we hit 30k
+							# Exclusion Zone: No trees near spawn point
+							var d_to_spawn = Vector2(cx, cz).distance_to(Vector2(beach_spawn_pos.x, beach_spawn_pos.z))
+							if d_to_spawn < 10.0: continue
+							
+							# Rock Exclusion: Don't spawn where rocks are likely
+							var rock_noise = noise.get_noise_2d(cx * 4.0, cz * 4.0)
+							if rock_noise > 0.3: continue
+							
+							# EXTREME Organic Clustering: Tighter clumps + clearings
+							var grove_noise = noise.get_noise_2d(cx * 6.5, cz * 6.5)
+							if grove_noise > 0.1:
 								res.append(Vector3(cx, h, cz))
 				thread_results[idx] = res
 			)
@@ -521,21 +634,67 @@ func generate_palm_trees():
 		await get_tree().process_frame
 	
 	for res in thread_results: candidates.append_array(res)
-	
-	# Shuffle to ensure all islands get trees (not just the center)
 	candidates.shuffle()
 	
-	var count = 0
-	for i in range(min(candidates.size(), max_trees)):
-		if not is_instance_valid(trees_root): break
-		var pos = candidates[i]
-		var tree_node = _create_collidable_palm(rng)
-		tree_node.position = pos
-		trees_root.add_child(tree_node)
-		count += 1
-		if count % 100 == 0: await _yield_if_needed()
+	var final_candidates = candidates.slice(0, max_trees)
+	palm_positions = final_candidates # Cache for physics
+	
+	# 2. Setup MultiMesh Chunks with Mesh Variation
+	palm_chunks.clear()
+	var grid_size = CHUNK_SIZE / PALM_CHUNK_COUNT
+	var chunk_grids = []
+	chunk_grids.resize(PALM_CHUNK_COUNT * PALM_CHUNK_COUNT)
+	for i in range(chunk_grids.size()): chunk_grids[i] = []
+	
+	for pos in final_candidates:
+		var gx = clamp(int((pos.x + half) / grid_size), 0, PALM_CHUNK_COUNT - 1)
+		var gz = clamp(int((pos.z + half) / grid_size), 0, PALM_CHUNK_COUNT - 1)
+		chunk_grids[gz * PALM_CHUNK_COUNT + gx].append(pos)
+		
+	var variants = []
+	for v in range(5):
+		variants.append(_create_palm_mesh(noise.seed + v))
+	
+	for i in range(chunk_grids.size()):
+		var grid_pos = chunk_grids[i]
+		if grid_pos.is_empty(): continue
+		
+		var mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		# Pick a primary variant for this chunk to keep draw calls low
+		mm.mesh = variants[i % variants.size()]
+		mm.instance_count = grid_pos.size()
+		
+		var mmi = MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		# Distance culling for performance
+		mmi.visibility_range_end = 450.0
+		mmi.visibility_range_end_margin = 30.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		
+		trees_root.add_child(mmi)
+		
+		for j in range(grid_pos.size()):
+			var p = grid_pos[j]
+			# Natural Jitter: Break the grid
+			p.x += rng.randf_range(-1.8, 1.8)
+			p.z += rng.randf_range(-1.8, 1.8)
+			# Re-snap Y for jittered pos
+			p.y = get_height_at(p.x, p.z)
 			
-	print("TerrainGenerator: Spawned ", count, " physical palm trees")
+			var s = rng.randf_range(0.7, 1.5) # more varied scale
+			var tf = Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), p)
+			mm.set_instance_transform(j, tf)
+			
+		palm_chunks.append({
+			"mmi": mmi,
+			"positions": grid_pos,
+			"colliders": {} # Active physics bodies
+		})
+		if i % 4 == 0: await _yield_if_needed()
+			
+	print("TerrainGenerator: Optimized ", final_candidates.size(), " trees into ", palm_chunks.size(), " chunks")
 
 func _create_collidable_palm(rng: RandomNumberGenerator) -> StaticBody3D:
 	var tree_body = StaticBody3D.new()
@@ -637,12 +796,13 @@ func generate_rocks():
 		mm.set_instance_transform(count, Transform3D(_basis, pos))
 		
 		# Restored Collision: Simple primitive sphere for physics performance
+		# Restored Collision: Using convex hull for better fit (prevents seeing through)
 		var body = StaticBody3D.new()
 		body.position = pos
 		var col = CollisionShape3D.new()
-		var sphere = SphereShape3D.new()
-		sphere.radius = s * 0.45 # Scale with the rock
-		col.shape = sphere
+		col.shape = mm.mesh.create_convex_shape()
+		col.scale = _basis.get_scale()
+		col.rotation = _basis.get_rotation_quaternion().get_euler()
 		body.add_child(col)
 		rocks_physics.add_child(body)
 		
@@ -699,6 +859,7 @@ func _create_rock_mesh(p_seed: int) -> ArrayMesh:
 	var rock_mat = StandardMaterial3D.new()
 	rock_mat.albedo_color = Color(0.4, 0.4, 0.4)
 	rock_mat.roughness = 0.9
+	rock_mat.cull_mode = StandardMaterial3D.CULL_DISABLED # NO transparency
 	st_rock.set_material(rock_mat)
 	
 	var st_moss = SurfaceTool.new()
@@ -990,11 +1151,12 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 	trunk_mat.albedo_color = Color("#8b5a2b")
 	trunk_mat.roughness = 1.0
 	st.set_material(trunk_mat)
+	st.set_color(Color(1, 1, 1, 0.0)) # NO wind for trunk
 	
 	var height = 4.5
 	var r_base = 0.3
 	var r_top = 0.15
-	var num_segs = 4 # More segments for smoother slight curve
+	var num_segs = 3 # Reduced for 30k optimization
 	
 	var curr_pos = Vector3.ZERO
 	var lean = Vector3(rng.randf_range(-0.1, 0.1), 0, rng.randf_range(-0.1, 0.1))
@@ -1024,6 +1186,7 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 		# Add a bit more lean for the next segment
 		lean += Vector3(rng.randf_range(-0.05, 0.05), 0, rng.randf_range(-0.05, 0.05))
 			
+	st.generate_normals()
 	var trunk_mesh = st.commit()
 	
 	# LEAVES
@@ -1066,6 +1229,7 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 		st.set_color(Color(1, 1, 1, 1.0)) # Tip
 		st.add_vertex(v3)
 		
+	st.generate_normals()
 	var leaves_mesh = st.commit()
 	
 	# COCONUTS (1-5 per tree)
@@ -1074,6 +1238,7 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 	coco_mat.albedo_color = Color("#5d3a1a") # Nut brown
 	coco_mat.roughness = 0.9
 	st.set_material(coco_mat)
+	st.set_color(Color(1, 1, 1, 0.0)) # NO wind for coconuts
 	
 	var num_cocos = rng.randi_range(1, 5)
 	for c in range(num_cocos):

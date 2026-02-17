@@ -15,19 +15,42 @@ shader_parameter/rim_threshold = 0.5
 
 [sub_resource type="BoxMesh" id="mesh_raft"]
 material = SubResource("mat_wood")
-size = Vector3(3, 0.25, 5)
+size = Vector2(3, 5)
 
 [sub_resource type="BoxShape3D" id="shape_raft"]
 size = Vector3(3, 0.25, 5)
+
+[sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_raft"]
+properties/0/path = NodePath(".:position")
+properties/0/spawn = true
+properties/0/replication_mode = 1
+properties/1/path = NodePath(".:rotation")
+properties/1/spawn = true
+properties/1/replication_mode = 1
+properties/2/path = NodePath(".:linear_velocity")
+properties/2/spawn = true
+properties/2/replication_mode = 1
+properties/3/path = NodePath(".:angular_velocity")
+properties/3/spawn = true
+properties/3/replication_mode = 1
+properties/4/path = NodePath(".:drive_input")
+properties/4/spawn = true
+properties/4/replication_mode = 1
+properties/5/path = NodePath(".:turn_input")
+properties/5/spawn = true
+properties/5/replication_mode = 1
+properties/6/path = NodePath(".:pilot_path")
+properties/6/spawn = true
+properties/6/replication_mode = 1
 
 [node name="Raft" type="RigidBody3D"]
 mass = 30.0
 script = ExtResource("1_script")
 
-[node name="Mesh" type="MeshInstance3D" parent="."]
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
 mesh = SubResource("mesh_raft")
 
-[node name="Collision" type="CollisionShape3D" parent="."]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("shape_raft")
 
 [node name="Probes" type="Node3D" parent="."]
@@ -43,3 +66,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.4, 0, 2.4)
 
 [node name="BR" type="Marker3D" parent="Probes"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.4, 0, 2.4)
+
+[node name="MultiplayerSynchronizer" type="MultiplayerSynchronizer" parent="."]
+replication_config = SubResource("SceneReplicationConfig_raft")

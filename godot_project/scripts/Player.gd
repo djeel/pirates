@@ -165,8 +165,8 @@ func _create_held_items():
 	needle_s_inst.name = "NeedleS"
 	compass.add_child(needle_s_inst)
 	
-	compass.rotation_degrees = Vector3(-55, 0, 10)
-	compass.position = Vector3(0.0, 0.08, 0.05)
+	compass.rotation_degrees = Vector3(-30, 0, 5)
+	compass.position = Vector3(0.0, 0.05, 0.08)
 	compass.scale = Vector3(1.3, 1.3, 1.3)
 	compass.visible = false
 	hand_anchor.add_child(compass)
@@ -401,103 +401,168 @@ func _render_map_to_viewport():
 	
 	var vp_size = 512
 	
-	# Parchment background
+	# Parchment background (aged paper)
 	var bg = ColorRect.new()
 	bg.size = Vector2(vp_size, vp_size)
-	bg.color = Color(0.85, 0.78, 0.62)
+	bg.color = Color(0.82, 0.74, 0.58)
 	map_viewport_container.add_child(bg)
 	
-	# Darker border
-	var edge_t = ColorRect.new()
-	edge_t.size = Vector2(vp_size, 8)
-	edge_t.color = Color(0.65, 0.55, 0.38)
-	map_viewport_container.add_child(edge_t)
-	var edge_b = ColorRect.new()
-	edge_b.size = Vector2(vp_size, 8)
-	edge_b.position.y = vp_size - 8
-	edge_b.color = Color(0.65, 0.55, 0.38)
-	map_viewport_container.add_child(edge_b)
-	var edge_l = ColorRect.new()
-	edge_l.size = Vector2(8, vp_size)
-	edge_l.color = Color(0.65, 0.55, 0.38)
-	map_viewport_container.add_child(edge_l)
-	var edge_r = ColorRect.new()
-	edge_r.size = Vector2(8, vp_size)
-	edge_r.position.x = vp_size - 8
-	edge_r.color = Color(0.65, 0.55, 0.38)
-	map_viewport_container.add_child(edge_r)
+	# Aged paper texture effect (layered color rects for worn look)
+	var stain1 = ColorRect.new()
+	stain1.size = Vector2(180, 140)
+	stain1.position = Vector2(20, 300)
+	stain1.color = Color(0.75, 0.67, 0.5, 0.4)
+	map_viewport_container.add_child(stain1)
+	var stain2 = ColorRect.new()
+	stain2.size = Vector2(120, 90)
+	stain2.position = Vector2(350, 50)
+	stain2.color = Color(0.78, 0.7, 0.52, 0.3)
+	map_viewport_container.add_child(stain2)
 	
-	# Title
+	# Burnt/dark border (thicker, more authentic)
+	var border_w = 14
+	var border_color = Color(0.45, 0.35, 0.2)
+	var inner_color = Color(0.55, 0.45, 0.28, 0.5)
+	# Outer dark border
+	for edge_data in [
+		[Vector2(0, 0), Vector2(vp_size, border_w)],
+		[Vector2(0, vp_size - border_w), Vector2(vp_size, border_w)],
+		[Vector2(0, 0), Vector2(border_w, vp_size)],
+		[Vector2(vp_size - border_w, 0), Vector2(border_w, vp_size)],
+	]:
+		var edge = ColorRect.new()
+		edge.position = edge_data[0]
+		edge.size = edge_data[1]
+		edge.color = border_color
+		map_viewport_container.add_child(edge)
+	# Inner lighter border
+	for edge_data in [
+		[Vector2(border_w, border_w), Vector2(vp_size - border_w * 2, 6)],
+		[Vector2(border_w, vp_size - border_w - 6), Vector2(vp_size - border_w * 2, 6)],
+		[Vector2(border_w, border_w), Vector2(6, vp_size - border_w * 2)],
+		[Vector2(vp_size - border_w - 6, border_w), Vector2(6, vp_size - border_w * 2)],
+	]:
+		var edge = ColorRect.new()
+		edge.position = edge_data[0]
+		edge.size = edge_data[1]
+		edge.color = inner_color
+		map_viewport_container.add_child(edge)
+	
+	# Title (hand-drawn style)
 	var title = Label.new()
-	title.text = "🏴‍☠️ " + tr("MAP_TITLE")
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", Color(0.3, 0.2, 0.1))
+	title.text = "⚓ " + tr("MAP_TITLE") + " ⚓"
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color(0.25, 0.15, 0.05))
+	title.add_theme_color_override("font_shadow_color", Color(0.6, 0.5, 0.35, 0.3))
+	title.add_theme_constant_override("shadow_offset_x", 1)
+	title.add_theme_constant_override("shadow_offset_y", 1)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size = Vector2(vp_size, 35)
-	title.position = Vector2(0, 15)
+	title.position = Vector2(0, 22)
 	map_viewport_container.add_child(title)
+	
+	# Decorative line under title
+	var title_line = ColorRect.new()
+	title_line.size = Vector2(vp_size - 80, 2)
+	title_line.position = Vector2(40, 55)
+	title_line.color = Color(0.4, 0.3, 0.18, 0.6)
+	map_viewport_container.add_child(title_line)
 	
 	# Get islands
 	var terrain = get_node_or_null("/root/Main/TerrainGenerator")
 	if not terrain: return
 	
-	var map_scale = float(vp_size - 60) / 600.0
-	var map_center = Vector2(vp_size / 2.0, vp_size / 2.0 + 15)
+	var map_scale = float(vp_size - 80) / 600.0
+	var map_center = Vector2(vp_size / 2.0, vp_size / 2.0 + 20)
 	
-	# Draw water background (blue tint in island area)
+	# Water area with subtle blue tint
 	var water_bg = ColorRect.new()
-	water_bg.size = Vector2(vp_size - 40, vp_size - 75)
-	water_bg.position = Vector2(20, 55)
-	water_bg.color = Color(0.65, 0.72, 0.78, 0.3)
+	water_bg.size = Vector2(vp_size - 50, vp_size - 90)
+	water_bg.position = Vector2(25, 65)
+	water_bg.color = Color(0.6, 0.68, 0.72, 0.15)
 	map_viewport_container.add_child(water_bg)
 	
-	# Draw islands
+	# Draw islands as circles with coastlines
 	for idx in range(terrain.islands.size()):
 		var isl = terrain.islands[idx]
 		var ix = map_center.x + isl.x * map_scale
 		var iy = map_center.y + isl.z * map_scale
 		
-		var dot_size = max(isl.radius * map_scale * 0.6, 12.0)
+		var dot_size = max(isl.radius * map_scale * 0.7, 16.0)
+		var is_main = (idx == 0)
 		
-		# Island shape (green blob)
+		# Sandy coastline ring (outer)
+		var coast = ColorRect.new()
+		coast.size = Vector2(dot_size + 6, dot_size + 6)
+		coast.position = Vector2(ix - (dot_size + 6) / 2.0, iy - (dot_size + 6) / 2.0)
+		coast.color = Color(0.72, 0.65, 0.45, 0.6)
+		map_viewport_container.add_child(coast)
+		
+		# Island fill (green for land)
 		var dot = ColorRect.new()
 		dot.size = Vector2(dot_size, dot_size)
 		dot.position = Vector2(ix - dot_size / 2.0, iy - dot_size / 2.0)
-		dot.color = Color(0.4, 0.6, 0.3) if idx > 0 else Color(0.3, 0.5, 0.25)
+		if is_main:
+			dot.color = Color(0.35, 0.5, 0.28) # Darker green for main island
+		else:
+			dot.color = Color(0.45, 0.58, 0.35)
 		map_viewport_container.add_child(dot)
 		
-		# Island label
+		# Mountain/tree symbol on main island
+		if is_main:
+			var mountain = Label.new()
+			mountain.text = "🌴"
+			mountain.add_theme_font_size_override("font_size", 12)
+			mountain.position = Vector2(ix - 8, iy - 10)
+			map_viewport_container.add_child(mountain)
+		
+		# Island label (ink style)
 		var lbl = Label.new()
-		lbl.text = tr("MAP_MAIN_ISLAND") if idx == 0 else tr("MAP_ISLAND") + " " + str(idx)
-		lbl.add_theme_font_size_override("font_size", 14)
-		lbl.add_theme_color_override("font_color", Color(0.25, 0.15, 0.05))
-		lbl.position = Vector2(ix - 35, iy + dot_size / 2.0 + 2)
-		lbl.size = Vector2(70, 20)
+		if is_main:
+			lbl.text = tr("MAP_MAIN_ISLAND")
+		else:
+			lbl.text = tr("MAP_ISLAND") + " " + str(idx)
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color(0.2, 0.12, 0.05))
+		lbl.position = Vector2(ix - 40, iy + dot_size / 2.0 + 3)
+		lbl.size = Vector2(80, 18)
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		map_viewport_container.add_child(lbl)
 	
-	# Player marker
+	# Player marker (red triangle with ink style)
 	var px = map_center.x + global_position.x * map_scale
 	var py = map_center.y + global_position.z * map_scale
 	var marker = Label.new()
-	marker.text = "▼"
-	marker.add_theme_font_size_override("font_size", 28)
-	marker.add_theme_color_override("font_color", Color(0.9, 0.1, 0.05))
-	marker.position = Vector2(px - 10, py - 16)
-	marker.size = Vector2(24, 24)
+	marker.text = "▲"
+	marker.add_theme_font_size_override("font_size", 22)
+	marker.add_theme_color_override("font_color", Color(0.8, 0.15, 0.05))
+	marker.add_theme_color_override("font_shadow_color", Color(0.3, 0.05, 0.0, 0.5))
+	marker.add_theme_constant_override("shadow_offset_x", 1)
+	marker.add_theme_constant_override("shadow_offset_y", 1)
+	marker.position = Vector2(px - 10, py - 14)
+	marker.size = Vector2(20, 22)
 	marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	marker.pivot_offset = Vector2(12, 12)
+	marker.pivot_offset = Vector2(10, 11)
 	marker.rotation = rotation.y
 	marker.name = "PlayerMarker"
 	map_viewport_container.add_child(marker)
 	
-	# Compass rose
-	var north = Label.new()
-	north.text = tr("DIR_N") + " ▲"
-	north.add_theme_font_size_override("font_size", 18)
-	north.add_theme_color_override("font_color", Color(0.4, 0.25, 0.15))
-	north.position = Vector2(vp_size - 55, 18)
-	map_viewport_container.add_child(north)
+	# Compass rose (top-right corner)
+	var rose_x = vp_size - 60
+	var rose_y = 25
+	var north_lbl = Label.new()
+	north_lbl.text = tr("DIR_N")
+	north_lbl.add_theme_font_size_override("font_size", 16)
+	north_lbl.add_theme_color_override("font_color", Color(0.3, 0.18, 0.08))
+	north_lbl.position = Vector2(rose_x - 4, rose_y)
+	north_lbl.size = Vector2(20, 18)
+	map_viewport_container.add_child(north_lbl)
+	var rose_arrow = Label.new()
+	rose_arrow.text = "✦"
+	rose_arrow.add_theme_font_size_override("font_size", 26)
+	rose_arrow.add_theme_color_override("font_color", Color(0.5, 0.35, 0.15, 0.7))
+	rose_arrow.position = Vector2(rose_x - 10, rose_y + 14)
+	map_viewport_container.add_child(rose_arrow)
 	
 	# Force viewport update
 	map_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -547,7 +612,7 @@ func _input(event):
 			if equipped_item == "bucket":
 				_bucket_swing()
 				return
-			# Hold items: map (raise), spyglass (zoom)
+			# Hold items: map (raise), spyglass (zoom), compass (raise)
 			if equipped_item == "map":
 				item_raised = true
 				_render_map_to_viewport()
@@ -556,21 +621,24 @@ func _input(event):
 				item_raised = true
 				_update_scope_overlay()
 				return
+			if equipped_item == "compass":
+				item_raised = true
+				return
 		else:
 			# Left click RELEASE
-			if equipped_item in ["map", "spyglass"]:
+			if equipped_item in ["map", "spyglass", "compass"]:
 				item_raised = false
 				if equipped_item == "spyglass":
 					_update_scope_overlay()
 				return
 	
-	# Right click: hold to raise compass/lantern
+	# Right click: hold to raise lantern
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed:
-			if equipped_item in ["compass", "lantern"]:
+			if equipped_item == "lantern":
 				item_raised = true
 		else:
-			if equipped_item in ["compass", "lantern"]:
+			if equipped_item == "lantern":
 				item_raised = false
 	
 	if event is InputEventMouseMotion:

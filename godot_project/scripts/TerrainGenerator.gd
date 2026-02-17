@@ -757,7 +757,8 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var leaf_mat = ShaderMaterial.new()
 	leaf_mat.shader = load("res://shaders/bush.gdshader")
-	leaf_mat.set_shader_parameter("albedo", Color("#5fa926"))
+	# Natural desaturated green instead of fluo
+	leaf_mat.set_shader_parameter("albedo", Color("#4a7023"))
 	leaf_mat.set_shader_parameter("wind_speed", 1.4)
 	leaf_mat.set_shader_parameter("wind_strength", 0.18)
 	st.set_material(leaf_mat)
@@ -794,10 +795,41 @@ func _create_palm_mesh(p_seed: int) -> ArrayMesh:
 		
 	var leaves_mesh = st.commit()
 	
+	# COCONUTS (1-5 per tree)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var coco_mat = StandardMaterial3D.new()
+	coco_mat.albedo_color = Color("#5d3a1a") # Nut brown
+	coco_mat.roughness = 0.9
+	st.set_material(coco_mat)
+	
+	var num_cocos = rng.randi_range(1, 5)
+	for c in range(num_cocos):
+		var coco_angle = (float(c) / num_cocos) * TAU + rng.randf()
+		var coco_r = 0.15
+		var coco_dist = 0.15
+		var c_pos = curr_pos + Vector3(cos(coco_angle) * coco_dist, -0.1, sin(coco_angle) * coco_dist)
+		
+		# Tiny octahedron for coconut
+		var cv: Array[Vector3] = [
+			Vector3(0, 1, 0) * coco_r, Vector3(0, -1, 0) * coco_r,
+			Vector3(1, 0, 0) * coco_r, Vector3(-1, 0, 0) * coco_r,
+			Vector3(0, 0, 1) * coco_r, Vector3(0, 0, -1) * coco_r
+		]
+		var ct = [0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5]
+		for idx in range(0, ct.size(), 3):
+			st.add_vertex(c_pos + cv[ct[idx]])
+			st.add_vertex(c_pos + cv[ct[idx + 1]])
+			st.add_vertex(c_pos + cv[ct[idx + 2]])
+			
+	st.generate_normals()
+	var coco_mesh = st.commit()
+	
 	var final_mesh = ArrayMesh.new()
 	final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, trunk_mesh.surface_get_arrays(0))
 	final_mesh.surface_set_material(0, trunk_mat)
 	final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, leaves_mesh.surface_get_arrays(0))
 	final_mesh.surface_set_material(1, leaf_mat)
+	final_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, coco_mesh.surface_get_arrays(0))
+	final_mesh.surface_set_material(2, coco_mat)
 	
 	return final_mesh

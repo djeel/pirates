@@ -6,11 +6,11 @@ extends CanvasLayer
 signal item_selected(item_name: String)
 
 var items: Array[Dictionary] = [
-	{"name": "spyglass", "tr_key": "ITEM_SPYGLASS", "icon": "🔭", "color": Color(0.55, 0.75, 0.95)},
-	{"name": "compass", "tr_key": "ITEM_COMPASS", "icon": "🧭", "color": Color(0.85, 0.65, 0.2)},
-	{"name": "lantern", "tr_key": "ITEM_LANTERN", "icon": "🏮", "color": Color(0.95, 0.7, 0.2)},
-	{"name": "map", "tr_key": "ITEM_MAP", "icon": "🗺️", "color": Color(0.6, 0.75, 0.4)},
-	{"name": "bucket", "tr_key": "ITEM_BUCKET", "icon": "🪣", "color": Color(0.6, 0.6, 0.7)},
+	{"name": "spyglass", "tr_key": "ITEM_SPYGLASS", "texture": null, "color": Color(0.55, 0.75, 0.95)},
+	{"name": "compass", "tr_key": "ITEM_COMPASS", "texture": null, "color": Color(0.85, 0.65, 0.2)},
+	{"name": "lantern", "tr_key": "ITEM_LANTERN", "texture": null, "color": Color(0.95, 0.7, 0.2)},
+	{"name": "map", "tr_key": "ITEM_MAP", "texture": null, "color": Color(0.6, 0.75, 0.4)},
+	{"name": "bucket", "tr_key": "ITEM_BUCKET", "texture": null, "color": Color(0.6, 0.6, 0.7)},
 ]
 
 var is_open: bool = false
@@ -21,29 +21,43 @@ var wheel_draw: Control
 var center: Vector2
 var anim_progress: float = 0.0
 
-# Pirate wheel geometry
-const INNER_RADIUS = 55.0
-const OUTER_RADIUS = 150.0
-const GAP_ANGLE = 0.05
-const ARC_SEGMENTS = 48
+# Modern AAA Minimalist geometry (Increased size)
+const INNER_RADIUS = 120.0
+const OUTER_RADIUS = 300.0
+const GAP_ANGLE = 0.1
+const ARC_SEGMENTS = 64
 
-# Colors
-const PARCHMENT = Color(0.76, 0.65, 0.48, 0.85)
-const PARCHMENT_HOVER = Color(0.88, 0.78, 0.58, 0.92)
-const WOOD_DARK = Color(0.35, 0.22, 0.1)
-const WOOD_LIGHT = Color(0.55, 0.38, 0.18)
-const GOLD = Color(0.85, 0.7, 0.25)
-const ROPE = Color(0.6, 0.5, 0.3, 0.7)
+# Premium Colors
+const BG_DARK = Color(0.02, 0.05, 0.1, 0.6)
+const ACCENT_GOLD = Color(0.95, 0.8, 0.4)
+const ACCENT_GOLD_LOW = Color(0.95, 0.8, 0.4, 0.3)
+const TEXT_WHITE = Color(0.95, 0.95, 0.95)
+const TEXT_DIM = Color(0.95, 0.95, 0.95, 0.5)
 
-var icon_labels: Array[Label] = []
+var icon_labels: Array[TextureRect] = []
 var name_labels: Array[Label] = []
 var selected_label: Label
 var hint_label: Label
 var current_item_label: Label
+var hover_transition: float = 0.0 # Smooth transition for hovered slice
+var last_hovered: int = -1
 
 func _ready():
 	layer = 10
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	
+	# Load textures with ResourceLoader for better stability
+	var paths = [
+		"res://assets/icons/spyglass.png",
+		"res://assets/icons/compass.png",
+		"res://assets/icons/lantern.png",
+		"res://assets/icons/map.png",
+		"res://assets/icons/bucket.png"
+	]
+	for i in range(paths.size()):
+		if FileAccess.file_exists(paths[i]):
+			items[i].texture = ResourceLoader.load(paths[i])
+	
 	_create_ui()
 	_hide_wheel()
 
@@ -55,46 +69,41 @@ func _create_ui():
 	add_child(wheel_draw)
 	
 	for i in range(items.size()):
-		var icon = Label.new()
-		icon.text = items[i].icon
-		icon.add_theme_font_size_override("font_size", 34)
-		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		icon.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		icon.size = Vector2(50, 50)
+		var icon = TextureRect.new()
+		icon.texture = items[i].texture
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.size = Vector2(120, 120)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.pivot_offset = Vector2(60, 60)
 		icon.name = "Icon_" + str(i)
 		wheel_draw.add_child(icon)
 		icon_labels.append(icon)
 		
+		# Remove name labels or hide them (minimalist)
 		var name_lbl = Label.new()
-		name_lbl.text = tr(items[i].tr_key)
-		name_lbl.add_theme_font_size_override("font_size", 12)
-		name_lbl.add_theme_color_override("font_color", WOOD_DARK)
-		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		name_lbl.size = Vector2(80, 16)
-		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		name_lbl.name = "Name_" + str(i)
+		name_lbl.visible = false
 		wheel_draw.add_child(name_lbl)
 		name_labels.append(name_lbl)
 	
 	# Selected item name (center)
 	selected_label = Label.new()
-	selected_label.add_theme_font_size_override("font_size", 16)
-	selected_label.add_theme_color_override("font_color", Color(0.95, 0.85, 0.6))
+	selected_label.add_theme_font_size_override("font_size", 20)
+	selected_label.add_theme_color_override("font_color", ACCENT_GOLD)
 	selected_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
 	selected_label.add_theme_constant_override("shadow_offset_x", 1)
 	selected_label.add_theme_constant_override("shadow_offset_y", 1)
 	selected_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	selected_label.size = Vector2(120, 22)
+	selected_label.size = Vector2(250, 30)
 	selected_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	selected_label.name = "SelectedLabel"
 	wheel_draw.add_child(selected_label)
 	
 	hint_label = Label.new()
-	hint_label.add_theme_font_size_override("font_size", 11)
-	hint_label.add_theme_color_override("font_color", Color(0.8, 0.7, 0.55, 0.6))
+	hint_label.add_theme_font_size_override("font_size", 12)
+	hint_label.add_theme_color_override("font_color", TEXT_DIM)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_label.size = Vector2(140, 14)
+	hint_label.size = Vector2(250, 20)
 	hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_label.name = "HintLabel"
 	wheel_draw.add_child(hint_label)
@@ -122,128 +131,81 @@ func _on_wheel_draw():
 	center = vp / 2.0
 	var num = items.size()
 	var sector = TAU / num
-	var scale_f = ease(anim_progress, 0.2)
+	var scale_f = ease(anim_progress, 0.25)
 	var inner_r = INNER_RADIUS * scale_f
 	var outer_r = OUTER_RADIUS * scale_f
 	
-	# Background dim (darker, more atmospheric)
-	wheel_draw.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.5 * anim_progress))
+	# Removed Background dimming as per user request
+	
+	# Draw background ring (even more subtle)
+	_draw_arc_segment(center, inner_r, outer_r, -PI, PI, Color(0, 0, 0, 0.2), 128)
 	
 	# Draw each segment
 	for i in range(num):
-		var start_angle = - PI / 2.0 + i * sector + GAP_ANGLE / 2.0
-		var end_angle = - PI / 2.0 + (i + 1) * sector - GAP_ANGLE / 2.0
+		var mid_angle = - PI / 2.0 + i * sector + sector / 2.0
 		var is_hovered = (i == hovered_index)
 		var is_equipped = (items[i].name == current_item)
 		
-		# Segment expansion on hover
-		var seg_outer = outer_r + (15.0 if is_hovered else 0.0)
-		var seg_inner = inner_r - (4.0 if is_hovered else 0.0)
+		# Individual segment angles
+		var start_angle = - PI / 2.0 + i * sector + GAP_ANGLE / 2.0
+		var end_angle = - PI / 2.0 + (i + 1) * sector - GAP_ANGLE / 2.0
 		
-		# Parchment fill
-		var fill_color: Color
+		# Animate hovered scale
+		var h_anim = 1.1 if is_hovered else 1.0
+		var seg_outer = outer_r * h_anim
+		var seg_inner = inner_r
+		
+		# Accent Highlights
 		if is_hovered:
-			fill_color = PARCHMENT_HOVER
+			# Slice fill with subtle glow
+			_draw_arc_segment(center, seg_inner, seg_outer, start_angle, end_angle, Color(ACCENT_GOLD.r, ACCENT_GOLD.g, ACCENT_GOLD.b, 0.2))
+			_draw_arc_line(center, seg_outer, start_angle, end_angle, ACCENT_GOLD, 3.0)
 		elif is_equipped:
-			fill_color = Color(PARCHMENT.r * 1.1, PARCHMENT.g * 1.1, PARCHMENT.b * 0.9, 0.7)
-		else:
-			fill_color = PARCHMENT
+			_draw_arc_line(center, seg_inner + 4, start_angle, end_angle, ACCENT_GOLD_LOW, 2.0)
 		
-		_draw_arc_segment(center, seg_inner, seg_outer, start_angle, end_angle, fill_color)
+		# Radial separaters (very thin)
+		var p1_in = center + Vector2(cos(start_angle - GAP_ANGLE / 2), sin(start_angle - GAP_ANGLE / 2)) * inner_r
+		var p1_out = center + Vector2(cos(start_angle - GAP_ANGLE / 2), sin(start_angle - GAP_ANGLE / 2)) * outer_r
+		wheel_draw.draw_line(p1_in, p1_out, Color(1, 1, 1, 0.05), 1.0)
 		
-		# Wood border (outer)
-		var border_color = GOLD if is_hovered else WOOD_LIGHT
-		var border_w = 2.5 if is_hovered else 1.5
-		_draw_arc_line(center, seg_outer, start_angle, end_angle, border_color, border_w)
-		_draw_arc_line(center, seg_inner, start_angle, end_angle, WOOD_DARK * 0.7, 1.0)
+		# Icon position
+		var icon_dist = (seg_inner + seg_outer) / 2.0
+		var icon_pos = center + Vector2(cos(mid_angle), sin(mid_angle)) * icon_dist
+		var icon = icon_labels[i]
+		icon.position = icon_pos - icon.size / 2.0
+		# Always ensure icon is visible during animation
+		icon.modulate = Color(1, 1, 1, anim_progress * (1.0 if is_hovered else 0.8))
+		icon.scale = Vector2.ONE * (1.15 if is_hovered else 0.85)
+		icon.visible = true
 		
-		# Radial edges (rope-like)
-		var p1_in = center + Vector2(cos(start_angle), sin(start_angle)) * seg_inner
-		var p1_out = center + Vector2(cos(start_angle), sin(start_angle)) * seg_outer
-		var p2_in = center + Vector2(cos(end_angle), sin(end_angle)) * seg_inner
-		var p2_out = center + Vector2(cos(end_angle), sin(end_angle)) * seg_outer
-		wheel_draw.draw_line(p1_in, p1_out, ROPE, 1.5)
-		wheel_draw.draw_line(p2_in, p2_out, ROPE, 1.5)
-		
-		# Hover glow (colored line on outer edge)
-		if is_hovered:
-			_draw_arc_line(center, seg_outer - 4, start_angle + 0.02, end_angle - 0.02,
-				Color(items[i].color.r, items[i].color.g, items[i].color.b, 0.4), 3.0)
-		
-		# Position icon at center of segment
-		var mid_a = (start_angle + end_angle) / 2.0
-		var icon_dist = (seg_inner + seg_outer) / 2.0 - 5.0
-		var icon_pos = center + Vector2(cos(mid_a), sin(mid_a)) * icon_dist
-		icon_labels[i].position = icon_pos - icon_labels[i].size / 2.0
-		icon_labels[i].modulate.a = anim_progress
-		icon_labels[i].add_theme_font_size_override("font_size", 40 if is_hovered else 34)
-		
-		# Equipped indicator (small gold dot inside)
-		if is_equipped and not is_hovered:
-			var dot_p = center + Vector2(cos(mid_a), sin(mid_a)) * (seg_inner + 10.0)
-			wheel_draw.draw_circle(dot_p, 4.0, GOLD)
-			wheel_draw.draw_arc(dot_p, 4.0, 0, TAU, 12, WOOD_DARK, 1.0)
-		
-		# Position name label (outside arc)
-		var name_dist = seg_outer + 14.0
-		var name_pos = center + Vector2(cos(mid_a), sin(mid_a)) * name_dist
-		name_labels[i].position = name_pos - name_labels[i].size / 2.0
-		name_labels[i].modulate.a = anim_progress * (1.0 if is_hovered else 0.5)
-		name_labels[i].add_theme_color_override("font_color", GOLD if is_hovered else WOOD_DARK)
+		# No dot indicator, we use the icon scale and inner ring line
+		if is_equipped:
+			_draw_arc_line(center, seg_inner - 2, start_angle, end_angle, ACCENT_GOLD, 1.5)
+			
+	# Center elements
+	wheel_draw.draw_circle(center, inner_r * 0.95, Color(0, 0, 0, 0.15))
+	wheel_draw.draw_arc(center, inner_r * 0.98, 0, TAU, 64, ACCENT_GOLD_LOW, 0.5)
 	
-	# Center: dark wood circle with compass rose
-	wheel_draw.draw_circle(center, inner_r, Color(0.18, 0.12, 0.06, 0.9))
-	# Outer ring of center
-	wheel_draw.draw_arc(center, inner_r, 0, TAU, 64, GOLD * 0.6, 2.0)
-	# Inner decorative ring
-	wheel_draw.draw_arc(center, inner_r * 0.7, 0, TAU, 32, WOOD_LIGHT * 0.5, 1.0)
-	
-	# Compass rose (simple 4-point star)
-	var rose_r = inner_r * 0.45
-	var rose_color = GOLD * 0.8
-	rose_color.a = 0.6
-	# N/S/E/W points
+	# Minimalist Compass Rose (even thinner)
+	var rose_r = inner_r * 0.3
 	for j in range(4):
 		var a = - PI / 2.0 + j * PI / 2.0
-		var tip = center + Vector2(cos(a), sin(a)) * rose_r
-		var left = center + Vector2(cos(a - 0.4), sin(a - 0.4)) * (rose_r * 0.3)
-		var right = center + Vector2(cos(a + 0.4), sin(a + 0.4)) * (rose_r * 0.3)
-		wheel_draw.draw_polygon(PackedVector2Array([tip, left, center, right]),
-			PackedColorArray([rose_color]))
-	# Smaller intercardinal points
-	var rose_r2 = rose_r * 0.6
-	var rose_c2 = WOOD_LIGHT * 0.5
-	rose_c2.a = 0.4
-	for j in range(4):
-		var a = - PI / 4.0 + j * PI / 2.0
-		var tip = center + Vector2(cos(a), sin(a)) * rose_r2
-		var left = center + Vector2(cos(a - 0.3), sin(a - 0.3)) * (rose_r2 * 0.25)
-		var right = center + Vector2(cos(a + 0.3), sin(a + 0.3)) * (rose_r2 * 0.25)
-		wheel_draw.draw_polygon(PackedVector2Array([tip, left, center, right]),
-			PackedColorArray([rose_c2]))
-	
-	# Center dot
-	wheel_draw.draw_circle(center, 4, GOLD)
-	
-	# Selected label
-	if hovered_index >= 0:
-		selected_label.text = tr(items[hovered_index].tr_key)
-		selected_label.position = center - selected_label.size / 2.0 + Vector2(0, -6)
-		selected_label.modulate.a = anim_progress
-		hint_label.text = tr("WHEEL_RELEASE_TO_EQUIP")
-		hint_label.position = center - hint_label.size / 2.0 + Vector2(0, 10)
-		hint_label.modulate.a = anim_progress
-	else:
-		selected_label.text = ""
-		hint_label.text = ""
+		var p1 = center + Vector2(cos(a), sin(a)) * rose_r
+		var p2 = center + Vector2(cos(a + PI), sin(a + PI)) * rose_r
+		wheel_draw.draw_line(p1, p2, ACCENT_GOLD_LOW, 0.5)
+	wheel_draw.draw_circle(center, 1.5, ACCENT_GOLD)
 
-func _draw_arc_segment(c: Vector2, r_in: float, r_out: float, a_start: float, a_end: float, color: Color):
+	# No text as per user request
+	selected_label.text = ""
+	hint_label.text = ""
+
+func _draw_arc_segment(c: Vector2, r_in: float, r_out: float, a_start: float, a_end: float, color: Color, quality: int = ARC_SEGMENTS):
 	var points: PackedVector2Array = []
-	var step = (a_end - a_start) / ARC_SEGMENTS
-	for j in range(ARC_SEGMENTS + 1):
+	var step = (a_end - a_start) / quality
+	for j in range(quality + 1):
 		var a = a_start + j * step
 		points.append(c + Vector2(cos(a), sin(a)) * r_out)
-	for j in range(ARC_SEGMENTS, -1, -1):
+	for j in range(quality, -1, -1):
 		var a = a_start + j * step
 		points.append(c + Vector2(cos(a), sin(a)) * r_in)
 	if points.size() >= 3:
@@ -302,9 +264,7 @@ func _hide_wheel():
 	wheel_draw.visible = false
 	hovered_index = -1
 	for lbl in icon_labels:
-		lbl.modulate.a = 0
-	for lbl in name_labels:
-		lbl.modulate.a = 0
+		lbl.visible = false
 	selected_label.text = ""
 	hint_label.text = ""
 
@@ -314,10 +274,10 @@ func _process(delta):
 			anim_progress = min(anim_progress + delta * 7.0, 1.0)
 		wheel_draw.queue_redraw()
 	
-	if current_item != "":
-		for item in items:
-			if item.name == current_item:
-				current_item_label.text = item.icon + " " + tr(item.tr_key)
-				break
-	else:
-		current_item_label.text = ""
+	# No text as per user request
+	current_item_label.text = ""
+
+func _set_current_item(val):
+	current_item = val
+	if current_item_label:
+		current_item_label.text = "" # No text as per user request

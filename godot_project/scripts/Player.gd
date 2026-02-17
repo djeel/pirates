@@ -52,6 +52,7 @@ var map_viewport_container: Control
 var scope_canvas: CanvasLayer
 var scope_overlay: Control
 var scope_vignette_inner: float = 0.0 # Animated # Root container inside viewport
+var last_terrain_seed: int = -1 # To detect map regeneration
 
 func _ready():
 	call_deferred("_capture_mouse")
@@ -341,27 +342,6 @@ func _create_map_item():
 	map_inst.name = "MapMesh"
 	map_obj.add_child(map_inst)
 	
-	# Rolled edges (wooden dowels)
-	var roll = CylinderMesh.new()
-	roll.top_radius = 0.006
-	roll.bottom_radius = 0.006
-	roll.height = 0.25
-	var roll_mat = StandardMaterial3D.new()
-	roll_mat.albedo_color = Color(0.55, 0.4, 0.22)
-	roll_mat.roughness = 0.8
-	
-	var roll_l = MeshInstance3D.new()
-	roll_l.mesh = roll
-	roll_l.material_override = roll_mat
-	roll_l.position = Vector3(-0.175, 0.0, 0)
-	map_inst.add_child(roll_l)
-	
-	var roll_r = MeshInstance3D.new()
-	roll_r.mesh = roll
-	roll_r.material_override = roll_mat
-	roll_r.position = Vector3(0.175, 0.0, 0)
-	map_inst.add_child(roll_r)
-	
 	map_obj.position = Vector3(-0.2, 0.05, 0.0)
 	map_obj.rotation_degrees = Vector3(-40, 0, 5)
 	map_obj.visible = false
@@ -392,6 +372,68 @@ func _update_scope_overlay():
 
 # --- Map rendering into SubViewport ---
 
+var map_terrain_image: Image = null # Cached terrain image
+var map_terrain_texture: ImageTexture = null
+
+func _generate_terrain_image():
+	"""Generate a pixel-by-pixel top-down terrain map from actual height data."""
+	var terrain = get_node_or_null("/root/Main/TerrainGenerator")
+	if not terrain: return
+	
+	var img_size = 512
+	var img = Image.create(img_size, img_size, false, Image.FORMAT_RGBA8)
+	
+	# World bounds: terrain goes from -CHUNK_SIZE/2 to +CHUNK_SIZE/2
+	var world_extent = 300.0 # Show 300 units in each direction from center
+	
+	for py in range(img_size):
+		for px in range(img_size):
+			# Map pixel to world coordinates
+			var world_x = (float(px) / img_size - 0.5) * 2.0 * world_extent
+			var world_z = (float(py) / img_size - 0.5) * 2.0 * world_extent
+			
+			var h = terrain.get_height_at(world_x, world_z)
+			
+			var color: Color
+			if h <= -12.0:
+				# Deep ocean
+				color = Color(0.15, 0.25, 0.45)
+			elif h <= -5.0:
+				# Ocean
+				var t = (h + 12.0) / 7.0
+				color = Color(0.15, 0.25, 0.45).lerp(Color(0.2, 0.35, 0.55), t)
+			elif h <= 0.0:
+				# Shallow water
+				var t = (h + 5.0) / 5.0
+				color = Color(0.2, 0.35, 0.55).lerp(Color(0.35, 0.55, 0.65), t)
+			elif h <= 1.5:
+				# Beach / sand
+				var t = h / 1.5
+				color = Color(0.82, 0.75, 0.55).lerp(Color(0.75, 0.7, 0.5), t)
+			elif h <= 4.0:
+				# Grass
+				var t = (h - 1.5) / 2.5
+				color = Color(0.35, 0.55, 0.25).lerp(Color(0.28, 0.48, 0.2), t)
+			elif h <= 6.5:
+				# Dense vegetation / forest
+				var t = (h - 4.0) / 2.5
+				color = Color(0.28, 0.48, 0.2).lerp(Color(0.2, 0.38, 0.15), t)
+			else:
+				# Rocky / mountain top
+				var t = clamp((h - 6.5) / 3.0, 0.0, 1.0)
+				color = Color(0.2, 0.38, 0.15).lerp(Color(0.45, 0.42, 0.35), t)
+			
+			# Add subtle noise variation for natural look
+			var noise_val = terrain.noise.get_noise_2d(world_x * 5.0, world_z * 5.0) * 0.03
+			color.r = clamp(color.r + noise_val, 0.0, 1.0)
+			color.g = clamp(color.g + noise_val, 0.0, 1.0)
+			color.b = clamp(color.b + noise_val * 0.5, 0.0, 1.0)
+			
+			img.set_pixel(px, py, color)
+	
+	map_terrain_image = img
+	map_terrain_texture = ImageTexture.create_from_image(img)
+
 func _render_map_to_viewport():
 	if not map_viewport: return
 	
@@ -400,30 +442,28 @@ func _render_map_to_viewport():
 		child.queue_free()
 	
 	var vp_size = 512
+	var world_extent = 300.0
 	
-	# Parchment background (aged paper)
-	var bg = ColorRect.new()
-	bg.size = Vector2(vp_size, vp_size)
-	bg.color = Color(0.82, 0.74, 0.58)
-	map_viewport_container.add_child(bg)
+	# Generate terrain image if not cached or seed changed
+	var terrain = get_node_or_null("/root/Main/TerrainGenerator")
+	if terrain and terrain.noise.seed != last_terrain_seed:
+		map_terrain_texture = null
+		last_terrain_seed = terrain.noise.seed
+		
+	if map_terrain_texture == null:
+		_generate_terrain_image()
+	if map_terrain_texture == null: return
 	
-	# Aged paper texture effect (layered color rects for worn look)
-	var stain1 = ColorRect.new()
-	stain1.size = Vector2(180, 140)
-	stain1.position = Vector2(20, 300)
-	stain1.color = Color(0.75, 0.67, 0.5, 0.4)
-	map_viewport_container.add_child(stain1)
-	var stain2 = ColorRect.new()
-	stain2.size = Vector2(120, 90)
-	stain2.position = Vector2(350, 50)
-	stain2.color = Color(0.78, 0.7, 0.52, 0.3)
-	map_viewport_container.add_child(stain2)
+	# Terrain texture background
+	var terrain_rect = TextureRect.new()
+	terrain_rect.texture = map_terrain_texture
+	terrain_rect.size = Vector2(vp_size, vp_size)
+	terrain_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	map_viewport_container.add_child(terrain_rect)
 	
-	# Burnt/dark border (thicker, more authentic)
-	var border_w = 14
-	var border_color = Color(0.45, 0.35, 0.2)
-	var inner_color = Color(0.55, 0.45, 0.28, 0.5)
-	# Outer dark border
+	# Parchment-style border frame overlay
+	var border_w = 12
+	var border_color = Color(0.4, 0.3, 0.18, 0.85)
 	for edge_data in [
 		[Vector2(0, 0), Vector2(vp_size, border_w)],
 		[Vector2(0, vp_size - border_w), Vector2(vp_size, border_w)],
@@ -435,134 +475,45 @@ func _render_map_to_viewport():
 		edge.size = edge_data[1]
 		edge.color = border_color
 		map_viewport_container.add_child(edge)
-	# Inner lighter border
-	for edge_data in [
-		[Vector2(border_w, border_w), Vector2(vp_size - border_w * 2, 6)],
-		[Vector2(border_w, vp_size - border_w - 6), Vector2(vp_size - border_w * 2, 6)],
-		[Vector2(border_w, border_w), Vector2(6, vp_size - border_w * 2)],
-		[Vector2(vp_size - border_w - 6, border_w), Vector2(6, vp_size - border_w * 2)],
-	]:
-		var edge = ColorRect.new()
-		edge.position = edge_data[0]
-		edge.size = edge_data[1]
-		edge.color = inner_color
-		map_viewport_container.add_child(edge)
 	
-	# Title (hand-drawn style)
-	var title = Label.new()
-	title.text = "⚓ " + tr("MAP_TITLE") + " ⚓"
-	title.add_theme_font_size_override("font_size", 24)
-	title.add_theme_color_override("font_color", Color(0.25, 0.15, 0.05))
-	title.add_theme_color_override("font_shadow_color", Color(0.6, 0.5, 0.35, 0.3))
-	title.add_theme_constant_override("shadow_offset_x", 1)
-	title.add_theme_constant_override("shadow_offset_y", 1)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.size = Vector2(vp_size, 35)
-	title.position = Vector2(0, 22)
-	map_viewport_container.add_child(title)
-	
-	# Decorative line under title
-	var title_line = ColorRect.new()
-	title_line.size = Vector2(vp_size - 80, 2)
-	title_line.position = Vector2(40, 55)
-	title_line.color = Color(0.4, 0.3, 0.18, 0.6)
-	map_viewport_container.add_child(title_line)
-	
-	# Get islands
-	var terrain = get_node_or_null("/root/Main/TerrainGenerator")
+	# Get terrain for island labels
 	if not terrain: return
 	
-	var map_scale = float(vp_size - 80) / 600.0
-	var map_center = Vector2(vp_size / 2.0, vp_size / 2.0 + 20)
+	var map_scale = float(vp_size) / (world_extent * 2.0)
+	var map_center = Vector2(vp_size / 2.0, vp_size / 2.0)
 	
-	# Water area with subtle blue tint
-	var water_bg = ColorRect.new()
-	water_bg.size = Vector2(vp_size - 50, vp_size - 90)
-	water_bg.position = Vector2(25, 65)
-	water_bg.color = Color(0.6, 0.68, 0.72, 0.15)
-	map_viewport_container.add_child(water_bg)
-	
-	# Draw islands as circles with coastlines
+	# Island labels
 	for idx in range(terrain.islands.size()):
 		var isl = terrain.islands[idx]
 		var ix = map_center.x + isl.x * map_scale
 		var iy = map_center.y + isl.z * map_scale
-		
-		var dot_size = max(isl.radius * map_scale * 0.7, 16.0)
 		var is_main = (idx == 0)
 		
-		# Sandy coastline ring (outer)
-		var coast = ColorRect.new()
-		coast.size = Vector2(dot_size + 6, dot_size + 6)
-		coast.position = Vector2(ix - (dot_size + 6) / 2.0, iy - (dot_size + 6) / 2.0)
-		coast.color = Color(0.72, 0.65, 0.45, 0.6)
-		map_viewport_container.add_child(coast)
-		
-		# Island fill (green for land)
-		var dot = ColorRect.new()
-		dot.size = Vector2(dot_size, dot_size)
-		dot.position = Vector2(ix - dot_size / 2.0, iy - dot_size / 2.0)
-		if is_main:
-			dot.color = Color(0.35, 0.5, 0.28) # Darker green for main island
-		else:
-			dot.color = Color(0.45, 0.58, 0.35)
-		map_viewport_container.add_child(dot)
-		
-		# Mountain/tree symbol on main island
-		if is_main:
-			var mountain = Label.new()
-			mountain.text = "🌴"
-			mountain.add_theme_font_size_override("font_size", 12)
-			mountain.position = Vector2(ix - 8, iy - 10)
-			map_viewport_container.add_child(mountain)
-		
-		# Island label (ink style)
 		var lbl = Label.new()
 		if is_main:
 			lbl.text = tr("MAP_MAIN_ISLAND")
 		else:
 			lbl.text = tr("MAP_ISLAND") + " " + str(idx)
-		lbl.add_theme_font_size_override("font_size", 13)
-		lbl.add_theme_color_override("font_color", Color(0.2, 0.12, 0.05))
-		lbl.position = Vector2(ix - 40, iy + dot_size / 2.0 + 3)
-		lbl.size = Vector2(80, 18)
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", Color(0.95, 0.9, 0.8))
+		lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.7))
+		lbl.add_theme_constant_override("shadow_offset_x", 1)
+		lbl.add_theme_constant_override("shadow_offset_y", 1)
+		lbl.position = Vector2(ix - 40, iy + isl.radius * map_scale * 0.3 + 2)
+		lbl.size = Vector2(80, 16)
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		map_viewport_container.add_child(lbl)
 	
-	# Player marker (red triangle with ink style)
-	var px = map_center.x + global_position.x * map_scale
-	var py = map_center.y + global_position.z * map_scale
-	var marker = Label.new()
-	marker.text = "▲"
-	marker.add_theme_font_size_override("font_size", 22)
-	marker.add_theme_color_override("font_color", Color(0.8, 0.15, 0.05))
-	marker.add_theme_color_override("font_shadow_color", Color(0.3, 0.05, 0.0, 0.5))
-	marker.add_theme_constant_override("shadow_offset_x", 1)
-	marker.add_theme_constant_override("shadow_offset_y", 1)
-	marker.position = Vector2(px - 10, py - 14)
-	marker.size = Vector2(20, 22)
-	marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	marker.pivot_offset = Vector2(10, 11)
-	marker.rotation = rotation.y
-	marker.name = "PlayerMarker"
-	map_viewport_container.add_child(marker)
-	
-	# Compass rose (top-right corner)
-	var rose_x = vp_size - 60
-	var rose_y = 25
+	# Compass rose (top-right)
 	var north_lbl = Label.new()
-	north_lbl.text = tr("DIR_N")
-	north_lbl.add_theme_font_size_override("font_size", 16)
-	north_lbl.add_theme_color_override("font_color", Color(0.3, 0.18, 0.08))
-	north_lbl.position = Vector2(rose_x - 4, rose_y)
-	north_lbl.size = Vector2(20, 18)
+	north_lbl.text = tr("DIR_N") + " ▲"
+	north_lbl.add_theme_font_size_override("font_size", 14)
+	north_lbl.add_theme_color_override("font_color", Color(0.95, 0.9, 0.8))
+	north_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.6))
+	north_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	north_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	north_lbl.position = Vector2(vp_size - 50, 16)
 	map_viewport_container.add_child(north_lbl)
-	var rose_arrow = Label.new()
-	rose_arrow.text = "✦"
-	rose_arrow.add_theme_font_size_override("font_size", 26)
-	rose_arrow.add_theme_color_override("font_color", Color(0.5, 0.35, 0.15, 0.7))
-	rose_arrow.position = Vector2(rose_x - 10, rose_y + 14)
-	map_viewport_container.add_child(rose_arrow)
 	
 	# Force viewport update
 	map_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -580,6 +531,13 @@ func _on_item_selected(item_name: String):
 	# Map: render content when equipping (but don't raise)
 	if item_name == "map":
 		_render_map_to_viewport()
+
+func _stow_item():
+	_deactivate_current_item()
+	equipped_item = ""
+	# Hide all held items
+	for key in held_items:
+		held_items[key].visible = false
 
 func _deactivate_current_item():
 	item_raised = false
@@ -600,6 +558,11 @@ func _input(event):
 	
 	if event.is_action_pressed("ui_cancel"):
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	
+	# X to stow item
+	if event is InputEventKey and event.pressed and event.keycode == KEY_X:
+		_stow_item()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
@@ -807,9 +770,9 @@ func _update_item_visuals(delta):
 	# Compass raise/lower + needle
 	if equipped_item == "compass":
 		var compass_node = held_items["compass"]
-		# Raised: closer to face for reading
-		var target_pos = Vector3(0.0, 0.15, 0.1) if item_raised else Vector3(0.0, 0.08, 0.05)
-		var target_rot_x = -65.0 if item_raised else -55.0
+		# Raised: Tilt towards player face to see the dial (Z back = towards player in Godot)
+		var target_pos = Vector3(-0.06, 0.08, 0.12) if item_raised else Vector3(0.0, 0.0, 0.0)
+		var target_rot_x = 85.0 if item_raised else -30.0 # Positive X tilts top towards camera
 		compass_node.position = compass_node.position.lerp(target_pos, delta * 8.0)
 		compass_node.rotation_degrees.x = lerp(compass_node.rotation_degrees.x, target_rot_x, delta * 8.0)
 		var needle = compass_node.get_node_or_null("Needle")
@@ -822,10 +785,9 @@ func _update_item_visuals(delta):
 	# Map raise/lower animation
 	if equipped_item == "map":
 		var map_node = held_items["map"]
-		# Raised: map held up close to face for reading
-		# Lowered: map at rest more to the right
-		var target_pos = Vector3(-0.15, 0.22, 0.15) if item_raised else Vector3(0.05, 0.0, 0.0)
-		var target_rot_x = -75.0 if item_raised else -40.0
+		# Raised: map held right in front of face, centered
+		var target_pos = Vector3(-0.2, 0.15, 0.22) if item_raised else Vector3(0.0, 0.0, 0.0)
+		var target_rot_x = -90.0 if item_raised else -40.0
 		map_node.position = map_node.position.lerp(target_pos, delta * 8.0)
 		map_node.rotation_degrees.x = lerp(map_node.rotation_degrees.x, target_rot_x, delta * 8.0)
 		

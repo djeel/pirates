@@ -13,9 +13,9 @@ const BOB_FREQ = 2.0
 const BOB_AMP = 0.08
 var t_bob = 0.0
 
-# FOV
-const BASE_FOV = 75.0
-const SPRINT_FOV = 85.0
+# FOV (Base and sprint adapt to settings)
+var current_base_fov = 75.0
+var current_sprint_fov = 85.0
 const SPYGLASS_FOV = 20.0
 
 # Crouch
@@ -94,8 +94,8 @@ func _ready():
 func _on_settings_changed():
 	if not settings_manager: return
 	mouse_sensitivity = settings_manager.mouse_sensitivity
-	if camera:
-		camera.fov = settings_manager.fov
+	current_base_fov = settings_manager.fov
+	current_sprint_fov = current_base_fov + 10.0
 
 func _capture_mouse():
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -877,11 +877,12 @@ func _update_item_visuals(delta):
 	if not is_multiplayer_authority(): return
 	
 	# FOV
-	var target_fov = BASE_FOV
+	var target_fov = current_base_fov
 	if (item_raised and equipped_item == "spyglass"):
 		target_fov = SPYGLASS_FOV
 	elif Input.is_action_pressed("sprint") and not Input.is_action_pressed("crouch"):
-		target_fov = SPRINT_FOV
+		target_fov = current_sprint_fov
+	
 	camera.fov = lerp(camera.fov, target_fov, delta * 8.0)
 	
 	# Hand sway

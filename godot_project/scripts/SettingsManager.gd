@@ -26,22 +26,30 @@ func _ready():
 	load_settings()
 
 func set_fov(value: float):
+	if fov == value: return
 	fov = value
 	emit_signal("settings_changed")
 
 func set_sensitivity(value: float):
+	if mouse_sensitivity == value: return
 	mouse_sensitivity = value
 	emit_signal("settings_changed")
 
 func set_volume(bus: String, value: float):
+	var changed = false
+	match bus:
+		"Master":
+			if master_volume != value: changed = true; master_volume = value
+		"Music":
+			if music_volume != value: changed = true; music_volume = value
+		"SFX":
+			if sfx_volume != value: changed = true; sfx_volume = value
+	
+	if not changed: return
+	
 	var bus_idx = AudioServer.get_bus_index(bus)
 	if bus_idx != -1:
 		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(value))
-		# Update internal values
-		match bus:
-			"Master": master_volume = value
-			"Music": music_volume = value
-			"SFX": sfx_volume = value
 	emit_signal("settings_changed")
 
 func save_settings():

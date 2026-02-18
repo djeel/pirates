@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://5cu2bimcf6gv"
+path="res://.godot/imported/Tide of Quiet Sails.mp3-3290ba384047bff98834248cde7b5936.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Tide of Quiet Sails.mp3"
+dest_files=["res://.godot/imported/Tide of Quiet Sails.mp3-3290ba384047bff98834248cde7b5936.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

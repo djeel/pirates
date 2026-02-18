@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://cvfmb2jhvwiwq"
+path="res://.godot/imported/Harbor Lantern Glow.mp3-56d95ee6f0e618f80dd2a49111e1b08d.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Harbor Lantern Glow.mp3"
+dest_files=["res://.godot/imported/Harbor Lantern Glow.mp3-56d95ee6f0e618f80dd2a49111e1b08d.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

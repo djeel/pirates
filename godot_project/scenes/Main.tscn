@@ -106,11 +106,8 @@ spawn_path = NodePath("..")
 layer = 100
 
 [node name="MainMenu" parent="NetworkManager/CanvasLayer" instance=ExtResource("10_menu")]
-script = ExtResource("12_menu_script")
 
 [node name="PauseMenu" parent="NetworkManager/CanvasLayer" instance=ExtResource("11_pause")]
-visible = false
-script = ExtResource("13_pause_script")
 
 [node name="TerrainGenerator" type="Node3D" parent="."]
 script = ExtResource("1_terrain")
@@ -134,5 +131,3 @@ script = ExtResource("7_audio")
 
 [node name="ItemWheel" type="CanvasLayer" parent="."]
 script = ExtResource("8_itemwheel")
-
-

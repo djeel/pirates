@@ -1,0 +1,94 @@
+[gd_scene load_steps=3 format=3 uid="uid://hud_uid"]
+
+[ext_resource type="Script" path="res://scripts/ui/HUD.gd" id="1_script"]
+[ext_resource type="Theme" path="res://ui_theme.tres" id="1_theme"]
+
+[node name="HUD" type="CanvasLayer"]
+layer = 128
+script = ExtResource("1_script")
+
+[node name="Control" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = ExtResource("1_theme")
+
+[node name="TopLeft" type="VBoxContainer" parent="Control"]
+layout_mode = 1
+offset_left = 20.0
+offset_top = 20.0
+offset_right = 300.0
+offset_bottom = 100.0
+theme_override_constants/separation = 5
+
+[node name="HealthBar" type="ProgressBar" parent="Control/TopLeft"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+value = 100.0
+show_percentage = false
+
+[node name="AmmoLabel" type="Label" parent="Control/TopLeft"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.8)
+theme_override_font_sizes/font_size = 24
+text = "30 / ∞"
+
+[node name="TopRight" type="VBoxContainer" parent="Control"]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -220.0
+offset_top = 20.0
+offset_right = -20.0
+offset_bottom = 100.0
+grow_horizontal = 0
+alignment = 2
+
+[node name="TimeLabel" type="Label" parent="Control/TopRight"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "12:00"
+horizontal_alignment = 2
+
+[node name="CoordLabel" type="Label" parent="Control/TopRight"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.5)
+text = "0, 0"
+horizontal_alignment = 2
+
+[node name="InteractionLabel" type="Label" parent="Control"]
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -200.0
+offset_top = -100.0
+offset_right = 200.0
+offset_bottom = -60.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_font_sizes/font_size = 18
+text = "[E] Interact"
+horizontal_alignment = 1
+
+[node name="Crosshair" type="ColorRect" parent="Control"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -2.0
+offset_top = -2.0
+offset_right = 2.0
+offset_bottom = 2.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(1, 1, 1, 0.5)

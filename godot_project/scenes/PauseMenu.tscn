@@ -1,5 +1,6 @@
-[gd_scene load_steps=3 format=3 uid="uid://pausemenu_uid"]
+[gd_scene load_steps=4 format=3 uid="uid://pausemenu_uid"]
 
+[ext_resource type="Theme" path="res://ui_theme.tres" id="1_theme"]
 [ext_resource type="Script" path="res://scripts/ui/PauseMenu.gd" id="1_script"]
 [ext_resource type="PackedScene" uid="uid://Options_ui_uid" path="res://scenes/OptionsUI.tscn" id="OptionsUI_scn"]
 
@@ -12,26 +13,88 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme = ExtResource("1_theme")
 script = ExtResource("1_script")
 
-[node name="VBox" type="VBoxContainer" parent="."]
-layout_mode = 0
-offset_right = 40.0
-offset_bottom = 40.0
-theme_override_constants/separation = 15
-
-[node name="ResumeButton" type="Button" parent="VBox"]
-layout_mode = 2
-text = "MENU_RESUME"
-
-[node name="SettingsButton" type="Button" parent="VBox"]
-layout_mode = 2
-text = "MENU_OPTIONS"
-
-[node name="DisconnectButton" type="Button" parent="VBox"]
-layout_mode = 2
-text = "MENU_DISCONNECT"
-
-[node name="OptionsUI" parent="." instance=ExtResource("OptionsUI_scn")]
-visible = false
+[node name="BackgroundBlur" type="ColorRect" parent="."]
 layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.45)
+
+[node name="Layout" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Sidebar" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(400, 0)
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="Layout/Sidebar"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleMargin" type="MarginContainer" parent="Layout/Sidebar/VBox"]
+layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_bottom = 40
+
+[node name="Label" type="Label" parent="Layout/Sidebar/VBox/TitleMargin"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.8, 0.8, 1)
+theme_override_font_sizes/font_size = 32
+text = "PAUSED"
+
+[node name="NavButtons" type="VBoxContainer" parent="Layout/Sidebar/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="ResumeBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "RESUME"
+alignment = 0
+
+[node name="OptionsBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "OPTIONS"
+alignment = 0
+
+[node name="DisconnectBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "DISCONNECT"
+alignment = 0
+
+[node name="QuitBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "DESKTOP"
+alignment = 0
+
+[node name="ContentArea" type="MarginContainer" parent="Layout"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 40
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 40
+theme_override_constants/margin_bottom = 40
+
+[node name="StatusMsg" type="Label" parent="Layout/ContentArea"]
+layout_mode = 2
+size_flags_vertical = 1
+theme_override_colors/font_color = Color(1, 1, 1, 0.3)
+text = "Game paused.
+Select an option."
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="OptionsUI" parent="Layout/ContentArea" instance=ExtResource("OptionsUI_scn")]
+visible = false
+layout_mode = 2

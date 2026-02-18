@@ -1,33 +1,8 @@
 [gd_scene load_steps=4 format=3 uid="uid://mainmenu_uid"]
 
 [ext_resource type="Script" path="res://scripts/ui/MainMenu.gd" id="1_script"]
+[ext_resource type="Theme" path="res://ui_theme.tres" id="1_theme"]
 [ext_resource type="PackedScene" uid="uid://Options_ui_uid" path="res://scenes/OptionsUI.tscn" id="OptionsUI_scn"]
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_normal"]
-bg_color = Color(0.1, 0.08, 0.05, 0.9)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.6, 0.5, 0.3, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_right = 8
-corner_radius_bottom_left = 8
-shadow_color = Color(0, 0, 0, 0.5)
-shadow_size = 10
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hover"]
-bg_color = Color(0.2, 0.16, 0.1, 0.95)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.8, 0.7, 0.4, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_right = 8
-corner_radius_bottom_left = 8
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -36,182 +11,180 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme = ExtResource("1_theme")
 script = ExtResource("1_script")
 
+[node name="Layout" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
 
-[node name="MainPage" type="VBoxContainer" parent="."]
+[node name="Sidebar" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(400, 0)
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="Layout/Sidebar"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleMargin" type="MarginContainer" parent="Layout/Sidebar/VBox"]
+layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_bottom = 40
+
+[node name="Title" type="Label" parent="Layout/Sidebar/VBox/TitleMargin"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 32
+theme_override_colors/font_color = Color(0, 0.8, 0.8, 1)
+text = "PIRATES"
+
+[node name="NavButtons" type="VBoxContainer" parent="Layout/Sidebar/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="PlayBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "PLAY"
+alignment = 0
+
+[node name="OptionsBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "OPTIONS"
+alignment = 0
+
+[node name="QuitBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+layout_mode = 2
+text = "QUIT"
+alignment = 0
+
+[node name="Spacer" type="Control" parent="Layout/Sidebar/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="VersionLabel" type="Label" parent="Layout/Sidebar/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.2)
+theme_override_font_sizes/font_size = 12
+text = "v0.3.0 ALPHA   "
+horizontal_alignment = 2
+
+[node name="ContentArea" type="MarginContainer" parent="Layout"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 40
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 40
+theme_override_constants/margin_bottom = 40
+
+[node name="Content" type="Control" parent="Layout/ContentArea"]
+layout_mode = 2
+
+[node name="WelcomeMsg" type="Label" parent="Layout/ContentArea/Content"]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -120.0
-offset_top = -80.0
-offset_right = 120.0
-offset_bottom = 80.0
+offset_left = -20.0
+offset_top = -11.5
+offset_right = 20.0
+offset_bottom = 11.5
 grow_horizontal = 2
 grow_vertical = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.1)
+theme_override_font_sizes/font_size = 24
+text = "SELECT AN OPTION"
+
+[node name="PlayView" type="Control" parent="Layout/ContentArea/Content"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="HBox" type="HBoxContainer" parent="Layout/ContentArea/Content/PlayView"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 50
+
+[node name="HostPanel" type="VBoxContainer" parent="Layout/ContentArea/Content/PlayView/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "HOST EXPEDITION"
+
+[node name="Desc" type="Label" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.5)
+text = "Create a new world for your friends to join."
+autowrap_mode = 2
+
+[node name="HSeparator" type="HSeparator" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel"]
+layout_mode = 2
 theme_override_constants/separation = 20
 
-[node name="HostButton" type="Button" parent="MainPage"]
+[node name="SeedInput" type="LineEdit" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel"]
 custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_override_styles/normal = SubResource("StyleBoxFlat_normal")
-theme_override_styles/hover = SubResource("StyleBoxFlat_hover")
-theme_override_styles/pressed = SubResource("StyleBoxFlat_hover")
-text = "Host a game"
+placeholder_text = "World Seed (Optional)"
 
-[node name="JoinButton" type="Button" parent="MainPage"]
+[node name="StartHostBtn" type="Button" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel"]
+custom_minimum_size = Vector2(0, 50)
+layout_mode = 2
+text = "START SERVER"
+alignment = 0
+
+[node name="VSeparator" type="VSeparator" parent="Layout/ContentArea/Content/PlayView/HBox"]
+layout_mode = 2
+
+[node name="JoinPanel" type="VBoxContainer" parent="Layout/ContentArea/Content/PlayView/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "JOIN CREW"
+
+[node name="Desc" type="Label" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.5)
+text = "Connect to an existing captain's server."
+autowrap_mode = 2
+
+[node name="HSeparator" type="HSeparator" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="AddressInput" type="LineEdit" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel"]
 custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_override_styles/normal = SubResource("StyleBoxFlat_normal")
-theme_override_styles/hover = SubResource("StyleBoxFlat_hover")
-theme_override_styles/pressed = SubResource("StyleBoxFlat_hover")
-text = "Join crew"
+placeholder_text = "IP Address (e.g. 192.168.1.5)"
 
-[node name="OptionsButton" type="Button" parent="MainPage"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_override_styles/normal = SubResource("StyleBoxFlat_normal")
-theme_override_styles/hover = SubResource("StyleBoxFlat_hover")
-theme_override_styles/pressed = SubResource("StyleBoxFlat_hover")
-text = "Options"
-
-[node name="QuitButton" type="Button" parent="MainPage"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-theme_override_font_sizes/font_size = 19
-theme_override_styles/normal = SubResource("StyleBoxFlat_normal")
-theme_override_styles/hover = SubResource("StyleBoxFlat_hover")
-theme_override_styles/pressed = SubResource("StyleBoxFlat_hover")
-text = "Abandon ship"
-
-[node name="JoinPage" type="Panel" parent="."]
-visible = false
-layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -140.0
-offset_right = 200.0
-offset_bottom = 100.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
-
-[node name="VBox" type="VBoxContainer" parent="JoinPage"]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 20.0
-offset_top = 20.0
-offset_right = -20.0
-offset_bottom = -20.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_constants/separation = 15
-alignment = 1
-
-[node name="Label" type="Label" parent="JoinPage/VBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.9, 0.8, 0.6, 1)
-theme_override_font_sizes/font_size = 26
-text = "Join crew"
-horizontal_alignment = 1
-
-[node name="AddressInput" type="LineEdit" parent="JoinPage/VBox"]
-custom_minimum_size = Vector2(0, 45)
-layout_mode = 2
-theme_override_font_sizes/font_size = 18
-placeholder_text = "MENU_HOST"
-alignment = 1
-
-[node name="ConfirmJoin" type="Button" parent="JoinPage/VBox"]
+[node name="JoinBtn" type="Button" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel"]
+custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
 text = "CONNECT"
+alignment = 0
 
-[node name="BackFromJoin" type="Button" parent="JoinPage/VBox"]
-layout_mode = 2
-text = "BACK"
-
-[node name="HostPage" type="Panel" parent="."]
+[node name="OptionsUI" parent="Layout/ContentArea/Content" instance=ExtResource("OptionsUI_scn")]
 visible = false
 layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -140.0
-offset_right = 200.0
-offset_bottom = 100.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
-
-[node name="VBox" type="VBoxContainer" parent="HostPage"]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 20.0
-offset_top = 20.0
-offset_right = -20.0
-offset_bottom = -20.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_constants/separation = 15
-alignment = 1
-
-[node name="Label" type="Label" parent="HostPage/VBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.9, 0.8, 0.6, 1)
-theme_override_font_sizes/font_size = 26
-text = "PREPARE EXPEDITION"
-horizontal_alignment = 1
-
-[node name="SeedInput" type="LineEdit" parent="HostPage/VBox"]
-custom_minimum_size = Vector2(0, 45)
-layout_mode = 2
-theme_override_font_sizes/font_size = 18
-placeholder_text = "Random Seed (or enter text)"
-alignment = 1
-tooltip_text = "Leave empty for a random world!"
-
-[node name="StartButton" type="Button" parent="HostPage/VBox"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-text = "MENU_START"
-
-[node name="BackFromHost" type="Button" parent="HostPage/VBox"]
-layout_mode = 2
-text = "MENU_BACK"
-
-[node name="IPLabel" type="Label" parent="."]
-visible = false
-layout_mode = 1
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -200.0
-offset_top = -40.0
-offset_right = 200.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_colors/font_color = Color(0.5, 0.8, 0.5, 1)
-text = "External IP: ..."
-horizontal_alignment = 1
 
 [node name="LoadingOverlay" type="ColorRect" parent="."]
 visible = false
@@ -221,7 +194,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0, 0, 0, 0.7)
+color = Color(0, 0, 0, 0.8)
 
 [node name="Label" type="Label" parent="LoadingOverlay"]
 layout_mode = 1
@@ -230,16 +203,11 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -100.0
-offset_top = -20.0
-offset_right = 100.0
-offset_bottom = 20.0
+offset_left = -20.0
+offset_top = -11.5
+offset_right = 20.0
+offset_bottom = 11.5
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_font_sizes/font_size = 26
-text = "Building World..."
-horizontal_alignment = 1
-
-[node name="OptionsUI" parent="." instance=ExtResource("OptionsUI_scn")]
-visible = false
-layout_mode = 1
+theme_override_font_sizes/font_size = 24
+text = "LOADING..."

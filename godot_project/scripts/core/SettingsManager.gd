@@ -14,6 +14,7 @@ var master_volume: float = 0.8
 var music_volume: float = 0.7
 var sfx_volume: float = 0.9
 var fullscreen: bool = false
+var language: String = "en"
 
 # Keybinds to manage
 var configurable_actions = [
@@ -25,33 +26,55 @@ const SAVE_PATH = "user://settings.cfg"
 
 # Default Keybinds
 var default_keybinds = {
-	"move_forward": KEY_W,
-	"move_backward": KEY_S,
-	"move_left": KEY_A,
-	"move_right": KEY_D,
-	"jump": KEY_SPACE,
-	"sprint": KEY_SHIFT,
-	"crouch": KEY_CTRL,
-	"interact": KEY_F,
-	"weapon_1": KEY_1,
-	"weapon_2": KEY_2,
-	"inventory": KEY_I,
-	"item_wheel": KEY_TAB
+	"move_forward": [KEY_W, KEY_UP],
+	"move_backward": [KEY_S, KEY_DOWN],
+	"move_left": [KEY_A, KEY_LEFT],
+	"move_right": [KEY_D, KEY_RIGHT],
+	"jump": [KEY_SPACE],
+	"sprint": [KEY_SHIFT],
+	"crouch": [KEY_CTRL],
+	"interact": [KEY_F],
+	"weapon_1": [KEY_1],
+	"weapon_2": [KEY_2],
+	"inventory": [KEY_I],
+	"item_wheel": [KEY_TAB]
 }
 
 func reset_keybinds():
 	for action in default_keybinds.keys():
 		InputMap.action_erase_events(action)
-		var event = InputEventKey.new()
-		event.physical_keycode = default_keybinds[action]
-		InputMap.action_add_event(action, event)
+		for key in default_keybinds[action]:
+			var event = InputEventKey.new()
+			event.physical_keycode = key
+			InputMap.action_add_event(action, event)
 	
 	save_settings()
 	emit_signal("keybinds_changed")
 	print("SettingsManager: Controls reset to default.")
 
 func _ready():
+	_setup_ui_inputs()
 	load_settings()
+
+func _setup_ui_inputs():
+	# Add WASD to UI navigation (Double Keybind for Menus)
+	_add_input_to_map("ui_up", KEY_W)
+	_add_input_to_map("ui_down", KEY_S)
+	_add_input_to_map("ui_left", KEY_A)
+	_add_input_to_map("ui_right", KEY_D)
+
+func _add_input_to_map(action: String, key: int):
+	if not InputMap.has_action(action): return
+	
+	# Check if already exists to avoid duplicates
+	var events = InputMap.action_get_events(action)
+	for e in events:
+		if e is InputEventKey and e.physical_keycode == key:
+			return
+			
+	var event = InputEventKey.new()
+	event.physical_keycode = key
+	InputMap.action_add_event(action, event)
 
 func set_fov(value: float):
 	if fov == value: return
@@ -100,15 +123,18 @@ func save_settings():
 	config.set_value("audio", "music", music_volume)
 	config.set_value("audio", "sfx", sfx_volume)
 	config.set_value("display", "fullscreen", fullscreen)
+	config.set_value("gameplay", "language", language)
 	
 	for action in configurable_actions:
 		var events = InputMap.action_get_events(action)
-		if events.size() > 0:
-			var event = events[0]
+		var bind_list = []
+		for event in events:
 			if event is InputEventKey:
-				config.set_value("keybinds", action, "Key:" + OS.get_keycode_string(event.physical_keycode))
+				bind_list.append("Key:" + OS.get_keycode_string(event.physical_keycode))
 			elif event is InputEventMouseButton:
-				config.set_value("keybinds", action, "Mouse:" + str(event.button_index))
+				bind_list.append("Mouse:" + str(event.button_index))
+		
+		config.set_value("keybinds", action, ";".join(bind_list))
 			
 	config.save(SAVE_PATH)
 
@@ -133,28 +159,43 @@ func load_settings():
 	
 	for action in configurable_actions:
 		var bind_str = config.get_value("keybinds", action, "")
+		# If user defined empty, we keep empty. If missing (null), we might default?
+		# But get_value returns "" as default. If "" literally means unbound, fine.
 		if bind_str == "": continue
 		
 		InputMap.action_erase_events(action)
-		if bind_str.begins_with("Key:"):
-			var key_name = bind_str.trim_prefix("Key:")
-			var keycode = OS.find_keycode_from_string(key_name)
-			if keycode != 0:
-				var event = InputEventKey.new()
-				event.physical_keycode = keycode
+		var binds = bind_str.split(";")
+		
+		for bind in binds:
+			if bind.begins_with("Key:"):
+				var key_name = bind.trim_prefix("Key:")
+				var keycode = OS.find_keycode_from_string(key_name)
+				if keycode != 0:
+					var event = InputEventKey.new()
+					event.physical_keycode = keycode
+					InputMap.action_add_event(action, event)
+			elif bind.begins_with("Mouse:"):
+				var button_idx = bind.trim_prefix("Mouse:").to_int()
+				var event = InputEventMouseButton.new()
+				event.button_index = button_idx
 				InputMap.action_add_event(action, event)
-		elif bind_str.begins_with("Mouse:"):
-			var button_idx = bind_str.trim_prefix("Mouse:").to_int()
-			var event = InputEventMouseButton.new()
-			event.button_index = button_idx
-			InputMap.action_add_event(action, event)
-		# Backward compatibility for old format (just the key name)
-		else:
-			var keycode = OS.find_keycode_from_string(bind_str)
-			if keycode != 0:
-				var event = InputEventKey.new()
-				event.physical_keycode = keycode
-				InputMap.action_add_event(action, event)
+			# Backward compatibility
+			elif bind != "": # Single legacy key
+				var keycode = OS.find_keycode_from_string(bind)
+				if keycode != 0:
+					var event = InputEventKey.new()
+					event.physical_keycode = keycode
+					InputMap.action_add_event(action, event)
+	
+	
+	var lang = config.get_value("gameplay", "language", "en")
+	set_language(lang)
 	
 	emit_signal("settings_changed")
 	emit_signal("keybinds_changed")
+
+func set_language(lang_code: String):
+	if lang_code == language: return
+	language = lang_code
+	TranslationServer.set_locale(language)
+	emit_signal("settings_changed")

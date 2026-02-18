@@ -5,8 +5,8 @@ const WALK_SPEED = 5.0
 const SPRINT_SPEED = 9.0
 const CROUCH_SPEED = 2.5
 const SWIM_SPEED = 5.0
-const JUMP_VELOCITY = 6.5
-const GRAVITY_MULTIPLIER = 1.5
+const JUMP_VELOCITY = 8.0
+const GRAVITY_MULTIPLIER = 2.2
 
 # Head Bob
 const BOB_FREQ = 2.0
@@ -30,8 +30,10 @@ const WATER_LEVEL = 0.0
 # References
 @onready var camera = $Camera3D
 @onready var collision_shape = $CollisionShape3D
+var walk_sound: AudioStreamPlayer
 
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity") * GRAVITY_MULTIPLIER
+var time_since_last_step: float = 0.0
 
 # --- Item System ---
 var equipped_item: String = ""
@@ -80,11 +82,15 @@ func _ready():
 	_setup_hand_anchor()
 	_create_held_items()
 	
+	
+	_setup_audio()
+	
 	if not is_multiplayer_authority():
 		camera.current = false
 		collision_shape.disabled = true # Authority handles collisions
 		return
-		
+
+
 	# Hide own body to avoid seeing inside it
 	$MeshInstance3D.visible = false
 	
@@ -812,7 +818,10 @@ func _select_weapon_slot(slot_idx: int):
 	var new_w = weapon_instances.get(w_name)
 	if new_w and new_w.current_ammo == 0:
 		item_raised = false
-		new_w.start_reload()
+		_start_reload_with_sound(new_w, 0.4)
+
+var shoot_sound: AudioStreamPlayer
+var reload_sound: AudioStreamPlayer
 
 func _try_fire_weapon():
 	if is_swapping or _is_menu_open(): return
@@ -831,17 +840,24 @@ func _try_fire_weapon():
 	
 	if w_instance.current_ammo <= 0:
 		item_raised = false
-		w_instance.start_reload()
+	if w_instance.current_ammo <= 0:
+		item_raised = false
+		_start_reload_with_sound(w_instance, 0.4)
 		return
 	
 	# FIRE!
 	if w_instance.try_fire():
+		# Sound
+		if shoot_sound:
+			shoot_sound.pitch_scale = randf_range(0.95, 1.05)
+			shoot_sound.play()
+			
 		weapon_fire_times[w_name] = now
 		_perform_raycast_shot(w_name, w_instance.stats)
 		
-		# Auto-reload after shot (SoT style)
+		# Auto-reload after shot (SoT style: Immediate, Sound Delayed)
 		item_raised = false
-		w_instance.start_reload()
+		_start_reload_with_sound(w_instance, 0.4)
 
 func _perform_raycast_shot(w_name: String, stats: Dictionary):
 	# Center of screen
@@ -851,11 +867,18 @@ func _perform_raycast_shot(w_name: String, stats: Dictionary):
 	var base_dir = camera.project_ray_normal(center)
 	var to = from + base_dir * stats.ray_dist
 	
-	# Sniper Hipfire Inaccuracy
-	if w_name == "sniper" and not item_raised:
-		var s = stats.hipfire_spread
-		var spread_vec = Vector3(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
-		to = from + (base_dir + spread_vec).normalized() * stats.ray_dist
+	# SoT Accuracy:
+	# - ADS: Perfect accuracy (Raycast straight)
+	# - Hipfire: Cone of inaccuracy
+	
+	if equipped_item == "sniper" or equipped_item == "pistol":
+		if not item_raised: # Hipfire
+			var s = 0.05 # ~3 degrees spread
+			var spread_vec = Vector3(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
+			to = from + (base_dir + spread_vec).normalized() * stats.ray_dist
+		else:
+			# ADS: Perfect (default ray)
+			pass
 	
 	if w_name == "blunderbuss":
 		for i in range(stats.pellets):
@@ -1002,6 +1025,13 @@ func _unhandled_input(event):
 	
 	if event.is_action_pressed("ui_cancel"):
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	
+	# Manual Reload (R)
+	if event is InputEventKey and event.keycode == KEY_R and event.pressed:
+		var w = weapon_instances.get(weapon_slots[active_slot])
+		if w and w.current_ammo < w.stats.max_ammo and not w.is_reloading:
+			_start_reload_with_sound(w, 0.0)
+		return
 	
 	# X to stow item (prevent spamming with echo check)
 	if event is InputEventKey and event.keycode == KEY_X and event.pressed and not event.is_echo():
@@ -1227,9 +1257,12 @@ func _physics_process(delta):
 
 	# Sprint cancel reload
 	var w = weapon_instances.get(weapon_slots[active_slot])
-	if w and w.is_reloading and Input.is_action_pressed("sprint") and is_moving:
-		w.cancel_reload()
-		print("Reload canceled by sprint")
+	if w and w.is_reloading:
+		# Sprint cancels reload (SoT mechanic)
+		if Input.is_action_pressed("sprint") and velocity.length() > 2.0 and is_on_floor():
+			w.cancel_reload()
+			reload_sound.stop()
+			print("Player: Reload canceled by sprint")
 
 	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_backward")
 	var move_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
@@ -1244,9 +1277,28 @@ func _physics_process(delta):
 		is_moving = true
 		velocity.x = lerp(velocity.x, move_dir.x * speed, delta * accel)
 		velocity.z = lerp(velocity.z, move_dir.z * speed, delta * accel)
+		
+		# Walk Sound
+		if is_on_floor() and velocity.length() > 2.0: # Minimum speed threshold
+			time_since_last_step += delta
+			var interval = 0.5 if speed == WALK_SPEED else 0.35
+			if speed == CROUCH_SPEED: interval = 0.6
+			
+			if time_since_last_step > interval:
+				time_since_last_step = 0.0
+				if walk_sound and walk_sound.stream:
+					walk_sound.pitch_scale = randf_range(0.9, 1.1)
+					walk_sound.play()
+		elif walk_sound and walk_sound.playing:
+			# Stop sound if moving but in air (jumping/falling)
+			walk_sound.stop()
 	else:
 		velocity.x = lerp(velocity.x, 0.0, delta * friction)
 		velocity.z = lerp(velocity.z, 0.0, delta * friction)
+		time_since_last_step = 0.5 # Reset so next step is immediate
+		# Stop sound immediately to prevent "sliding" audio
+		if walk_sound and walk_sound.playing:
+			walk_sound.stop()
 
 	move_and_slide()
 	
@@ -1447,3 +1499,34 @@ func _is_menu_open() -> bool:
 	var main_menu = get_node_or_null("/root/Main/NetworkManager/CanvasLayer/MainMenu")
 	if main_menu and main_menu.visible: return true
 	return false
+
+func _start_reload_with_sound(w: Weapon, delay_audio: float = 0.0):
+	if w != weapon_instances.get(equipped_item): return
+	# Start MECHANIC immediately (so animation/state feel responsive)
+	w.start_reload()
+	
+	# Play SOUND with optional delay (to avoid clashes)
+	if reload_sound:
+		if delay_audio > 0.0:
+			get_tree().create_timer(delay_audio).timeout.connect(func():
+				# Re-check equipping before playing sound
+				if w == weapon_instances.get(equipped_item) and w.is_reloading:
+					reload_sound.pitch_scale = randf_range(0.95, 1.05)
+					reload_sound.play()
+			)
+		else:
+			reload_sound.pitch_scale = randf_range(0.95, 1.05)
+			reload_sound.play()
+
+func _setup_audio():
+	walk_sound = _create_audio_player("res://assets/sounds/player/walk.mp3", -10.0)
+	shoot_sound = _create_audio_player("res://assets/sounds/player/shoot.mp3", -5.0)
+	reload_sound = _create_audio_player("res://assets/sounds/player/reload.mp3", -5.0)
+
+func _create_audio_player(path: String, volume_db: float) -> AudioStreamPlayer:
+	var p = AudioStreamPlayer.new()
+	p.stream = load(path)
+	p.volume_db = volume_db
+	p.bus = "SFX"
+	add_child(p)
+	return p

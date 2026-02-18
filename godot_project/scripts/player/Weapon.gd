@@ -26,6 +26,7 @@ func try_fire() -> bool:
 
 func start_reload():
 	if is_reloading: return
+	if not visible: return # Cannot reload if stowed
 	print("Weapon: ", weapon_name, " starting reload...")
 	
 	is_reloading = true
@@ -42,8 +43,10 @@ func start_reload():
 	
 	await get_tree().create_timer(stats.reload_delay).timeout
 	
-	if current_reload_id == rid:
+	if current_reload_id == rid and visible:
 		complete_reload()
+	else:
+		is_reloading = false # Cancel if hidden or interrupted
 
 func complete_reload():
 	current_ammo = stats.max_ammo

@@ -19,20 +19,34 @@ INPUT_INTERACT,Interagir,Interact,Interactuar
 INPUT_ITEM_WHEEL,Roue d'objets,Item Wheel,Rueda de objetos
 INPUT_WEAPON_1,Arme 1,Weapon 1,Arma 1
 INPUT_WEAPON_2,Arme 2,Weapon 2,Arma 2
-MENU_BACK,Retour,Back,Atrás
+MENU_BACK,RETOUR,BACK,ATRÁS
 MENU_COPIED,COPIÉ !,COPIED!,COPIADO!
 MENU_COPY,COPIER,COPY,COPIAR
-MENU_DISCONNECT,Déconnexion,Disconnect,Desconectar
+MENU_DISCONNECT,DÉCONNEXION,DISCONNECT,DESCONECTAR
 MENU_EXTERNAL_IP,IP Externe,External IP,IP Externa
 MENU_HOST,Héberger une partie,Host World,Alojar Mundo
 MENU_JOIN,Rejoindre une partie,Join World,Unirse a Mundo
-MENU_OPTIONS,Options,Options,Opciones
+MENU_OPTIONS,OPTIONS,OPTIONS,OPCIONES
 MENU_PAUSED,PAUSE,PAUSED,PAUSA
-MENU_QUIT,Quitter le jeu,Quit Game,Salir del Juego
-MENU_RESUME,Reprendre,Resume,Reanudar
+MENU_QUIT,QUITTER,QUIT,SALIR
+MENU_RESUME,REPRENDRE,RESUME,REANUDAR
 MENU_SAVE_CLOSE,Sauvegarder & Fermer,Save & Close,Guardar y Cerrar
 MENU_SETTINGS,RÉGLAGES,SETTINGS,AJUSTES
 MENU_START,Commencer,Start Adventure,Comenzar
+MENU_GAMEPLAY,GAMEPLAY,GAMEPLAY,JUGABILIDAD
+MENU_CONTROLS,CONTRÔLES,CONTROLS,CONTROLES
+MENU_AUDIO,AUDIO,AUDIO,AUDIO
+MENU_HOST_TITLE,HÉBERGER EXPÉDITION,HOST EXPEDITION,ALOJAR EXPEDICIÓN
+MENU_HOST_DESC,Créez un nouveau monde pour vos amis.,Create a new world for your friends to join.,Crea un mundo nuevo para tus amigos.
+MENU_START_SERVER,LANCER LE SERVEUR,START SERVER,INICIAR SERVIDOR
+MENU_JOIN_TITLE,REJOINDRE ÉQUIPAGE,JOIN CREW,UNIRSE TROP.
+MENU_JOIN_DESC,Rejoignez le serveur d'un capitaine.,Connect to an existing captain's server.,Conéctate al servidor de un capitán.
+MENU_CONNECT,CONNEXION,CONNECT,CONECTAR
+MENU_SELECT_OPTION,SÉLECTIONNEZ UNE OPTION,SELECT AN OPTION,SELECCIONE UNA OPCIÓN
+MENU_LOADING,CHARGEMENT...,LOADING...,CARGANDO...
+MENU_DESKTOP,BUREAU,DESKTOP,ESCRITORIO
+MENU_PLAY,JOUER,PLAY,JUGAR
+OPT_LANGUAGE,Langue,Language,Idioma
 OPT_ENABLED,Activé,Enabled,Habilitado
 OPT_FOV,Champ de vision,Field of View,Campo de visión
 OPT_FULLSCREEN,Plein écran,Fullscreen,Pantalla completa
@@ -42,6 +56,9 @@ OPT_VOL_MASTER,Volume Principal,Master Volume,Volumen Maestro
 OPT_VOL_MUSIC,Volume Musique,Music Volume,Volumen Música
 OPT_VOL_SFX,Volume Effets,SFX Volume,Volumen Efectos
 OPT_WAITING,ATTENTE...,WAITING...,ESPERANDO...
+OPT_GAMEPLAY_SETTINGS,Paramètres de Jeu,Gameplay Settings,Ajustes de Juego
+OPT_CONTROLS_CONFIG,Configuration des Contrôles,Controls Configuration,Configuración de Controles
+OPT_AUDIO_SETTINGS,Paramètres Audio,Audio Settings,Ajustes de Audio
 TIME_DAWN,Aube,Dawn,Amanecer
 TIME_DAY,Jour,Day,Día
 TIME_DUSK,Crépuscule,Dusk,Crepúsculo
@@ -60,3 +77,4 @@ DIR_S,S,S,S
 DIR_SE,SE,SE,SE
 DIR_SW,SO,SW,SO
 DIR_W,O,W,O
+MENU_PAUSED_SUBTITLE,"Jeu en pause.\nSélectionnez une option.","Game paused.\nSelect an option.","Juego en pausa.\nSelecciona una opción."

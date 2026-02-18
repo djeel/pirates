@@ -24,6 +24,8 @@ config/icon="res://icon.svg"
 SettingsManager="*res://scripts/core/SettingsManager.gd"
 MusicManager="*res://scripts/audio/MusicManager.gd"
 WeaponStats="*res://scripts/player/WeaponStats.gd"
+UISoundManager="*res://scripts/audio/UISoundManager.gd"
+AmbianceManager="*res://scripts/audio/AmbianceManager.gd"
 
 [display]
 

@@ -1,7 +1,7 @@
-[gd_scene load_steps=4 format=3 uid="uid://pausemenu_uid"]
+[gd_scene load_steps=3 format=3 uid="uid://PauseMenu_uid"]
 
-[ext_resource type="Theme" path="res://ui_theme.tres" id="1_theme"]
 [ext_resource type="Script" path="res://scripts/ui/PauseMenu.gd" id="1_script"]
+[ext_resource type="Theme" path="res://ui_theme.tres" id="1_theme"]
 [ext_resource type="PackedScene" uid="uid://Options_ui_uid" path="res://scenes/OptionsUI.tscn" id="OptionsUI_scn"]
 
 [node name="PauseMenu" type="Control"]
@@ -52,30 +52,65 @@ theme_override_constants/margin_bottom = 40
 layout_mode = 2
 theme_override_colors/font_color = Color(0, 0.8, 0.8, 1)
 theme_override_font_sizes/font_size = 32
-text = "PAUSED"
+text = "MENU_PAUSED"
 
-[node name="NavButtons" type="VBoxContainer" parent="Layout/Sidebar/VBox"]
+[node name="PauseNav" type="VBoxContainer" parent="Layout/Sidebar/VBox"]
 layout_mode = 2
+size_flags_vertical = 3
 theme_override_constants/separation = 5
 
-[node name="ResumeBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+[node name="ResumeBtn" type="Button" parent="Layout/Sidebar/VBox/PauseNav"]
 layout_mode = 2
-text = "RESUME"
+text = "MENU_RESUME"
 alignment = 0
 
-[node name="OptionsBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+[node name="OptionsBtn" type="Button" parent="Layout/Sidebar/VBox/PauseNav"]
 layout_mode = 2
-text = "OPTIONS"
+text = "MENU_OPTIONS"
 alignment = 0
 
-[node name="DisconnectBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+[node name="DisconnectBtn" type="Button" parent="Layout/Sidebar/VBox/PauseNav"]
 layout_mode = 2
-text = "DISCONNECT"
+text = "MENU_DISCONNECT"
 alignment = 0
 
-[node name="QuitBtn" type="Button" parent="Layout/Sidebar/VBox/NavButtons"]
+[node name="QuitBtn" type="Button" parent="Layout/Sidebar/VBox/PauseNav"]
 layout_mode = 2
-text = "DESKTOP"
+text = "MENU_DESKTOP"
+alignment = 0
+
+[node name="OptionsNav" type="VBoxContainer" parent="Layout/Sidebar/VBox"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 5
+
+[node name="GameplayBtn" type="Button" parent="Layout/Sidebar/VBox/OptionsNav"]
+layout_mode = 2
+toggle_mode = true
+button_pressed = true
+text = "MENU_GAMEPLAY"
+alignment = 0
+
+[node name="ControlsBtn" type="Button" parent="Layout/Sidebar/VBox/OptionsNav"]
+layout_mode = 2
+toggle_mode = true
+text = "MENU_CONTROLS"
+alignment = 0
+
+[node name="AudioBtn" type="Button" parent="Layout/Sidebar/VBox/OptionsNav"]
+layout_mode = 2
+toggle_mode = true
+text = "MENU_AUDIO"
+alignment = 0
+
+[node name="Spacer" type="Control" parent="Layout/Sidebar/VBox/OptionsNav"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="BackBtn" type="Button" parent="Layout/Sidebar/VBox/OptionsNav"]
+layout_mode = 2
+text = "MENU_BACK"
 alignment = 0
 
 [node name="ContentArea" type="MarginContainer" parent="Layout"]
@@ -90,8 +125,7 @@ theme_override_constants/margin_bottom = 40
 layout_mode = 2
 size_flags_vertical = 1
 theme_override_colors/font_color = Color(1, 1, 1, 0.3)
-text = "Game paused.
-Select an option."
+text = "MENU_PAUSED_SUBTITLE"
 horizontal_alignment = 1
 vertical_alignment = 1
 

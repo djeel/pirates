@@ -231,6 +231,7 @@ func _draw_arc_line(c: Vector2, r: float, a_start: float, a_end: float, color: C
 
 func _input(event):
 	if event.is_action_pressed("item_wheel"):
+		if _is_menu_open(): return
 		_show_wheel()
 	elif event.is_action_released("item_wheel"):
 		_select_and_close()
@@ -242,6 +243,7 @@ func _show_wheel():
 	is_open = true
 	anim_progress = 0.0
 	wheel_draw.visible = true
+	_play_ui_sound(true)
 	var blur = get_node_or_null("BackgroundBlur")
 	if blur: blur.visible = true
 	
@@ -261,7 +263,11 @@ func _update_hover():
 		var angle = fmod(delta_vec.angle() + TAU + PI / 2.0, TAU)
 		var num = items.size()
 		var sect = TAU / num
-		hovered_index = int(angle / sect) % num
+		var new_index = int(angle / sect) % num
+		
+		if new_index != hovered_index:
+			hovered_index = new_index
+			_play_ui_sound(false)
 	wheel_draw.queue_redraw()
 
 func _select_and_close():
@@ -279,6 +285,7 @@ func _select_and_close():
 			var selected = itm.name
 			current_item = "" if current_item == selected else selected
 			item_selected.emit(current_item)
+			_play_ui_sound(true)
 		else:
 			print("ItemWheel: Banana slot is empty!")
 	
@@ -309,3 +316,18 @@ func _set_current_item(val):
 	current_item = val
 	if current_item_label:
 		current_item_label.text = "" # No text as per user request
+
+func _is_menu_open() -> bool:
+	var nm = get_node_or_null("/root/Main/NetworkManager")
+	if nm:
+		var mm = nm.get_node_or_null("CanvasLayer/MainMenu")
+		if mm and mm.visible: return true
+		var pm = nm.get_node_or_null("CanvasLayer/PauseMenu")
+		if pm and pm.visible: return true
+	return false
+
+func _play_ui_sound(click: bool):
+	var s = get_node_or_null("/root/UISoundManager")
+	if s:
+		if click: s.play_open()
+		else: s.play_switch()

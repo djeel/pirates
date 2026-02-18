@@ -1,71 +1,106 @@
 extends Control
 
-signal close_requested
-
-# Navigation Buttons
-@onready var gameplay_btn = $Layout/Sidebar/VBox/NavButtons/GameplayBtn
-@onready var controls_btn = $Layout/Sidebar/VBox/NavButtons/ControlsBtn
-@onready var audio_btn = $Layout/Sidebar/VBox/NavButtons/AudioBtn
-@onready var back_btn = $Layout/Sidebar/VBox/BackBtn
-
 # Panels
 @onready var gameplay_panel = %GameplaySettings
 @onready var controls_panel = %ControlsSettings
 @onready var audio_panel = %AudioSettings
 
 # Gameplay Settings
-@onready var fov_slider = $Layout/ContentArea/GameplaySettings/Grid/HBoxFOV/FOVSlider
-@onready var fov_value_label = $Layout/ContentArea/GameplaySettings/Grid/HBoxFOV/FOVValue
-@onready var sens_slider = $Layout/ContentArea/GameplaySettings/Grid/HBoxSens/SensSlider
-@onready var sens_value_label = $Layout/ContentArea/GameplaySettings/Grid/HBoxSens/SensValue
+@onready var lang_option = $BackgroundPanel/ContentArea/GameplaySettings/Grid/LangOption
+@onready var fov_slider = $BackgroundPanel/ContentArea/GameplaySettings/Grid/HBoxFOV/FOVSlider
+@onready var fov_value_label = $BackgroundPanel/ContentArea/GameplaySettings/Grid/HBoxFOV/FOVValue
+@onready var sens_slider = $BackgroundPanel/ContentArea/GameplaySettings/Grid/HBoxSens/SensSlider
+@onready var sens_value_label = $BackgroundPanel/ContentArea/GameplaySettings/Grid/HBoxSens/SensValue
 
 # Controls Settings
-@onready var keybinds_container = $Layout/ContentArea/ControlsSettings/KeybindsScroll/KeybindsContainer
+@onready var keybinds_container = $BackgroundPanel/ContentArea/ControlsSettings/KeybindsScroll/KeybindsContainer
+
+# Audio Settings
+@onready var master_slider = $BackgroundPanel/ContentArea/AudioSettings/Grid/HBoxMaster/MasterSlider
+@onready var master_value = $BackgroundPanel/ContentArea/AudioSettings/Grid/HBoxMaster/MasterValue
+@onready var music_slider = $BackgroundPanel/ContentArea/AudioSettings/Grid/HBoxMusic/MusicSlider
+@onready var music_value = $BackgroundPanel/ContentArea/AudioSettings/Grid/HBoxMusic/MusicValue
+@onready var sfx_slider = $BackgroundPanel/ContentArea/AudioSettings/Grid/HBoxSFX/SFXSlider
+@onready var sfx_value = $BackgroundPanel/ContentArea/AudioSettings/Grid/HBoxSFX/SFXValue
 
 var waiting_for_input_action: String = ""
 var waiting_button: Button = null
 var settings_manager: Node = null
 
+# Language map: ID -> Code
+var languages = {
+	0: "en",
+	1: "fr",
+	2: "es"
+}
+
 func _ready():
 	settings_manager = get_node_or_null("/root/SettingsManager")
 	
-	# Nav Connections
-	gameplay_btn.pressed.connect(_show_panel.bind(gameplay_panel, gameplay_btn))
-	controls_btn.pressed.connect(_show_panel.bind(controls_panel, controls_btn))
-	audio_btn.pressed.connect(_show_panel.bind(audio_panel, audio_btn))
-	back_btn.pressed.connect(_on_close_pressed)
+	_setup_language_options()
 	
 	# Settings Connections
+	lang_option.item_selected.connect(_on_lang_selected)
 	fov_slider.value_changed.connect(_on_fov_changed)
 	sens_slider.value_changed.connect(_on_sens_changed)
 	
+	master_slider.value_changed.connect(_on_volume_changed.bind("Master", master_value))
+	music_slider.value_changed.connect(_on_volume_changed.bind("Music", music_value))
+	sfx_slider.value_changed.connect(_on_volume_changed.bind("SFX", sfx_value))
+	
 	# Default State
-	_show_panel(gameplay_panel, gameplay_btn)
+	show_panel("Gameplay")
 	
 	# Initialization
 	if settings_manager:
 		_load_current_settings()
 		_create_keybinds()
 
-func _show_panel(panel_to_show: Control, active_btn: Button):
-	# Update Panels
-	gameplay_panel.visible = (panel_to_show == gameplay_panel)
-	controls_panel.visible = (panel_to_show == controls_panel)
-	audio_panel.visible = (panel_to_show == audio_panel)
-	
-	# Update Buttons (Toggle State)
-	gameplay_btn.set_pressed_no_signal(active_btn == gameplay_btn)
-	controls_btn.set_pressed_no_signal(active_btn == controls_btn)
-	audio_btn.set_pressed_no_signal(active_btn == audio_btn)
+func _setup_language_options():
+	lang_option.clear()
+	lang_option.add_item("English", 0)
+	lang_option.add_item("Français", 1)
+	lang_option.add_item("Español", 2)
+
+# Called by Parent Menu (Main/Pause)
+func show_panel(panel_name: String):
+	gameplay_panel.visible = (panel_name == "Gameplay")
+	controls_panel.visible = (panel_name == "Controls")
+	audio_panel.visible = (panel_name == "Audio")
 
 func _load_current_settings():
 	if not settings_manager: return
 	
+	# Gameplay
+	var current_lang = settings_manager.language
+	for id in languages:
+		if languages[id] == current_lang:
+			lang_option.selected = id
+			break
+			
 	fov_slider.value = settings_manager.fov
 	fov_value_label.text = str(settings_manager.fov)
 	
 	sens_slider.value = settings_manager.mouse_sensitivity
 	sens_value_label.text = str(settings_manager.mouse_sensitivity)
+	
+	# Audio
+	master_slider.value = settings_manager.master_volume
+	master_value.text = "%d%%" % (settings_manager.master_volume * 100)
+	
+	music_slider.value = settings_manager.music_volume
+	music_value.text = "%d%%" % (settings_manager.music_volume * 100)
+	
+	sfx_slider.value = settings_manager.sfx_volume
+	sfx_value.text = "%d%%" % (settings_manager.sfx_volume * 100)
+
+func _on_lang_selected(index):
+	var code = languages.get(index, "en")
+	if settings_manager:
+		settings_manager.set_language(code)
+		# Refresh keybind text in case of translation changes?
+		# Re-create keybinds to update labels
+		_create_keybinds()
 
 func _on_fov_changed(value):
 	fov_value_label.text = str(value)
@@ -76,6 +111,11 @@ func _on_sens_changed(value):
 	sens_value_label.text = str(value)
 	if settings_manager:
 		settings_manager.set_sensitivity(value)
+
+func _on_volume_changed(value, bus_name, label_node):
+	label_node.text = "%d%%" % (value * 100)
+	if settings_manager:
+		settings_manager.set_volume(bus_name, value)
 
 func _create_keybinds():
 	# Clear existing
@@ -147,8 +187,4 @@ func _remap_action(action: String, event: InputEvent):
 	waiting_for_input_action = ""
 	
 	if settings_manager:
-		# Trigger save if possible, or wait for close
-		pass
-
-func _on_close_pressed():
-	emit_signal("close_requested")
+		settings_manager.save_settings()

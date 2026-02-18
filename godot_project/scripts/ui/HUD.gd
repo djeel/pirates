@@ -4,6 +4,12 @@ extends CanvasLayer
 @onready var player: CharacterBody3D = null
 @onready var day_night: Node3D = null
 
+func _get_modern_font(_size: int) -> Font:
+	var font = SystemFont.new()
+	font.font_names = PackedStringArray(["Sans-Serif", "Inter", "Roboto", "Segoe UI"])
+	font.generate_mipmaps = true
+	return font
+
 # Info
 var coord_label: Label
 var time_label: Label
@@ -14,6 +20,8 @@ var health_bar: ProgressBar
 var ammo_label: Label
 var hitmarker: Control
 var reload_bar: ProgressBar
+var health_hide_timer: float = 0.0
+var target_health_alpha: float = 0.0
 
 const INTERACT_DISTANCE = 6.0
 
@@ -52,26 +60,21 @@ func _create_bottom_info():
 	
 	# Time (bottom-left, below coords)
 	time_label = Label.new()
-	time_label.add_theme_font_size_override("font_size", 10)
-	time_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
-	time_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.4))
-	time_label.add_theme_constant_override("shadow_offset_x", 1)
-	time_label.add_theme_constant_override("shadow_offset_y", 1)
+	time_label.add_theme_font_size_override("font_size", 11)
+	time_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
 	time_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 	time_label.position.y -= 15 # Offset from bottom
 	add_child(time_label)
 	
-	# Interaction prompt (bottom center, clean)
+	# Interaction prompt (bottom center, minimalist)
 	interaction_label = Label.new()
-	interaction_label.add_theme_font_size_override("font_size", 14)
-	interaction_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	interaction_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
-	interaction_label.add_theme_constant_override("shadow_offset_x", 1)
-	interaction_label.add_theme_constant_override("shadow_offset_y", 1)
+	interaction_label.add_theme_font_override("font", _get_modern_font(16))
+	interaction_label.add_theme_font_size_override("font_size", 16)
+	interaction_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
 	interaction_label.anchors_preset = Control.PRESET_CENTER_BOTTOM
-	interaction_label.position = Vector2(-120, -52)
+	interaction_label.position = Vector2(-250, -60)
 	interaction_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	interaction_label.custom_minimum_size = Vector2(240, 24)
+	interaction_label.custom_minimum_size = Vector2(500, 30)
 	interaction_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(interaction_label)
 
@@ -87,41 +90,36 @@ func _create_seed_display():
 	add_child(seed_label)
 
 func _create_health_and_ammo():
-	# Health Bar (Bottom Left)
+	# AAA Corner Layout
 	health_bar = ProgressBar.new()
-	health_bar.custom_minimum_size = Vector2(300, 24)
+	health_bar.custom_minimum_size = Vector2(280, 4)
 	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	health_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 60)
-	health_bar.size = Vector2(300, 24)
+	health_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 50)
+	health_bar.position.y -= 40
 	health_bar.show_percentage = false
 	health_bar.max_value = 100.0
-	health_bar.value = 100.0
 	
-	var sb = StyleBoxFlat.new()
-	sb.bg_color = Color(0.9, 0.1, 0.1, 1.0) # Solid Red
-	sb.set_corner_radius_all(4)
-	health_bar.add_theme_stylebox_override("fill", sb)
+	var sb_fg = StyleBoxFlat.new()
+	sb_fg.bg_color = Color(0.2, 0.9, 0.9, 0.8)
+	health_bar.add_theme_stylebox_override("fill", sb_fg)
 	
-	var bg = StyleBoxFlat.new()
-	bg.bg_color = Color(0.1, 0.1, 0.1, 0.8) # Dark background
-	bg.set_corner_radius_all(4)
-	health_bar.add_theme_stylebox_override("background", bg)
+	var sb_bg = StyleBoxFlat.new()
+	sb_bg.bg_color = Color(0, 0, 0, 0.3)
+	sb_bg.set_border_width_all(1)
+	sb_bg.border_color = Color(1, 1, 1, 0.05)
+	health_bar.add_theme_stylebox_override("background", sb_bg)
 	
-	health_bar.visible = true
+	health_bar.visible = false
+	health_bar.modulate.a = 0.0
 	add_child(health_bar)
 	
-	var h_label = Label.new()
-	h_label.text = "HEALTH"
-	h_label.add_theme_font_size_override("font_size", 12)
-	h_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 60)
-	h_label.position.y -= 25
-	add_child(h_label)
 	ammo_label = Label.new()
-	ammo_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 40)
+	ammo_label.add_theme_font_override("font", _get_modern_font(40))
+	ammo_label.add_theme_font_size_override("font_size", 40)
+	ammo_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	ammo_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 50)
+	ammo_label.position.y -= 30
 	ammo_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ammo_label.add_theme_font_size_override("font_size", 24)
-	ammo_label.add_theme_color_override("font_color", Color(1, 0.9, 0.6, 1.0))
 	add_child(ammo_label)
 	
 	# Hitmarker (Center)
@@ -138,7 +136,7 @@ func _draw():
 	var size = 10.0
 	draw_line(Vector2(-size, -size), Vector2(size, size), color, thickness)
 	draw_line(Vector2(-size, size), Vector2(size, -size), color, thickness)
-"""
+	"""
 	hitmarker.set_script(h_script)
 	add_child(hitmarker)
 	
@@ -195,11 +193,22 @@ func _process(delta):
 	_update_health_and_ammo(delta)
 	_update_reload_progress()
 
-func _update_health_and_ammo(_delta):
+func _update_health_and_ammo(delta):
 	if not player: return
 	
 	# Update values
 	health_bar.value = player.health
+	
+	# Visibility Timer
+	if health_hide_timer > 0:
+		health_hide_timer -= delta
+		if health_hide_timer <= 0 and player.health >= 99.9:
+			target_health_alpha = 0.0
+	
+	# Smooth alpha fade
+	var alpha = lerp(health_bar.modulate.a, target_health_alpha, delta * 5.0)
+	health_bar.modulate.a = alpha
+	health_bar.visible = alpha > 0.01
 	
 	var w_name = player.weapon_slots[player.active_slot]
 	var w_instance = player.weapon_instances.get(w_name)
@@ -210,13 +219,15 @@ func _update_health_and_ammo(_delta):
 	else:
 		ammo_label.visible = false
 	
-	# Always visible
+	# Main HUD always visible
 	visible = true
-	health_bar.visible = true
 
 func _on_player_health_changed(new_health: float):
 	if health_bar:
 		health_bar.value = new_health
+		target_health_alpha = 1.0
+		health_bar.visible = true
+		health_hide_timer = 5.0 # Show for 5 seconds
 
 func _on_hit_registered():
 	hitmarker.modulate.a = 1.0

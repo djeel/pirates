@@ -1,4 +1,4 @@
-# 🏴‍☠️ Pirates Godot
+# 🏴‍☠️ Pirates
 
 Un environnement de pirate stylisé, immersif et techniquement avancé, propulsé par **Godot 4.6**. Explorez un archipel généré de manière procédurale en solo ou avec des amis grâce au mode **multijoueur** intégré.
 
@@ -12,7 +12,7 @@ Le projet inclut désormais un système multijoueur complet utilisant l'API haut
 
 ## 🌟 Présentation
 
-Bienvenue dans **Pirates Godot**. Ce projet n'est pas seulement un jeu, c'est une vitrine technique de ce que Godot 4 peut accomplir en matière de génération procédurale, de shaders personnalisés et d'optimisation de rendu à grande échelle.
+Bienvenue dans **Pirates**. Ce projet n'est pas seulement un jeu, c'est une vitrine technique de ce que Godot 4 peut accomplir en matière de génération procédurale, de shaders personnalisés et d'optimisation de rendu à grande échelle.
 
 ---
 

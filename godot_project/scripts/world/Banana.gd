@@ -23,9 +23,9 @@ func _ready():
 	add_child(collision)
 	
 	set_meta("interact_type", "food")
-	set_meta("interact_text", "EAT BANANA (+20 HP)")
+	set_meta("interact_text", "PICK UP BANANA")
 
 func interact(player: CharacterBody3D):
-	if player.has_method("heal"):
-		player.heal(20.0)
-		queue_free() # Consume
+	if player.has_method("add_banana"):
+		player.add_banana(1)
+		queue_free() # Remove from world

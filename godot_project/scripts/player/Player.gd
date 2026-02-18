@@ -71,6 +71,7 @@ var is_swapping: bool = false
 var weapon_instances: Dictionary = {} # name -> Weapon node
 var weapon_fire_times: Dictionary = {"pistol": 0.0, "sniper": 0.0, "blunderbuss": 0.0} # Added back
 var last_hit_received_time: float = 0.0 # For 2-tap window tracking
+var fruit_count: int = 5 # Initial fruits
 
 func _enter_tree():
 	set_multiplayer_authority(name.to_int())
@@ -99,6 +100,9 @@ func _ready():
 	
 	_setup_weapon_instances()
 	
+	await get_tree().process_frame # Wait for full init
+	_select_weapon_slot(0)
+	
 	# Settings
 	settings_manager = get_node("/root/SettingsManager")
 	if settings_manager:
@@ -110,6 +114,9 @@ func _on_settings_changed():
 	mouse_sensitivity = settings_manager.mouse_sensitivity
 	current_base_fov = settings_manager.fov
 	current_sprint_fov = current_base_fov + 10.0
+	
+	# Ensure collision mask includes environment (Layer 1)
+	collision_mask |= 1
 
 func _capture_mouse():
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -405,6 +412,7 @@ func _create_map_item():
 	
 	var map_mat = StandardMaterial3D.new()
 	map_mat.albedo_texture = map_viewport.get_texture()
+	map_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED # Fix: ALWAYS visible map
 	map_mat.roughness = 0.95
 	map_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	
@@ -420,6 +428,30 @@ func _create_map_item():
 	map_obj.visible = false
 	item_container.add_child(map_obj)
 	held_items["map"] = map_obj
+	
+	_create_fruit_item()
+
+func _create_fruit_item():
+	var banana = Node3D.new()
+	banana.name = "Fruit" # Keep internal name for item system
+	
+	# Banana mesh (Yellow, elongated capsule)
+	var f_mesh = CapsuleMesh.new()
+	f_mesh.radius = 0.02
+	f_mesh.height = 0.12
+	
+	var f_inst = MeshInstance3D.new()
+	f_inst.mesh = f_mesh
+	f_inst.rotation_degrees.z = 45 # Slight tilt for banana vibe
+	
+	var f_mat = StandardMaterial3D.new()
+	f_mat.albedo_color = Color(1.0, 0.9, 0.2) # Banana Yellow
+	f_inst.material_override = f_mat
+	
+	banana.add_child(f_inst)
+	banana.visible = false
+	item_container.add_child(banana)
+	held_items["fruit"] = banana
 
 func _create_scope_overlay():
 	scope_canvas = CanvasLayer.new()
@@ -428,7 +460,7 @@ func _create_scope_overlay():
 	add_child(scope_canvas)
 	
 	# Custom drawn scope overlay
-	var ScopeOverlayScript = preload("res://scripts/ScopeOverlay.gd")
+	var ScopeOverlayScript = preload("res://scripts/ui/ScopeOverlay.gd")
 	var scope_draw = ScopeOverlayScript.new()
 	scope_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scope_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -443,6 +475,18 @@ func _update_scope_overlay():
 		scope_overlay.visible = (item_raised and has_scope)
 		if not (item_raised and has_scope):
 			scope_vignette_inner = 0.0
+	
+	# Screenshot (Capture) - F12
+	if Input.is_action_just_pressed("ui_screenshot") or Input.is_key_pressed(KEY_F12):
+		_take_screenshot()
+
+func _take_screenshot():
+	var image = get_viewport().get_texture().get_image()
+	var time = Time.get_datetime_dict_from_system()
+	var path = "user://screenshot_%d%02d%02d_%02d%02d%02d.png" % [time.year, time.month, time.day, time.hour, time.minute, time.second]
+	image.save_png(path)
+	print("Player: Screenshot saved to ", path)
+	# Trigger hitmarker feedback as flash for confirmation? No, maybe a log.
 
 # --- Map rendering into SubViewport ---
 
@@ -463,12 +507,15 @@ func _start_map_generation():
 	
 	# Snapshot data for thread safety (avoid scene tree access in thread)
 	var islands_data = terrain.islands.duplicate()
+	var palms = terrain.palm_positions.duplicate()
+	var rocks = terrain.rock_positions.duplicate()
+	var bushes = terrain.bush_positions.duplicate()
 	var noise_ref = terrain.noise
 	
 	# Offload to background thread with bound data
-	WorkerThreadPool.add_task(_generate_terrain_image.bind(islands_data, noise_ref))
+	WorkerThreadPool.add_task(_generate_terrain_image.bind(islands_data, noise_ref, palms, rocks, bushes))
 
-func _generate_terrain_image(islands_data: Array, noise_ref: FastNoiseLite):
+func _generate_terrain_image(islands_data: Array, noise_ref: FastNoiseLite, palms: Array, rocks: Array, bushes: Array):
 	"""Thread-safe terrain image generation using snapshot data."""
 	var img_size = 512
 	var img = Image.create(img_size, img_size, false, Image.FORMAT_RGBA8)
@@ -507,6 +554,19 @@ func _generate_terrain_image(islands_data: Array, noise_ref: FastNoiseLite):
 			color.b = clamp(color.b + noise_val * 0.5, 0.0, 1.0)
 			
 			img.set_pixel(px, py, color)
+	
+	# Draw Props (Dots)
+	for p in palms:
+		var map_pos = _world_to_map(Vector2(p.x, p.z), img_size, world_extent)
+		_draw_dot(img, map_pos, Color(0.1, 0.4, 0.1), 1)
+	
+	for r in rocks:
+		var map_pos = _world_to_map(Vector2(r.x, r.z), img_size, world_extent)
+		_draw_dot(img, map_pos, Color(0.3, 0.3, 0.3), 1)
+		
+	for b in bushes:
+		var map_pos = _world_to_map(Vector2(b.x, b.z), img_size, world_extent)
+		_draw_dot(img, map_pos, Color(0.15, 0.3, 0.1), 1)
 			
 	# Resource creation MUST happen on main thread
 	call_deferred("_finalize_map_generation", img)
@@ -523,7 +583,7 @@ func _finalize_map_generation(img: Image):
 		_render_map_to_viewport()
 
 func _get_height_at_thread_safe(px: float, pz: float, islands_snapshot: Array, noise_ref: FastNoiseLite) -> float:
-	var max_h = -15.0 # SEABED_LEVEL
+	var max_h = -5.0 # SEABED_LEVEL
 	for island in islands_snapshot:
 		var dx = px - island.x
 		var dz = pz - island.z
@@ -543,7 +603,24 @@ func _get_height_at_thread_safe(px: float, pz: float, islands_snapshot: Array, n
 			h += noise_ref.get_noise_2d(px, pz) * 2.5
 			if h > max_h: max_h = h
 			
+	if max_h <= -5.0: # SEABED_LEVEL
+		# Variantes de dunes pour le fond de l'océan (Phase 2 Polish)
+		max_h += noise_ref.get_noise_2d(px * 0.1, pz * 0.1) * 3.5
+			
 	return snapped(max_h, 0.1)
+
+func _world_to_map(world_pos: Vector2, img_size: int, world_extent: float) -> Vector2i:
+	var mx = int((world_pos.x / (2.0 * world_extent) + 0.5) * img_size)
+	var mz = int((world_pos.y / (2.0 * world_extent) + 0.5) * img_size)
+	return Vector2i(clamp(mx, 0, img_size - 1), clamp(mz, 0, img_size - 1))
+
+func _draw_dot(img: Image, pos: Vector2i, color: Color, size: int):
+	for y in range(-size, size + 1):
+		for x in range(-size, size + 1):
+			var px = pos.x + x
+			var py = pos.y + y
+			if px >= 0 and px < img.get_width() and py >= 0 and py < img.get_height():
+				img.set_pixel(px, py, color)
 
 func _render_map_to_viewport():
 	if not map_viewport: return
@@ -645,6 +722,10 @@ func heal(amount: float):
 	emit_signal("health_changed", health)
 	print("Player: Healed to ", health)
 
+func add_banana(amount: int = 1):
+	fruit_count += amount
+	print("Player: Picked up banana. Total: ", fruit_count)
+
 func _on_item_selected(item_name: String):
 	if item_name != "" and item_name != equipped_item:
 		last_equipped_item = item_name # Save for X toggle
@@ -657,6 +738,10 @@ func _on_item_selected(item_name: String):
 			held_items[equipped_item].visible = true
 		elif weapon_instances.has(equipped_item):
 			weapon_instances[equipped_item].visible = true
+	
+	# Lantern Sync: ensure flame state is correct
+	if item_name == "lantern":
+		_sync_lantern_flame()
 	
 	# Map: render content when equipping (but don't raise)
 	if item_name == "map":
@@ -692,7 +777,9 @@ func _deactivate_current_item():
 # --- Weapon Logic ---
 
 func _select_weapon_slot(slot_idx: int):
-	if is_swapping or active_slot == slot_idx: return
+	if is_swapping: return
+	# Only return if already active AND equipped
+	if active_slot == slot_idx and equipped_item == weapon_slots[slot_idx]: return
 	
 	# Cancel current weapon reload if any
 	var current_w = weapon_instances.get(weapon_slots[active_slot])
@@ -728,8 +815,9 @@ func _select_weapon_slot(slot_idx: int):
 		new_w.start_reload()
 
 func _try_fire_weapon():
-	if is_swapping: return
-	if Input.is_action_pressed("sprint") and velocity.length() > 0.1: return
+	if is_swapping or _is_menu_open(): return
+	# Only block if sprinting AND on floor (SoT style: can fire mid-air)
+	if Input.is_action_pressed("sprint") and velocity.length() > 0.1 and is_on_floor(): return
 	
 	var w_name = weapon_slots[active_slot]
 	var w_instance: Weapon = weapon_instances.get(w_name)
@@ -905,6 +993,9 @@ func _unhandled_input(event):
 	if item_wheel and item_wheel.is_open:
 		return
 	
+	if _is_menu_open():
+		return
+	
 	# Weapon Swapping (1 and 2)
 	if event.is_action_pressed("weapon_1"): _select_weapon_slot(0)
 	if event.is_action_pressed("weapon_2"): _select_weapon_slot(1)
@@ -945,6 +1036,9 @@ func _unhandled_input(event):
 			if equipped_item == "compass":
 				item_raised = true
 				return
+			if equipped_item == "fruit":
+				_use_fruit()
+				return
 		else:
 			# Left click RELEASE
 			var eq = equipped_item.to_lower()
@@ -984,14 +1078,21 @@ func _unhandled_input(event):
 
 func _toggle_lantern_light():
 	lantern_on = !lantern_on
+	_sync_lantern_flame()
+
+func _sync_lantern_flame():
 	if lantern_light:
 		lantern_light.light_energy = 4.0 if lantern_on else 0.0
-	var flame = held_items["lantern"].get_node_or_null("Flame")
+	var lantern_node = held_items.get("lantern")
+	if not lantern_node: return
+	var flame = lantern_node.get_node_or_null("Flame")
 	if flame:
 		var gmat = flame.material_override as StandardMaterial3D
 		if gmat:
 			gmat.emission_energy_multiplier = 2.0 if lantern_on else 0.0
 			gmat.albedo_color = Color(1.0, 0.85, 0.4) if lantern_on else Color(0.3, 0.25, 0.15)
+			# Explicitly ensure mesh visibility
+			flame.visible = true
 
 func _bucket_swing():
 	var bucket_node = held_items.get("bucket")
@@ -1078,8 +1179,9 @@ func toggle_raft_piloting(raft_path: NodePath):
 func _physics_process(delta):
 	if not is_multiplayer_authority(): return
 	
-	if is_frozen or is_piloting:
+	if is_frozen or is_piloting or _is_menu_open():
 		if is_frozen: velocity = Vector3.ZERO
+		# Allow looking around if only ItemWheel is open? No, SoT locks it.
 		_update_item_visuals(delta)
 		return
 
@@ -1204,12 +1306,12 @@ func _update_item_visuals(delta):
 		var node = held_items.get(equipped_item)
 		if node:
 			node.visible = not item_raised
-	elif equipped_item == "sniper":
-		var node = weapon_instances.get(equipped_item)
+	elif equipped_item == "sniper" or equipped_item == "spyglass":
+		var node = held_items.get(equipped_item) if equipped_item == "spyglass" else weapon_instances.get(equipped_item)
 		if node:
 			node.visible = not item_raised
 		
-		# Animate scope overlay
+		# Animate scope overlay (Restored for both Spyglass and Sniper)
 		if item_raised:
 			scope_vignette_inner = lerp(scope_vignette_inner, 1.0, delta * 8.0)
 		else:
@@ -1244,10 +1346,15 @@ func _update_item_visuals(delta):
 			# We rotate the holder to counteract the character's global rotation
 			holder.global_rotation = Vector3(0, 0, 0)
 		
-		var target_pos = Vector3(0.0, 0.05, 0.08)
+		var target_pos = Vector3(0.015, 0.05, 0.08)
+		var target_rot = Vector3(0, 0, 0)
 		if item_raised:
-			target_pos = Vector3(0.0, 0.2, 0.15)
-		held_items["compass"].position = lerp(held_items["compass"].position, target_pos, delta * 10.0)
+			# Rapprochée du visage et mieux orientée
+			target_pos = Vector3(0.0, 0.22, 0.28)
+			target_rot = Vector3(-25.0, 0, 0)
+		
+		held_items["compass"].position = lerp(held_items["compass"].position, target_pos, delta * 12.0)
+		held_items["compass"].rotation_degrees = lerp(held_items["compass"].rotation_degrees, target_rot, delta * 12.0)
 	
 	# Map raise/lower animation
 	if equipped_item == "map":
@@ -1303,3 +1410,40 @@ func force_map_update():
 	print("Player: Map texture update triggered by generator")
 	if map_viewport:
 		map_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _use_fruit():
+	if fruit_count > 0:
+		fruit_count -= 1
+		
+		# AAA Animation: Move banana to "mouth"
+		var fruit_item = held_items.get("fruit")
+		if fruit_item:
+			var tween = create_tween()
+			var target_pos = Vector3(0, -0.1, -0.1) # Closer to face
+			tween.tween_property(fruit_item, "position", target_pos, 0.4).set_ease(Tween.EASE_OUT)
+			tween.tween_property(fruit_item, "rotation_degrees:x", 45.0, 0.4)
+			# Drop it back and hide after eating
+			tween.tween_interval(0.2)
+			tween.tween_property(fruit_item, "position:y", -1.0, 0.3).set_ease(Tween.EASE_IN)
+			await tween.finished
+			fruit_item.position = Vector3.ZERO # Reset
+			fruit_item.rotation_degrees.x = 0
+		
+		# Heals 40 HP (Sea of Thieves style)
+		# Allow eating at 100 HP (satisfaction/waste)
+		health = clamp(health + 40.0, 0.0, 100.0)
+		
+		# Still emit if changed or just to show HUD
+		emit_signal("health_changed", health)
+		print("Player: Consumed fruit, health is now ", health)
+	else:
+		print("Player: No fruit left!")
+
+func _is_menu_open() -> bool:
+	var pause = get_node_or_null("/root/Main/Manager/CanvasLayer/PauseMenu")
+	if pause and pause.visible: return true
+	var wheel = get_node_or_null("/root/Main/ItemWheel")
+	if wheel and wheel.is_open: return true
+	var main_menu = get_node_or_null("/root/Main/NetworkManager/CanvasLayer/MainMenu")
+	if main_menu and main_menu.visible: return true
+	return false

@@ -1,6 +1,6 @@
 [gd_scene load_steps=6 format=3 uid="uid://raft001"]
 
-[ext_resource type="Script" path="res://scripts/Raft.gd" id="1_script"]
+[ext_resource type="Script" path="res://scripts/world/Raft.gd" id="1_script"]
 [ext_resource type="Shader" path="res://shaders/toon.gdshader" id="2_toon"]
 
 [sub_resource type="ShaderMaterial" id="mat_wood"]

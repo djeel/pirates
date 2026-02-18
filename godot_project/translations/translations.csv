@@ -1,27 +1,62 @@
 keys,fr,en,es
-ITEM_SPYGLASS,Longue-vue,Spyglass,Catalejo
+ITEM_BANANA,Banane,Banana,Plátano
+ITEM_BUCKET,Seau,Bucket,Cubo
 ITEM_COMPASS,Boussole,Compass,Brújula
 ITEM_LANTERN,Lanterne,Lantern,Linterna
 ITEM_MAP,Carte,Map,Mapa
-ITEM_BUCKET,Seau,Bucket,Cubo
+ITEM_SPYGLASS,Longue-vue,Spyglass,Catalejo
 WHEEL_RELEASE_TO_EQUIP,Relâcher pour équiper,Release to equip,Soltar para equipar
 WHEEL_EQUIPPED,● équipé,● equipped,● equipado
 WHEEL_RIGHT_CLICK,[Clic droit],[Right click],[Clic derecho]
-TIME_NIGHT,Nuit,Night,Noche
+INPUT_MOVE_FORWARD,Avancer,Move Forward,Avanzar
+INPUT_MOVE_BACKWARD,Reculer,Move Backward,Retroceder
+INPUT_MOVE_LEFT,Gauche,Move Left,Izquierda
+INPUT_MOVE_RIGHT,Droite,Move Right,Derecha
+INPUT_JUMP,Sauter,Jump,Saltar
+INPUT_SPRINT,Courir,Sprint,Correr
+INPUT_CROUCH,S'accroupir,Crouch,Agacharse
+INPUT_INTERACT,Interagir,Interact,Interactuar
+INPUT_ITEM_WHEEL,Roue d'objets,Item Wheel,Rueda de objetos
+INPUT_WEAPON_1,Arme 1,Weapon 1,Arma 1
+INPUT_WEAPON_2,Arme 2,Weapon 2,Arma 2
+MENU_BACK,Retour,Back,Atrás
+MENU_COPIED,COPIÉ !,COPIED!,COPIADO!
+MENU_COPY,COPIER,COPY,COPIAR
+MENU_DISCONNECT,Déconnexion,Disconnect,Desconectar
+MENU_EXTERNAL_IP,IP Externe,External IP,IP Externa
+MENU_HOST,Héberger une partie,Host World,Alojar Mundo
+MENU_JOIN,Rejoindre une partie,Join World,Unirse a Mundo
+MENU_OPTIONS,Options,Options,Opciones
+MENU_PAUSED,PAUSE,PAUSED,PAUSA
+MENU_QUIT,Quitter le jeu,Quit Game,Salir del Juego
+MENU_RESUME,Reprendre,Resume,Reanudar
+MENU_SAVE_CLOSE,Sauvegarder & Fermer,Save & Close,Guardar y Cerrar
+MENU_SETTINGS,RÉGLAGES,SETTINGS,AJUSTES
+MENU_START,Commencer,Start Adventure,Comenzar
+OPT_ENABLED,Activé,Enabled,Habilitado
+OPT_FOV,Champ de vision,Field of View,Campo de visión
+OPT_FULLSCREEN,Plein écran,Fullscreen,Pantalla completa
+OPT_RESET_DEFAULT,Réinitialiser par défaut,Reset to default,Restablecer valores predeterminados
+OPT_SENSITIVITY,Sensibilité souris,Mouse Sensitivity,Sensibilidad del ratón
+OPT_VOL_MASTER,Volume Principal,Master Volume,Volumen Maestro
+OPT_VOL_MUSIC,Volume Musique,Music Volume,Volumen Música
+OPT_VOL_SFX,Volume Effets,SFX Volume,Volumen Efectos
+OPT_WAITING,ATTENTE...,WAITING...,ESPERANDO...
 TIME_DAWN,Aube,Dawn,Amanecer
 TIME_DAY,Jour,Day,Día
 TIME_DUSK,Crépuscule,Dusk,Crepúsculo
+TIME_NIGHT,Nuit,Night,Noche
+MAP_ISLAND,Île,Island,Isla
+MAP_MAIN_ISLAND,Île principale,Main Island,Isla principal
+MAP_TITLE,Carte de l'Archipel,Archipelago Map,Mapa del Archipiélago
 INTERACT_DISMOUNT_RAFT,[E] Descendre du radeau,[E] Dismount raft,[E] Bajar de la balsa
 INTERACT_MOUNT_RAFT,[E] Monter sur le radeau,[E] Mount raft,[E] Subir a la balsa
 SEED_REGENERATE,[N] Régénérer,[N] Regenerate,[N] Regenerar
-MAP_TITLE,Carte de l'Archipel,Archipelago Map,Mapa del Archipiélago
-MAP_MAIN_ISLAND,Île principale,Main Island,Isla principal
-MAP_ISLAND,Île,Island,Isla
+DIR_E,E,E,E
 DIR_N,N,N,N
 DIR_NE,NE,NE,NE
-DIR_E,E,E,E
-DIR_SE,SE,SE,SE
+DIR_NW,NO,NW,NO
 DIR_S,S,S,S
+DIR_SE,SE,SE,SE
 DIR_SW,SO,SW,SO
 DIR_W,O,W,O
-DIR_NW,NO,NW,NO

@@ -1,6 +1,6 @@
 [gd_scene load_steps=7 format=3 uid="uid://watersplash001"]
 
-[ext_resource type="Script" path="res://scripts/WaterSplash.gd" id="1_script"]
+[ext_resource type="Script" path="res://scripts/fx/WaterSplash.gd" id="1_script"]
 
 [sub_resource type="Curve" id="Curve_size"]
 _data = [Vector2(0, 0.5), 0.0, 2.0, 0, 0, Vector2(0.2, 1), 0.0, 0.0, 0, 0, Vector2(1, 0), -2.0, 0.0, 0, 0]

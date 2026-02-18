@@ -1,4 +1,4 @@
-extends "res://scripts/Weapon.gd"
+extends "res://scripts/player/Weapon.gd"
 class_name SniperWeapon
 
 func _ready():

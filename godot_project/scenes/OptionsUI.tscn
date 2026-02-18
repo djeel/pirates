@@ -1,55 +1,21 @@
-[gd_scene load_steps=3 format=3 uid="uid://options_ui_uid"]
+[gd_scene load_steps=2 format=3 uid="uid://Options_ui_uid"]
 
-[ext_resource type="Script" path="res://scripts/OptionsUI.gd" id="1_script"]
+[ext_resource type="Script" path="res://scripts/ui/OptionsUI.gd" id="1_script"]
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_normal"]
-bg_color = Color(0.1, 0.08, 0.05, 0.9)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.6, 0.5, 0.3, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_right = 8
-corner_radius_bottom_left = 8
-shadow_color = Color(0, 0, 0, 0.5)
-shadow_size = 10
-
-[node name="OptionsUI" type="Panel"]
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -320.0
-offset_top = -240.0
-offset_right = 320.0
-offset_bottom = 240.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
-script = ExtResource("1_script")
-
-[node name="VBox" type="VBoxContainer" parent="."]
-layout_mode = 1
+[node name="OptionsUI" type="Control"]
+layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 30.0
-offset_top = 20.0
-offset_right = -30.0
-offset_bottom = -25.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 20
+script = ExtResource("1_script")
 
-[node name="Title" type="Label" parent="VBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.9, 0.8, 0.6, 1)
-theme_override_font_sizes/font_size = 29
-text = "SETTINGS"
-horizontal_alignment = 1
+[node name="VBox" type="VBoxContainer" parent="."]
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
+theme_override_constants/separation = 20
 
 [node name="TabContainer" type="TabContainer" parent="VBox"]
 layout_mode = 2
@@ -76,7 +42,7 @@ columns = 2
 [node name="FOVLabel" type="Label" parent="VBox/TabContainer/Gameplay/Margin/Grid"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
-text = "Field of View"
+text = "OPT_FOV"
 
 [node name="HBoxFOV" type="HBoxContainer" parent="VBox/TabContainer/Gameplay/Margin/Grid"]
 layout_mode = 2
@@ -100,7 +66,7 @@ horizontal_alignment = 2
 [node name="SensLabel" type="Label" parent="VBox/TabContainer/Gameplay/Margin/Grid"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
-text = "Mouse Sensitivity"
+text = "OPT_SENSITIVITY"
 
 [node name="HBoxSens" type="HBoxContainer" parent="VBox/TabContainer/Gameplay/Margin/Grid"]
 layout_mode = 2
@@ -151,4 +117,4 @@ custom_minimum_size = Vector2(150, 45)
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_font_sizes/font_size = 16
-text = "SAVE & CLOSE"
+text = "MENU_SAVE_CLOSE"

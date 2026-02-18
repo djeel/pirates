@@ -11,10 +11,12 @@ const DEFAULT_SERVER_IP = "127.0.0.1"
 var cinematic_rect: ColorRect
 var cinematic_mat: ShaderMaterial
 
+var public_ip: String = ""
 var player_scene = load("res://scenes/Player.tscn")
 
 @warning_ignore("unused_signal")
 signal upnp_completed(ip)
+signal network_status_changed(message)
 
 var splash_scene = load("res://scenes/WaterSplash.tscn")
 
@@ -28,6 +30,27 @@ func _ready():
 	terrain.terrain_ready.connect(_on_terrain_ready)
 	
 	_setup_cinematic_effect()
+	_setup_http_request()
+
+func _setup_http_request():
+	var http = HTTPRequest.new()
+	http.name = "PublicIPRequest"
+	add_child(http)
+	http.request_completed.connect(_on_ip_request_completed)
+
+func fetch_public_ip():
+	var http = get_node_or_null("PublicIPRequest")
+	if http:
+		print("NetworkManager: Fetching public IP...")
+		http.request("https://api.ipify.org")
+
+func _on_ip_request_completed(_result, response_code, _headers, body):
+	if response_code == 200:
+		public_ip = body.get_string_from_utf8()
+		print("NetworkManager: Public IP fetched: ", public_ip)
+		upnp_completed.emit(public_ip)
+	else:
+		print("NetworkManager: Failed to fetch public IP, code: ", response_code)
 
 func _setup_cinematic_effect():
 	cinematic_rect = ColorRect.new()
@@ -108,6 +131,7 @@ func host_game():
 	_spawn_player(1)
 	print("NetworkManager: Hosting on port ", PORT)
 	
+	fetch_public_ip()
 	_setup_upnp()
 
 func _setup_upnp():
@@ -123,17 +147,21 @@ func _upnp_thread_task():
 		return
 
 	if upnp.get_gateway() and upnp.get_gateway().is_valid_gateway():
-		var map_result = upnp.add_port_mapping(PORT, PORT, "Pirates_Godot_UDP", "UDP")
+		var map_result = upnp.add_port_mapping(PORT, PORT, "Pirates_UDP", "UDP")
 		if map_result != OK:
-			map_result = upnp.add_port_mapping(PORT, PORT, "Pirates_Godot_TCP", "TCP")
+			map_result = upnp.add_port_mapping(PORT, PORT, "Pirates_TCP", "TCP")
 		
 		if map_result == OK:
 			var ip = upnp.query_external_address()
 			print("NetworkManager: UPNP Success! External IP: ", ip)
-			# Signal must be emitted on main thread
+			network_status_changed.emit("UPNP OK: Port 1234 open.")
 			call_deferred("emit_signal", "upnp_completed", ip)
+		else:
+			print("NetworkManager: UPNP Port Mapping failed: ", map_result)
+			network_status_changed.emit("UPNP Failed. Check your router.")
 	else:
 		print("NetworkManager: UPNP No valid gateway")
+		network_status_changed.emit("UPNP Failed: No router detected.")
 
 func join_game(address = ""):
 	if address == "":

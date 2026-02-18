@@ -35,15 +35,26 @@ func _draw():
 		if ring_pts.size() >= 3:
 			draw_polygon(ring_pts, PackedColorArray([Color(0, 0, 0, alpha)]))
 
-	# Thin scope rim (bright circle edge)
-	draw_arc(Vector2(cx, cy), radius, 0, TAU, segments, Color(0.15, 0.12, 0.1, 0.9 * intensity), 3.0)
-	draw_arc(Vector2(cx, cy), radius - 2, 0, TAU, segments, Color(0.3, 0.25, 0.18, 0.5 * intensity), 1.0)
+	# AAA Cyan Tech Rim
+	var cyan_glow = Color(0.2, 0.9, 0.9, 0.8 * intensity)
+	var cyan_low = Color(0.2, 0.9, 0.9, 0.3 * intensity)
+	
+	draw_arc(Vector2(cx, cy), radius, 0, TAU, segments, cyan_glow, 2.0)
+	draw_arc(Vector2(cx, cy), radius + 2, 0, TAU, segments, cyan_low, 1.0)
+	draw_arc(Vector2(cx, cy), radius - 4, 0, TAU, segments, Color(1, 1, 1, 0.1 * intensity), 0.5)
 
-	# Cross-hair lines (subtle)
-	var ch_len = radius * 0.15
-	var ch_color = Color(0.1, 0.08, 0.05, 0.4 * intensity)
-	draw_line(Vector2(cx - ch_len, cy), Vector2(cx + ch_len, cy), ch_color, 1.5)
-	draw_line(Vector2(cx, cy - ch_len), Vector2(cx, cy + ch_len), ch_color, 1.5)
+	# Cross-hair lines (thinner, more technical)
+	var ch_len = radius * 0.1
+	var ch_color = Color(0.2, 1.0, 1.0, 0.5 * intensity)
+	draw_line(Vector2(cx - ch_len, cy), Vector2(cx + ch_len, cy), ch_color, 1.0)
+	draw_line(Vector2(cx, cy - ch_len), Vector2(cx, cy + ch_len), ch_color, 1.0)
+	
+	# Small tick markers (AAA Detail)
+	for i in range(4):
+		var angle = i * PI / 2.0
+		var p1 = Vector2(cx + cos(angle) * (radius - 15), cy + sin(angle) * (radius - 15))
+		var p2 = Vector2(cx + cos(angle) * (radius - 5), cy + sin(angle) * (radius - 5))
+		draw_line(p1, p2, ch_color, 1.0)
 
 func _process(_delta):
 	if visible:

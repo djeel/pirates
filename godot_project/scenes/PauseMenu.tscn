@@ -1,21 +1,7 @@
 [gd_scene load_steps=3 format=3 uid="uid://pausemenu_uid"]
 
-[ext_resource type="Script" path="res://scripts/PauseMenu.gd" id="1_script"]
-[ext_resource type="PackedScene" uid="uid://options_ui_uid" path="res://scenes/OptionsUI.tscn" id="OptionsUI_scn"]
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_normal"]
-bg_color = Color(0.1, 0.08, 0.05, 0.95)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.6, 0.5, 0.3, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_right = 8
-corner_radius_bottom_left = 8
-shadow_color = Color(0, 0, 0, 0.5)
-shadow_size = 10
+[ext_resource type="Script" path="res://scripts/ui/PauseMenu.gd" id="1_script"]
+[ext_resource type="PackedScene" uid="uid://Options_ui_uid" path="res://scenes/OptionsUI.tscn" id="OptionsUI_scn"]
 
 [node name="PauseMenu" type="Control"]
 process_mode = 3
@@ -26,77 +12,26 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+script = ExtResource("1_script")
 
-[node name="ColorRect" type="ColorRect" parent="."]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-color = Color(0, 0, 0, 0.3)
-
-[node name="Panel" type="Panel" parent="."]
-layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -160.0
-offset_top = -140.0
-offset_right = 160.0
-offset_bottom = 120.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_normal")
-
-[node name="VBox" type="VBoxContainer" parent="Panel"]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 20.0
-offset_top = 20.0
-offset_right = -20.0
-offset_bottom = -20.0
-grow_horizontal = 2
-grow_vertical = 2
+[node name="VBox" type="VBoxContainer" parent="."]
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
 theme_override_constants/separation = 15
 
-[node name="Label" type="Label" parent="Panel/VBox"]
+[node name="ResumeButton" type="Button" parent="VBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 29
-theme_override_colors/font_color = Color(0.9, 0.8, 0.6, 1)
-text = "PAUSED"
-horizontal_alignment = 1
+text = "MENU_RESUME"
 
-[node name="ResumeButton" type="Button" parent="Panel/VBox"]
-custom_minimum_size = Vector2(0, 40)
+[node name="SettingsButton" type="Button" parent="VBox"]
 layout_mode = 2
-text = "RESUME"
+text = "MENU_OPTIONS"
 
-[node name="SettingsButton" type="Button" parent="Panel/VBox"]
-custom_minimum_size = Vector2(0, 40)
+[node name="DisconnectButton" type="Button" parent="VBox"]
 layout_mode = 2
-text = "OPTIONS"
-
-[node name="DisconnectButton" type="Button" parent="Panel/VBox"]
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
-text = "DISCONNECT"
+text = "MENU_DISCONNECT"
 
 [node name="OptionsUI" parent="." instance=ExtResource("OptionsUI_scn")]
 visible = false
 layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -400.0
-offset_top = -300.0
-offset_right = 400.0
-offset_bottom = 300.0
-grow_horizontal = 2
-grow_vertical = 2

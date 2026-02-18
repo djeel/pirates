@@ -5,7 +5,7 @@ const CHUNK_SIZE = 2000.0
 const HEIGHT_SNAP = 0.1
 const SEABED_LEVEL = -5.0
 const PALM_CHUNK_COUNT = 8 # 8x8 grid for culling
-const PHYSICS_RADIUS = 40.0 # Only trees within 40m have collisions
+const PHYSICS_RADIUS = 60.0 # Increased from 40m for better buffer
 
 # Noise Setup
 var noise = FastNoiseLite.new()
@@ -28,6 +28,8 @@ var raft_spawn_pos: Vector3 = Vector3(0, 0, -55)
 @onready var player = get_tree().get_first_node_in_group("player")
 var palm_chunks = []
 var palm_positions = []
+var rock_positions = []
+var bush_positions = []
 var physics_tick = 0.0
 
 # Performance Tuning
@@ -69,8 +71,8 @@ func _update_shadow_lod():
 func _update_proximity_physics():
 	var p_pos = player.global_position
 	for chunk in palm_chunks:
-		# Check if player is near this chunk's MMI (rough bounds check)
-		if chunk.mmi.global_position.distance_to(p_pos) > 400.0:
+		# Use stored chunk center for proximity check (MMI position is often 0,0,0)
+		if chunk.center.distance_to(p_pos) > 400.0:
 			if not chunk.colliders.is_empty():
 				for col in chunk.colliders.values(): col.queue_free()
 				chunk.colliders.clear()
@@ -97,10 +99,15 @@ func _create_simple_collider(pos: Vector3) -> StaticBody3D:
 	var col = CollisionShape3D.new()
 	var shape = CylinderShape3D.new()
 	shape.height = 4.5
-	shape.radius = 0.25
+	shape.radius = 0.5 # Slightly thicker for better detection
 	col.shape = shape
 	col.position.y = 2.25
 	body.add_child(col)
+	
+	# Set collision layer for player interaction (layer 1)
+	body.collision_layer = 1
+	body.collision_mask = 1
+	
 	return body
 
 func _ready():
@@ -551,6 +558,10 @@ func get_height_at(px: float, pz: float) -> float:
 			
 			if h > max_h: max_h = h
 			
+	if max_h <= SEABED_LEVEL:
+		# Variantes de dunes pour le fond de l'océan (Phase 2 Polish)
+		max_h += noise.get_noise_2d(px * 0.1, pz * 0.1) * 3.5
+		
 	return snapped(max_h, HEIGHT_SNAP)
 
 # --- Vegetation & Props ---
@@ -647,6 +658,9 @@ func generate_palm_trees():
 		var grid_pos = chunk_grids[i]
 		if grid_pos.is_empty(): continue
 		
+		var gx = i % PALM_CHUNK_COUNT
+		var gz = int(floor(float(i) / PALM_CHUNK_COUNT))
+		
 		var mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		# Pick a primary variant for this chunk to keep draw calls low
@@ -678,6 +692,7 @@ func generate_palm_trees():
 		palm_chunks.append({
 			"mmi": mmi,
 			"positions": grid_pos,
+			"center": Vector3(gx * grid_size - half + grid_size / 2.0, 0, gz * grid_size - half + grid_size / 2.0),
 			"colliders": {} # Active physics bodies
 		})
 		if i % 4 == 0: await _yield_if_needed()
@@ -798,6 +813,7 @@ func generate_rocks():
 		if count % 300 == 0: await _yield_if_needed()
 	
 	mm.visible_instance_count = count
+	rock_positions = candidates.slice(0, count)
 	print("TerrainGenerator: Batched ", count, " rocks for the archipelago")
 
 func _create_collidable_rock(rng: RandomNumberGenerator) -> StaticBody3D:
@@ -846,8 +862,9 @@ func _create_rock_mesh(p_seed: int) -> ArrayMesh:
 	st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rock_mat = StandardMaterial3D.new()
 	rock_mat.albedo_color = Color(0.4, 0.4, 0.4)
-	rock_mat.roughness = 0.9
-	rock_mat.cull_mode = StandardMaterial3D.CULL_DISABLED # NO transparency
+	rock_mat.roughness = 0.8
+	rock_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	rock_mat.cull_mode = StandardMaterial3D.CULL_DISABLED
 	st_rock.set_material(rock_mat)
 	
 	var st_moss = SurfaceTool.new()
@@ -855,6 +872,7 @@ func _create_rock_mesh(p_seed: int) -> ArrayMesh:
 	var moss_mat = StandardMaterial3D.new()
 	moss_mat.albedo_color = Color(0.2, 0.3, 0.1) # Natural moss
 	moss_mat.roughness = 1.0
+	moss_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	st_moss.set_material(moss_mat)
 	
 	# Base octahedron
@@ -979,6 +997,7 @@ func generate_bushes():
 		if count % 500 == 0: await _yield_if_needed()
 	
 	mm.visible_instance_count = count
+	bush_positions = candidates.slice(0, count)
 	print("TerrainGenerator: Batched ", count, " bushes")
 
 func _create_bush_mesh(p_seed: int) -> ArrayMesh:

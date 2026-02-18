@@ -13,14 +13,42 @@ var mouse_sensitivity: float = DEFAULT_SENS
 var master_volume: float = 0.8
 var music_volume: float = 0.7
 var sfx_volume: float = 0.9
+var fullscreen: bool = false
 
 # Keybinds to manage
 var configurable_actions = [
 	"move_forward", "move_backward", "move_left", "move_right",
-	"jump", "sprint", "crouch", "interact", "weapon_1", "weapon_2"
+	"jump", "sprint", "crouch", "interact", "item_wheel", "weapon_1", "weapon_2"
 ]
 
 const SAVE_PATH = "user://settings.cfg"
+
+# Default Keybinds
+var default_keybinds = {
+	"move_forward": KEY_W,
+	"move_backward": KEY_S,
+	"move_left": KEY_A,
+	"move_right": KEY_D,
+	"jump": KEY_SPACE,
+	"sprint": KEY_SHIFT,
+	"crouch": KEY_CTRL,
+	"interact": KEY_F,
+	"weapon_1": KEY_1,
+	"weapon_2": KEY_2,
+	"inventory": KEY_I,
+	"item_wheel": KEY_TAB
+}
+
+func reset_keybinds():
+	for action in default_keybinds.keys():
+		InputMap.action_erase_events(action)
+		var event = InputEventKey.new()
+		event.physical_keycode = default_keybinds[action]
+		InputMap.action_add_event(action, event)
+	
+	save_settings()
+	emit_signal("keybinds_changed")
+	print("SettingsManager: Controls reset to default.")
 
 func _ready():
 	load_settings()
@@ -52,6 +80,18 @@ func set_volume(bus: String, value: float):
 		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(value))
 	emit_signal("settings_changed")
 
+func set_fullscreen(enabled: bool):
+	if fullscreen == enabled: return
+	fullscreen = enabled
+	_apply_fullscreen()
+	emit_signal("settings_changed")
+
+func _apply_fullscreen():
+	if fullscreen:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+
 func save_settings():
 	var config = ConfigFile.new()
 	config.set_value("gameplay", "fov", fov)
@@ -59,6 +99,7 @@ func save_settings():
 	config.set_value("audio", "master", master_volume)
 	config.set_value("audio", "music", music_volume)
 	config.set_value("audio", "sfx", sfx_volume)
+	config.set_value("display", "fullscreen", fullscreen)
 	
 	for action in configurable_actions:
 		var events = InputMap.action_get_events(action)
@@ -86,6 +127,9 @@ func load_settings():
 	set_volume("Master", master_volume)
 	set_volume("Music", music_volume)
 	set_volume("SFX", sfx_volume)
+	
+	fullscreen = config.get_value("display", "fullscreen", false)
+	_apply_fullscreen()
 	
 	for action in configurable_actions:
 		var bind_str = config.get_value("keybinds", action, "")

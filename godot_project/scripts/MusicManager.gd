@@ -21,11 +21,12 @@ func _ready():
 
 func _create_player(path: String) -> AudioStreamPlayer:
 	var p = AudioStreamPlayer.new()
-	if FileAccess.file_exists(path):
-		p.stream = load(path)
+	var stream = load(path)
+	if stream:
+		p.stream = stream
 	else:
-		# Fallback to existing or empty if missing
-		print("MusicManager: Missing track at ", path)
+		# Important for export: FileAccess might fail, but load() handles remapping
+		print("MusicManager: Failed to load track at ", path)
 	p.bus = "Music"
 	p.volume_db = -80
 	add_child(p)

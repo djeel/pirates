@@ -43,6 +43,8 @@ var last_equipped_item: String = "" # For X toggle
 # 3D held items (children of camera)
 var held_items: Dictionary = {} # name -> Node3D
 var hand_anchor: Node3D
+var item_container: Node3D # New: for reload/swap animations
+var lantern: Node3D # Added back
 var item_sway: float = 0.0
 
 # Map SubViewport
@@ -58,7 +60,17 @@ var map_generating: bool = false
 var map_ready: bool = false
 var is_frozen: bool = false
 var was_in_water: bool = false # Water detection
+var is_moving: bool = false
 var settings_manager: Node = null
+
+# --- PvP / Modular Weapons ---
+var health: float = 100.0
+var weapon_slots: Array[String] = ["pistol", "sniper"] # Defaults
+var active_slot: int = 0 # 0 or 1
+var is_swapping: bool = false
+var weapon_instances: Dictionary = {} # name -> Weapon node
+var weapon_fire_times: Dictionary = {"pistol": 0.0, "sniper": 0.0, "blunderbuss": 0.0} # Added back
+var last_hit_received_time: float = 0.0 # For 2-tap window tracking
 
 func _enter_tree():
 	set_multiplayer_authority(name.to_int())
@@ -85,6 +97,8 @@ func _ready():
 	if item_wheel:
 		item_wheel.item_selected.connect(_on_item_selected)
 	
+	_setup_weapon_instances()
+	
 	# Settings
 	settings_manager = get_node("/root/SettingsManager")
 	if settings_manager:
@@ -107,6 +121,10 @@ func _setup_hand_anchor():
 	hand_anchor.name = "HandAnchor"
 	hand_anchor.position = Vector3(0.35, -0.25, -0.5)
 	camera.add_child(hand_anchor)
+	
+	item_container = Node3D.new()
+	item_container.name = "ItemContainer"
+	hand_anchor.add_child(item_container)
 
 func _create_held_items():
 	# --- SPYGLASS ---
@@ -144,7 +162,7 @@ func _create_held_items():
 	spyglass.visible = false
 	spyglass.position = Vector3(0.0, 0.0, 0.0) # Initial position in hand
 	spyglass.rotation_degrees = Vector3(0, 0, 0) # Initial rotation in hand
-	hand_anchor.add_child(spyglass)
+	item_container.add_child(spyglass)
 	held_items["spyglass"] = spyglass
 	
 	# --- COMPASS ---
@@ -207,11 +225,11 @@ func _create_held_items():
 	compass.position = Vector3(0.0, 0.05, 0.08)
 	compass.scale = Vector3(1.3, 1.3, 1.3)
 	compass.visible = false
-	hand_anchor.add_child(compass)
+	item_container.add_child(compass)
 	held_items["compass"] = compass
 	
 	# --- LANTERN ---
-	var lantern = Node3D.new()
+	lantern = Node3D.new()
 	lantern.name = "Lantern"
 	
 	var handle = CylinderMesh.new()
@@ -279,19 +297,33 @@ func _create_held_items():
 	lantern_light = OmniLight3D.new()
 	lantern_light.light_color = Color(1.0, 0.85, 0.5)
 	lantern_light.light_energy = 0.0
+	lantern.add_child(lantern_light)
+	lantern.visible = false
+	item_container.add_child(lantern)
+	held_items["lantern"] = lantern
+
+func _setup_weapon_instances():
+	# Pistol
+	var p = PistolWeapon.new()
+	p.name = "PistolInstance"
+	item_container.add_child(p)
+	weapon_instances["pistol"] = p
+	
+	# Sniper
+	var s = SniperWeapon.new()
+	s.name = "SniperInstance"
+	item_container.add_child(s)
+	weapon_instances["sniper"] = s
+	
+	# Blunderbuss (Optional)
+	# var b = BlunderbussWeapon.new()
+	# ...
 	lantern_light.omni_range = 15.0
 	lantern_light.omni_attenuation = 1.0 # Softer falloff
 	lantern_light.shadow_enabled = true
 	lantern_light.shadow_blur = 3.0
 	lantern_light.position.y = 0.25 # Raised to reduce ground shadow
 	lantern_light.name = "LanternLight"
-	lantern.add_child(lantern_light)
-	
-	lantern.scale = Vector3(2.0, 2.0, 2.0)
-	lantern.position = Vector3(0.2, 0.05, 0.0) # Shifted right
-	lantern.visible = false
-	hand_anchor.add_child(lantern)
-	held_items["lantern"] = lantern
 	
 	# --- MAP (3D parchment with SubViewport texture) ---
 	_create_map_item()
@@ -344,8 +376,9 @@ func _create_held_items():
 	bucket.scale = Vector3(2.0, 2.0, 2.0)
 	bucket.position = Vector3(0.0, 0.0, 0.05)
 	bucket.visible = false
-	hand_anchor.add_child(bucket)
+	item_container.add_child(bucket)
 	held_items["bucket"] = bucket
+
 
 func _create_map_item():
 	var map_obj = Node3D.new()
@@ -385,7 +418,7 @@ func _create_map_item():
 	map_obj.position = Vector3(-0.2, 0.05, 0.0)
 	map_obj.rotation_degrees = Vector3(-40, 0, 5)
 	map_obj.visible = false
-	hand_anchor.add_child(map_obj)
+	item_container.add_child(map_obj)
 	held_items["map"] = map_obj
 
 func _create_scope_overlay():
@@ -406,8 +439,9 @@ func _create_scope_overlay():
 
 func _update_scope_overlay():
 	if scope_overlay:
-		scope_overlay.visible = (item_raised and equipped_item == "spyglass")
-		if not (item_raised and equipped_item == "spyglass"):
+		var has_scope = (equipped_item == "spyglass" or equipped_item == "sniper")
+		scope_overlay.visible = (item_raised and has_scope)
+		if not (item_raised and has_scope):
 			scope_vignette_inner = 0.0
 
 # --- Map rendering into SubViewport ---
@@ -600,6 +634,17 @@ func _render_map_to_viewport():
 
 # --- Item Selection ---
 
+func refill_ammo():
+	for key in weapon_instances:
+		var w = weapon_instances[key]
+		w.current_ammo = w.stats.max_ammo
+	print("Player: Ammo refilled.")
+
+func heal(amount: float):
+	health = min(100.0, health + amount)
+	emit_signal("health_changed", health)
+	print("Player: Healed to ", health)
+
 func _on_item_selected(item_name: String):
 	if item_name != "" and item_name != equipped_item:
 		last_equipped_item = item_name # Save for X toggle
@@ -608,7 +653,10 @@ func _on_item_selected(item_name: String):
 	equipped_item = item_name
 	
 	if equipped_item != "":
-		held_items[equipped_item].visible = true
+		if held_items.has(equipped_item):
+			held_items[equipped_item].visible = true
+		elif weapon_instances.has(equipped_item):
+			weapon_instances[equipped_item].visible = true
 	
 	# Map: render content when equipping (but don't raise)
 	if item_name == "map":
@@ -629,13 +677,224 @@ func _stow_item():
 
 func _deactivate_current_item():
 	item_raised = false
-	_update_scope_overlay() # Ensure scope overlay is hidden
+	scope_vignette_inner = 0.0 # Instant reset to prevent glitch
+	if scope_overlay:
+		scope_overlay.intensity = 0.0
+		scope_overlay.visible = false
+	
 	for key in held_items:
 		held_items[key].visible = false
 	if held_items.has("lantern"):
 		var flame = held_items["lantern"].get_node_or_null("Flame")
 		if flame:
 			flame.visible = lantern_on
+
+# --- Weapon Logic ---
+
+func _select_weapon_slot(slot_idx: int):
+	if is_swapping or active_slot == slot_idx: return
+	
+	# Cancel current weapon reload if any
+	var current_w = weapon_instances.get(weapon_slots[active_slot])
+	if current_w: current_w.cancel_reload()
+	
+	is_swapping = true
+	
+	# Raise animation: drop weapon first
+	var raise_tween = create_tween()
+	raise_tween.tween_property(item_container, "position:y", -1.0, 0.1)
+	raise_tween.parallel().tween_property(item_container, "rotation_degrees:x", 0.0, 0.1)
+	
+	_deactivate_current_item()
+	
+	# 0.3s swap time
+	await get_tree().create_timer(WeaponStats.SWAP_TIME).timeout
+	
+	active_slot = slot_idx
+	var w_name = weapon_slots[active_slot]
+	_on_item_selected(w_name)
+	
+	# Raise it back up
+	raise_tween = create_tween()
+	raise_tween.tween_property(item_container, "position:y", 0.0, 0.15).set_ease(Tween.EASE_OUT)
+	
+	is_swapping = false
+	print("Swapped to ", w_name)
+	
+	# Auto-reload if persistent state was empty
+	var new_w = weapon_instances.get(w_name)
+	if new_w and new_w.current_ammo == 0:
+		item_raised = false
+		new_w.start_reload()
+
+func _try_fire_weapon():
+	if is_swapping: return
+	if Input.is_action_pressed("sprint") and velocity.length() > 0.1: return
+	
+	var w_name = weapon_slots[active_slot]
+	var w_instance: Weapon = weapon_instances.get(w_name)
+	if not w_instance: return
+	
+	if w_instance.is_reloading: return
+	
+	# Fire rate check (local to player or weapon? player for now)
+	var now = Time.get_ticks_msec() / 1000.0
+	if now - weapon_fire_times.get(w_name, 0.0) < w_instance.stats.fire_delay: return
+	
+	if w_instance.current_ammo <= 0:
+		item_raised = false
+		w_instance.start_reload()
+		return
+	
+	# FIRE!
+	if w_instance.try_fire():
+		weapon_fire_times[w_name] = now
+		_perform_raycast_shot(w_name, w_instance.stats)
+		
+		# Auto-reload after shot (SoT style)
+		item_raised = false
+		w_instance.start_reload()
+
+func _perform_raycast_shot(w_name: String, stats: Dictionary):
+	# Center of screen
+	var center = get_viewport().get_visible_rect().size / 2
+	
+	var from = camera.project_ray_origin(center)
+	var base_dir = camera.project_ray_normal(center)
+	var to = from + base_dir * stats.ray_dist
+	
+	# Sniper Hipfire Inaccuracy
+	if w_name == "sniper" and not item_raised:
+		var s = stats.hipfire_spread
+		var spread_vec = Vector3(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
+		to = from + (base_dir + spread_vec).normalized() * stats.ray_dist
+	
+	if w_name == "blunderbuss":
+		for i in range(stats.pellets):
+			var spread_vec = Vector3(
+				randf_range(-stats.spread, stats.spread),
+				randf_range(-stats.spread, stats.spread),
+				randf_range(-stats.spread, stats.spread)
+			)
+			var to_spread = from + (camera.project_ray_normal(center) + spread_vec).normalized() * stats.ray_dist
+			_cast_single_bullet(from, to_spread, stats.damage)
+	else:
+		_cast_single_bullet(from, to, stats.damage)
+
+func _cast_single_bullet(from: Vector3, to: Vector3, damage: float):
+	var space_state = get_world_3d().direct_space_state
+	var query = PhysicsRayQueryParameters3D.create(from, to)
+	query.exclude = [self]
+	var result = space_state.intersect_ray(query)
+	
+	if result:
+		# Visual feedback: Bullet Tracer
+		_spawn_bullet_tracer(from, result.position)
+		# Hit debug
+		_spawn_hit_debug(result.position)
+		
+		if result.collider is CharacterBody3D:
+			emit_signal("hit_registered")
+			if result.collider.has_method("take_damage"):
+				result.collider.take_damage.rpc(damage, multiplayer.get_unique_id())
+	else:
+		# Tracer to max distance if we hit nothing
+		_spawn_bullet_tracer(from, to)
+
+func _spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3):
+	var mesh_inst = MeshInstance3D.new()
+	var cap = CylinderMesh.new()
+	cap.top_radius = 0.015
+	cap.bottom_radius = 0.015
+	cap.height = 1.0 # Will be scaled
+	mesh_inst.mesh = cap
+	
+	var mat = StandardMaterial3D.new()
+	mat.albedo_color = Color(1, 1, 1, 0.8)
+	mat.emission_enabled = true
+	mat.emission = Color(1, 1, 1)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh_inst.material_override = mat
+	
+	get_tree().root.add_child(mesh_inst)
+	
+	# Orient towards hit point
+	mesh_inst.look_at_from_position(start_pos, end_pos)
+	mesh_inst.rotate_object_local(Vector3.RIGHT, PI / 2)
+	
+	var dist = start_pos.distance_to(end_pos)
+	
+	# Animation: Slide from start to end
+	var tween = create_tween()
+	# Size is scaled to 0.5m tracer
+	mesh_inst.scale.y = 0.5
+	# Move the tracer forward
+	tween.tween_property(mesh_inst, "global_position", end_pos, clamp(dist / 500.0, 0.05, 0.3)).from(start_pos)
+	tween.tween_callback(mesh_inst.queue_free)
+
+func _spawn_hit_debug(pos: Vector3):
+	var mesh = MeshInstance3D.new()
+	var sm = SphereMesh.new()
+	sm.radius = 0.05
+	sm.height = 0.1
+	mesh.mesh = sm
+	var mat = StandardMaterial3D.new()
+	mat.albedo_color = Color(1, 0, 0)
+	mat.emission_enabled = true
+	mat.emission = Color(1, 0.2, 0)
+	mesh.material_override = mat
+	get_tree().root.add_child(mesh)
+	mesh.global_position = pos
+	
+	# Auto cleanup
+	get_tree().create_timer(1.0).timeout.connect(mesh.queue_free)
+
+func get_reload_progress() -> float:
+	var w = weapon_instances.get(weapon_slots[active_slot])
+	if w: return w.get_reload_progress()
+	return 0.0
+
+@rpc("any_peer", "call_local", "reliable")
+func take_damage(amount: float, _attacker_id: int):
+	if not is_multiplayer_authority(): return
+	
+	var now = Time.get_ticks_msec() / 1000.0
+	
+	# 2-tap logic: if hit twice within 0.25s, apply slight bonus or ensure death?
+	# User: "Le 2-tap est possible uniquement si les deux tirs atteignent le torse ou la tête dans un intervalle de ≤ 0,25 s entre les impacts."
+	# If we assume 100 HP is the threshold, the damage already totals > 100 for Sniper+Pistol (70+50=120).
+	# The 0.25s window might be a requirement to actually kill? 
+	# Meaning, if > 0.25s, maybe they survive with 1 HP? No, that's weird.
+	# Usually "2-tap" means a combo that kills quickly.
+	
+	# 2-tap logic: if hit twice within 0.25s, ensure kill (e.g. total 120 dmg)
+	health -= amount
+	
+	if now - last_hit_received_time <= WeaponStats.COMBO_WINDOW:
+		# Double hit detected. If total damage from last hit + this hit > 100, they die.
+		# Or just double the damage for the second hit in the window?
+		# Let's say if hit within 0.25s, damage is increased by 20%.
+		health -= amount * 0.2
+	
+	last_hit_received_time = now
+	
+	# Notify HUD (will be implemented next)
+	emit_signal("health_changed", health)
+	
+	if health <= 0:
+		_on_death()
+
+func _on_death():
+	print("Player died!")
+	health = 100
+	global_position = Vector3(0, 5, 0) # Spawn at origin or raft
+	# Reset ammo
+	for key in weapon_instances:
+		var w = weapon_instances[key]
+		w.current_ammo = w.stats.max_ammo
+
+signal health_changed(new_health: float)
+signal hit_registered()
 
 # --- Input ---
 
@@ -645,6 +904,10 @@ func _unhandled_input(event):
 	var item_wheel = get_node_or_null("/root/Main/ItemWheel")
 	if item_wheel and item_wheel.is_open:
 		return
+	
+	# Weapon Swapping (1 and 2)
+	if event.is_action_pressed("weapon_1"): _select_weapon_slot(0)
+	if event.is_action_pressed("weapon_2"): _select_weapon_slot(1)
 	
 	if event.is_action_pressed("ui_cancel"):
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -660,6 +923,10 @@ func _unhandled_input(event):
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 				return
 			# Left click PRESS
+			var eq = equipped_item.to_lower()
+			if eq in ["pistol", "sniper", "blunderbuss"]:
+				_try_fire_weapon()
+				return
 			if equipped_item == "lantern":
 				_toggle_lantern_light()
 				return
@@ -680,20 +947,27 @@ func _unhandled_input(event):
 				return
 		else:
 			# Left click RELEASE
-			if equipped_item in ["map", "spyglass", "compass"]:
+			var eq = equipped_item.to_lower()
+			if eq in ["map", "spyglass", "compass"]:
 				item_raised = false
-				if equipped_item == "spyglass":
+				if eq == "spyglass":
 					_update_scope_overlay()
 				return
 	
-	# Right click: hold to raise lantern
+	# Right click: hold to raise lantern or aim weapon
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed:
-			if equipped_item == "lantern":
+			var active_w = weapon_instances.get(weapon_slots[active_slot])
+			if active_w and active_w.is_reloading: return # Cannot aim while reloading
+			if equipped_item in ["lantern", "pistol", "sniper", "blunderbuss"]:
 				item_raised = true
+				if equipped_item == "sniper":
+					_update_scope_overlay()
 		else:
-			if equipped_item == "lantern":
+			if equipped_item in ["lantern", "pistol", "sniper", "blunderbuss"]:
 				item_raised = false
+				if equipped_item == "sniper":
+					_update_scope_overlay()
 	
 	if event is InputEventMouseMotion:
 		if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED: return
@@ -736,13 +1010,27 @@ var original_parent: Node = null
 
 func try_interact() -> void:
 	if not is_multiplayer_authority(): return
+
+	var from = camera.global_position
+	var to = from + camera.project_ray_normal(get_viewport().get_visible_rect().size / 2) * 4.0
 	
+	var space_state = get_world_3d().direct_space_state
+	var query = PhysicsRayQueryParameters3D.create(from, to)
+	query.collide_with_areas = true
+	var result = space_state.intersect_ray(query)
+	
+	if result:
+		var target = result.collider
+		if target.has_method("interact"):
+			target.interact(self)
+			return
+	
+	# Fallback for legacy raft interaction if raycast missed but close
 	var raft = get_node_or_null("/root/Main/Raft")
-	if not raft: return
-	var dist: float = global_position.distance_to(raft.global_position)
-	if dist > 6.0: return
-	
-	rpc_id(1, "request_interact_raft")
+	if raft:
+		var dist: float = global_position.distance_to(raft.global_position)
+		if dist < 6.0:
+			rpc_id(1, "request_interact_raft")
 
 @rpc("any_peer", "call_local", "reliable")
 func request_interact_raft():
@@ -796,7 +1084,7 @@ func _physics_process(delta):
 		return
 
 	var speed = WALK_SPEED
-	var is_moving = false
+	is_moving = false
 	
 	# Water splash detection
 	var in_water = global_position.y < -0.1
@@ -834,6 +1122,12 @@ func _physics_process(delta):
 	else:
 		if Input.is_action_just_pressed("jump"):
 			velocity.y = JUMP_VELOCITY
+
+	# Sprint cancel reload
+	var w = weapon_instances.get(weapon_slots[active_slot])
+	if w and w.is_reloading and Input.is_action_pressed("sprint") and is_moving:
+		w.cancel_reload()
+		print("Reload canceled by sprint")
 
 	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_backward")
 	var move_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
@@ -874,37 +1168,73 @@ func _update_item_visuals(delta):
 	for key in held_items:
 		held_items[key].visible = (equipped_item == key)
 	
+	for key in weapon_instances:
+		weapon_instances[key].visible = (equipped_item == key)
+	
 	if not is_multiplayer_authority(): return
 	
 	# FOV
 	var target_fov = current_base_fov
 	if (item_raised and equipped_item == "spyglass"):
 		target_fov = SPYGLASS_FOV
+	elif (item_raised and equipped_item == "sniper"):
+		target_fov = 40.0 # Sniper zoom (wider than spyglass)
 	elif Input.is_action_pressed("sprint") and not Input.is_action_pressed("crouch"):
 		target_fov = current_sprint_fov
 	
 	camera.fov = lerp(camera.fov, target_fov, delta * 8.0)
+	
+	# Sprint Hide Animation
+	var sprint_offset = 0.0
+	if Input.is_action_pressed("sprint") and velocity.length() > 0.1 and is_on_floor():
+		sprint_offset = -1.0 # Lower weapon completely
 	
 	# Hand sway
 	if equipped_item != "":
 		item_sway += delta * velocity.length() * 0.8
 		var sway_x = sin(item_sway * 1.5) * 0.003
 		var sway_y = sin(item_sway * 3.0) * 0.002
+		# Apply sway to base position
 		hand_anchor.position.x = 0.35 + sway_x
-		hand_anchor.position.y = -0.25 + sway_y
+		hand_anchor.position.y = -0.25 + sway_y + sprint_offset
+		hand_anchor.position.z = -0.5
 	
-	# Spyglass raise to eye
+	# Spyglass / Sniper raise to eye
 	if equipped_item == "spyglass":
-		var spy = held_items["spyglass"]
-		# Hide 3D model when scope is active (so tube doesn't block view)
-		spy.visible = not item_raised
+		var node = held_items.get(equipped_item)
+		if node:
+			node.visible = not item_raised
+	elif equipped_item == "sniper":
+		var node = weapon_instances.get(equipped_item)
+		if node:
+			node.visible = not item_raised
+		
 		# Animate scope overlay
 		if item_raised:
-			scope_vignette_inner = lerp(scope_vignette_inner, 1.0, delta * 6.0)
+			scope_vignette_inner = lerp(scope_vignette_inner, 1.0, delta * 8.0)
 		else:
-			scope_vignette_inner = lerp(scope_vignette_inner, 0.0, delta * 8.0)
+			scope_vignette_inner = lerp(scope_vignette_inner, 0.0, delta * 12.0)
+		
 		if scope_overlay:
 			scope_overlay.intensity = scope_vignette_inner
+			scope_overlay.visible = scope_vignette_inner > 0.01
+	
+	# Generic Weapon ADS animation (Pistol / Blunder / Sniper)
+	var eq = equipped_item.to_lower()
+	if item_raised and (eq == "pistol" or eq == "blunderbuss"):
+		var w_node = weapon_instances.get(eq)
+		if w_node:
+			var ads_pos = Vector3(-0.35, 0.1, 0.1)
+			w_node.position = w_node.position.lerp(ads_pos, delta * 12.0)
+	elif item_raised and eq == "sniper":
+		# Sniper doesn't need ADS model lerp because we hide the node and show overlay
+		# But we ensure it's at zero for when we exit ADS
+		var w_node = weapon_instances.get(eq)
+		if w_node: w_node.position = Vector3.ZERO
+	elif not item_raised and (eq == "pistol" or eq == "blunderbuss" or eq == "sniper"):
+		var w_node = weapon_instances.get(eq)
+		if w_node and not w_node.is_reloading:
+			w_node.position = w_node.position.lerp(Vector3.ZERO, delta * 12.0)
 	
 	# Compass raise/lower + needle
 	if equipped_item == "compass":

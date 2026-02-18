@@ -39,11 +39,11 @@ func _draw():
 	draw_arc(Vector2(cx, cy), radius, 0, TAU, segments, Color(0.15, 0.12, 0.1, 0.9 * intensity), 3.0)
 	draw_arc(Vector2(cx, cy), radius - 2, 0, TAU, segments, Color(0.3, 0.25, 0.18, 0.5 * intensity), 1.0)
 
-	# Cross-hair lines (very subtle)
-	var ch_len = radius * 0.12
-	var ch_color = Color(0.2, 0.18, 0.15, 0.3 * intensity)
-	draw_line(Vector2(cx - ch_len, cy), Vector2(cx + ch_len, cy), ch_color, 1.0)
-	draw_line(Vector2(cx, cy - ch_len), Vector2(cx, cy + ch_len), ch_color, 1.0)
+	# Cross-hair lines (subtle)
+	var ch_len = radius * 0.15
+	var ch_color = Color(0.1, 0.08, 0.05, 0.4 * intensity)
+	draw_line(Vector2(cx - ch_len, cy), Vector2(cx + ch_len, cy), ch_color, 1.5)
+	draw_line(Vector2(cx, cy - ch_len), Vector2(cx, cy + ch_len), ch_color, 1.5)
 
 func _process(_delta):
 	if visible:

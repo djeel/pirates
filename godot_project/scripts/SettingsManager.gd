@@ -17,7 +17,7 @@ var sfx_volume: float = 0.9
 # Keybinds to manage
 var configurable_actions = [
 	"move_forward", "move_backward", "move_left", "move_right",
-	"jump", "sprint", "crouch", "interact"
+	"jump", "sprint", "crouch", "interact", "weapon_1", "weapon_2"
 ]
 
 const SAVE_PATH = "user://settings.cfg"
@@ -63,8 +63,11 @@ func save_settings():
 	for action in configurable_actions:
 		var events = InputMap.action_get_events(action)
 		if events.size() > 0:
-			var key_str = OS.get_keycode_string(events[0].physical_keycode)
-			config.set_value("keybinds", action, key_str)
+			var event = events[0]
+			if event is InputEventKey:
+				config.set_value("keybinds", action, "Key:" + OS.get_keycode_string(event.physical_keycode))
+			elif event is InputEventMouseButton:
+				config.set_value("keybinds", action, "Mouse:" + str(event.button_index))
 			
 	config.save(SAVE_PATH)
 
@@ -85,11 +88,26 @@ func load_settings():
 	set_volume("SFX", sfx_volume)
 	
 	for action in configurable_actions:
-		var key_str = config.get_value("keybinds", action, "")
-		if key_str != "":
-			var keycode = OS.find_keycode_from_string(key_str)
+		var bind_str = config.get_value("keybinds", action, "")
+		if bind_str == "": continue
+		
+		InputMap.action_erase_events(action)
+		if bind_str.begins_with("Key:"):
+			var key_name = bind_str.trim_prefix("Key:")
+			var keycode = OS.find_keycode_from_string(key_name)
 			if keycode != 0:
-				InputMap.action_erase_events(action)
+				var event = InputEventKey.new()
+				event.physical_keycode = keycode
+				InputMap.action_add_event(action, event)
+		elif bind_str.begins_with("Mouse:"):
+			var button_idx = bind_str.trim_prefix("Mouse:").to_int()
+			var event = InputEventMouseButton.new()
+			event.button_index = button_idx
+			InputMap.action_add_event(action, event)
+		# Backward compatibility for old format (just the key name)
+		else:
+			var keycode = OS.find_keycode_from_string(bind_str)
+			if keycode != 0:
 				var event = InputEventKey.new()
 				event.physical_keycode = keycode
 				InputMap.action_add_event(action, event)

@@ -2,3 +2,7 @@ node_modules/
 dist/
 exports/
 godot_project/.godot/
+godot_project/exports/
+*.pck
+*.exe
+*.x86_64

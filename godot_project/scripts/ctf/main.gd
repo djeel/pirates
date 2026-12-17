@@ -66,9 +66,11 @@ func _ready() -> void:
 	_build_ocean()
 	_build_islands()
 	_build_bases()
+	_build_navigation()
 	for team in 2:
 		for i in 3:
 			_spawn_ship(team, team == 0 and i == 0)
+	_report_mesh_counts()
 	_build_hud()
 	_setup_audio()
 	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
@@ -123,102 +125,740 @@ func _build_ocean() -> void:
 	mi.mesh = plane
 	add_child(mi)
 
-func _island(pos: Vector2, r: float, h: float, palms: int) -> void:
+# ---------------------------------------------------------------------------
+# Passe 3 : iles, vegetation, forts, reperes de navigation.
+# Principe performance : la geometrie statique est fusionnee par materiau
+# dans des ArrayMesh construits en code (SurfaceTool). Une ile tient en
+# 2 MeshInstance (terrain + vegetation/rochers), un fort en une dizaine,
+# malgre des centaines de palmiers, touffes et merlons. Aucun asset binaire.
+# Collision gameplay inchangee : les iles restent des obstacles circulaires
+# (pos, r) dans le tableau islands, les bases restent aux memes positions.
+# ---------------------------------------------------------------------------
+
+var _world_cache := {}
+
+func _world_mats() -> Dictionary:
+	if _world_cache.has("mats"):
+		return _world_cache["mats"]
+	var terrain_m := ShaderMaterial.new()
+	terrain_m.shader = load("res://shaders/terrain.gdshader")
+	var stone_m := ShaderMaterial.new()
+	stone_m.shader = load("res://shaders/stone.gdshader")
+	var wood_m := ShaderMaterial.new()
+	wood_m.shader = load("res://shaders/wood.gdshader")
+	wood_m.set_shader_parameter("base_color", Color(0.44, 0.31, 0.19))
+	wood_m.set_shader_parameter("dark_color", Color(0.26, 0.17, 0.10))
+	wood_m.set_shader_parameter("plank_scale", Vector2(1.4, 2.0))
+	var veg_m := StandardMaterial3D.new()
+	veg_m.vertex_color_use_as_albedo = true
+	veg_m.roughness = 0.92
+	veg_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var emissive_m := StandardMaterial3D.new()
+	emissive_m.albedo_color = Color(1.0, 0.76, 0.36)
+	emissive_m.emission_enabled = true
+	emissive_m.emission = Color(1.0, 0.64, 0.24)
+	emissive_m.emission_energy_multiplier = 2.6
+	emissive_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var foam_m := StandardMaterial3D.new()
+	foam_m.albedo_color = Color(0.93, 0.98, 0.97, 0.50)
+	foam_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	foam_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	foam_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mats := {
+		"terrain": terrain_m, "stone": stone_m, "wood": wood_m,
+		"veg": veg_m, "emissive": emissive_m, "foam": foam_m,
+		"dark": mat(Color(0.11, 0.11, 0.13), 0.45, 0.6),
+		"white": mat(Color(0.93, 0.90, 0.83), 0.85),
+		"gold": mat(Color(0.85, 0.62, 0.20), 0.35, 0.8),
+	}
+	for key in ["dark", "white", "gold"]:
+		(mats[key] as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+	_world_cache["mats"] = mats
+	return mats
+
+func _team_mats(team: int) -> Dictionary:
+	var mats := _world_mats().duplicate()
+	var team_m := mat(TEAM_COLORS[team], 0.7)
+	team_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var team_dark_m := mat(TEAM_COLORS[team].darkened(0.38), 0.8)
+	team_dark_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mats["team"] = team_m
+	mats["team_dark"] = team_dark_m
+	return mats
+
+# --- Constructeur de geometrie fusionnee, un SurfaceTool par materiau ---
+
+func _bld_new() -> Dictionary:
+	return {}
+
+func _bst(b: Dictionary, key: String) -> Array:
+	if not b.has(key):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		b[key] = [st, 0]
+	return b[key]
+
+func _btri(b: Dictionary, key: String, a: Vector3, bv: Vector3, c: Vector3, col: Color, uva := Vector2.ZERO, uvb := Vector2.ZERO, uvc := Vector2.ZERO, n_override := Vector3.ZERO) -> void:
+	var entry := _bst(b, key)
+	var st: SurfaceTool = entry[0]
+	var n := n_override
+	if n == Vector3.ZERO:
+		n = (bv - a).cross(c - a)
+		n = n.normalized() if n.length() > 0.0001 else Vector3.UP
+	for pair in [[a, uva], [bv, uvb], [c, uvc]]:
+		st.set_normal(n)
+		st.set_color(col)
+		st.set_uv(pair[1])
+		st.add_vertex(pair[0])
+	entry[1] += 1
+
+func _bquad(b: Dictionary, key: String, a: Vector3, bv: Vector3, c: Vector3, d: Vector3, col: Color, uv_scale := 0.45) -> void:
+	var w := a.distance_to(bv) * uv_scale
+	var h := bv.distance_to(c) * uv_scale
+	_btri(b, key, a, bv, c, col, Vector2.ZERO, Vector2(w, 0), Vector2(w, h))
+	_btri(b, key, a, c, d, col, Vector2.ZERO, Vector2(w, h), Vector2(0, h))
+
+func _bld_finish(b: Dictionary, parent: Node3D, mats: Dictionary) -> int:
+	var made := 0
+	for key in b:
+		var entry: Array = b[key]
+		if int(entry[1]) == 0:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = (entry[0] as SurfaceTool).commit()
+		mi.material_override = mats[key]
+		parent.add_child(mi)
+		made += 1
+	return made
+
+func _add_box(b: Dictionary, key: String, center: Vector3, size: Vector3, col: Color, rot := Vector3.ZERO) -> void:
+	var basis := Basis.from_euler(rot)
+	var h := size * 0.5
+	var faces := [
+		[Vector3.RIGHT, Vector3(0, 0, -1), Vector3.UP, h.x, h.z, h.y],
+		[-Vector3.RIGHT, Vector3(0, 0, 1), Vector3.UP, h.x, h.z, h.y],
+		[Vector3.UP, Vector3.RIGHT, Vector3(0, 0, -1), h.y, h.x, h.z],
+		[-Vector3.UP, Vector3.RIGHT, Vector3(0, 0, 1), h.y, h.x, h.z],
+		[Vector3(0, 0, 1), Vector3.RIGHT, Vector3.UP, h.z, h.x, h.y],
+		[Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3.UP, h.z, h.x, h.y],
+	]
+	for f in faces:
+		var n: Vector3 = f[0]
+		var t1: Vector3 = f[1]
+		var t2: Vector3 = f[2]
+		var fc: Vector3 = n * float(f[3])
+		var s1: float = f[4]
+		var s2: float = f[5]
+		var pts: Array = []
+		for sgn in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]:
+			pts.append(center + basis * (fc + t1 * (s1 * sgn[0]) + t2 * (s2 * sgn[1])))
+		_bquad(b, key, pts[0], pts[1], pts[2], pts[3], col)
+
+func _add_cyl(b: Dictionary, key: String, center: Vector3, r_top: float, r_bot: float, height: float, col: Color, seg := 12, rot := Vector3.ZERO, caps := true) -> void:
+	var basis := Basis.from_euler(rot)
+	var top_pts: Array = []
+	var bot_pts: Array = []
+	for i in seg + 1:
+		var a := TAU * float(i) / float(seg)
+		var dir := Vector3(cos(a), 0, sin(a))
+		top_pts.append(center + basis * (dir * r_top + Vector3(0, height * 0.5, 0)))
+		bot_pts.append(center + basis * (dir * r_bot - Vector3(0, height * 0.5, 0)))
+	for i in seg:
+		_bquad(b, key, bot_pts[i], top_pts[i], top_pts[i + 1], bot_pts[i + 1], col)
+	if caps:
+		var top_c := center + basis * Vector3(0, height * 0.5, 0)
+		var bot_c := center - basis * Vector3(0, height * 0.5, 0)
+		for i in seg:
+			_btri(b, key, top_c, top_pts[i + 1], top_pts[i], col)
+			_btri(b, key, bot_c, bot_pts[i], bot_pts[i + 1], col)
+
+func _add_sphere(b: Dictionary, key: String, center: Vector3, radii: Vector3, col: Color, seg := 8, rings := 5, jitter := 0.0, jrng: RandomNumberGenerator = null, yaw := 0.0) -> void:
+	var basis := Basis.from_euler(Vector3(0, yaw, 0))
+	var grid: Array = []
+	for ri in rings + 1:
+		var phi := PI * float(ri) / float(rings)
+		var row: Array = []
+		for si in seg + 1:
+			var theta := TAU * float(si % seg) / float(seg)
+			var dir := Vector3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta))
+			var jf := 1.0
+			if jitter > 0.0 and jrng != null and ri > 0 and ri < rings:
+				jf = 1.0 + jrng.randf_range(-jitter, jitter)
+			row.append(center + basis * (dir * radii * jf))
+		grid.append(row)
+	for ri in rings:
+		for si in seg:
+			var shade := 0.92 + 0.08 * float(ri) / float(maxi(1, rings))
+			_bquad(b, key, grid[ri + 1][si], grid[ri][si], grid[ri][si + 1], grid[ri + 1][si + 1], col * shade)
+
+func _add_tube(b: Dictionary, key: String, a: Vector3, bv: Vector3, r1: float, r2: float, col: Color, seg := 7) -> void:
+	var dir := (bv - a).normalized()
+	var side1 := dir.cross(Vector3.UP)
+	if side1.length() < 0.1:
+		side1 = dir.cross(Vector3.RIGHT)
+	side1 = side1.normalized()
+	var side2 := dir.cross(side1).normalized()
+	var ring_a: Array = []
+	var ring_b: Array = []
+	for i in seg + 1:
+		var t := TAU * float(i % seg) / float(seg)
+		var off := side1 * cos(t) + side2 * sin(t)
+		ring_a.append(a + off * r1)
+		ring_b.append(bv + off * r2)
+	for i in seg:
+		_bquad(b, key, ring_a[i], ring_b[i], ring_b[i + 1], ring_a[i + 1], col)
+
+func _add_prism(b: Dictionary, key: String, center: Vector3, size: Vector3, col: Color, yaw := 0.0) -> void:
+	# Toit a deux pans, faitage le long de x local.
+	var basis := Basis.from_euler(Vector3(0, yaw, 0))
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var p := func(v: Vector3) -> Vector3: return center + basis * v
+	_bquad(b, key, p.call(Vector3(-hx, -hy, hz)), p.call(Vector3(hx, -hy, hz)), p.call(Vector3(hx, hy, 0)), p.call(Vector3(-hx, hy, 0)), col)
+	_bquad(b, key, p.call(Vector3(hx, -hy, -hz)), p.call(Vector3(-hx, -hy, -hz)), p.call(Vector3(-hx, hy, 0)), p.call(Vector3(hx, hy, 0)), col)
+	_btri(b, key, p.call(Vector3(hx, -hy, hz)), p.call(Vector3(hx, -hy, -hz)), p.call(Vector3(hx, hy, 0)), col)
+	_btri(b, key, p.call(Vector3(-hx, -hy, -hz)), p.call(Vector3(-hx, -hy, hz)), p.call(Vector3(-hx, hy, 0)), col)
+
+func _hash2(a: float, bv: float) -> float:
+	var s := sin(a * 127.1 + bv * 311.7) * 43758.5453
+	return s - floor(s)
+
+# --- Iles : relief multi-collines, plage en pente douce sous l'eau ---
+
+func _island_cfg(pos: Vector2, r: float, h: float, flat_r: float) -> Dictionary:
+	var lrng := RandomNumberGenerator.new()
+	lrng.seed = 20261217 + int((pos.x + 600.0) * 31.0 + (pos.y + 600.0) * 17.0)
+	var hills: Array = []
+	var hill_count := 4 if r >= 26.0 else 3
+	for i in hill_count:
+		var a := lrng.randf() * TAU
+		var d := r * lrng.randf_range(0.08, 0.48)
+		hills.append([
+			Vector2(cos(a), sin(a)) * d,
+			r * lrng.randf_range(0.30, 0.55),
+			h * lrng.randf_range(0.16, 0.36),
+		])
+	var path_dir := -pos.normalized() if pos.length() > 1.0 else Vector2(1, 0)
+	return {
+		"pos": pos, "r": r, "h": h, "flat_r": flat_r, "hills": hills,
+		"path_dir": path_dir, "path_phase": lrng.randf() * TAU,
+		"seed": lrng.seed,
+	}
+
+func _island_height(cfg: Dictionary, p: Vector2) -> float:
+	var r: float = cfg.r
+	var h: float = cfg.h
+	var d := p.length() / r
+	var profile := pow(0.5 + 0.5 * cos(PI * minf(d / 1.18, 1.0)), 1.02)
+	var y := h * 0.82 * profile
+	var edge_fade := clampf((1.0 - d) / 0.45, 0.0, 1.0)
+	for hill in cfg.hills:
+		var off: Vector2 = hill[0]
+		var rad: float = hill[1]
+		var dist2 := p.distance_squared_to(off)
+		y += float(hill[2]) * exp(-dist2 / (rad * rad)) * edge_fade
+	# Plage : pente douce qui continue sous l'eau jusqu'au fond sableux.
+	y -= 3.4 * smoothstep(0.96, 1.38, d)
+	var flat_r: float = cfg.flat_r
+	if flat_r > 0.0:
+		var w := 1.0 - smoothstep(flat_r, flat_r * 1.75, p.length())
+		y = lerpf(y, h * 0.60, w)
+	return y
+
+func _island_slope(cfg: Dictionary, p: Vector2) -> float:
+	var e := 1.6
+	var dx := _island_height(cfg, p + Vector2(e, 0)) - _island_height(cfg, p - Vector2(e, 0))
+	var dz := _island_height(cfg, p + Vector2(0, e)) - _island_height(cfg, p - Vector2(0, e))
+	return Vector2(dx, dz).length() / (2.0 * e)
+
+func _path_mask(cfg: Dictionary, p: Vector2) -> float:
+	var dir: Vector2 = cfg.path_dir
+	var r: float = cfg.r
+	var s := p.dot(dir)
+	if s < -2.0 or s > r * 1.02:
+		return 0.0
+	var perp := p.dot(Vector2(-dir.y, dir.x)) - sin(s * 0.07 + float(cfg.path_phase)) * 2.2 * clampf(s / r, 0.0, 1.0)
+	var width := 2.7
+	return (1.0 - smoothstep(width * 0.5, width, absf(perp))) * smoothstep(-2.0, 3.0, s)
+
+func _island_terrain_mesh(cfg: Dictionary) -> ArrayMesh:
+	var r: float = cfg.r
+	var sectors := 40 if r >= 26.0 else 32
+	var ring_t := [0.0, 0.12, 0.24, 0.36, 0.48, 0.60, 0.70, 0.78, 0.85, 0.91, 0.96, 1.0, 1.06, 1.14, 1.24, 1.38]
+	var clear_r: float = cfg.flat_r if float(cfg.flat_r) > 0.0 else r * 0.30
+	var grid: Array = []
+	for t in ring_t:
+		var row: Array = []
+		for si in sectors + 1:
+			var a := TAU * float(si % sectors) / float(sectors)
+			var p := Vector2(cos(a), sin(a)) * (r * float(t))
+			var y := _island_height(cfg, p)
+			var e := 1.4
+			var dhdx := (_island_height(cfg, p + Vector2(e, 0)) - _island_height(cfg, p - Vector2(e, 0))) / (2.0 * e)
+			var dhdz := (_island_height(cfg, p + Vector2(0, e)) - _island_height(cfg, p - Vector2(0, e))) / (2.0 * e)
+			var n := Vector3(-dhdx, 1.0, -dhdz).normalized()
+			var col := Color(
+				_path_mask(cfg, p),
+				1.0 - smoothstep(clear_r * 0.65, clear_r, p.length()),
+				_hash2(p.x * 0.35 + float(cfg.seed % 97), p.y * 0.35))
+			row.append([Vector3(p.x, y, p.y), n, col, p / r * 0.5 + Vector2(0.5, 0.5)])
+		grid.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ri in ring_t.size() - 1:
+		for si in sectors:
+			var quad := [grid[ri][si], grid[ri][si + 1], grid[ri + 1][si + 1], grid[ri + 1][si]]
+			for idx in [0, 1, 2, 0, 2, 3]:
+				var v: Array = quad[idx]
+				st.set_normal(v[1])
+				st.set_color(v[2])
+				st.set_uv(v[3])
+				st.add_vertex(v[0])
+	return st.commit()
+
+func _palm_into(b: Dictionary, base: Vector3, lrng: RandomNumberGenerator, scale_f := 1.0) -> void:
+	# Palmier ameliore, fusionne dans le builder de l'ile : tronc courbe en
+	# segments, anneaux, noix de coco, 9 palmes arquees en V avec degrade.
+	var lean_a := lrng.randf() * TAU
+	var lean := Vector3(cos(lean_a), 0, sin(lean_a)) * lrng.randf_range(0.10, 0.30)
+	var height := lrng.randf_range(6.2, 8.6) * scale_f
+	var trunk_col := Color(0.42, 0.30, 0.19).lerp(Color(0.55, 0.42, 0.27), lrng.randf())
+	var prev := base - Vector3(0, 0.4, 0)
+	var top := base
+	for i in 4:
+		var t := float(i + 1) / 4.0
+		top = base + lean * (height * t * t) + Vector3(0, height * t, 0)
+		_add_tube(b, "veg", prev, top, lerpf(0.36, 0.20, t - 0.25) * scale_f, lerpf(0.36, 0.20, t) * scale_f, trunk_col * (0.9 + 0.1 * float(i % 2)), 7)
+		prev = top
+	for i in 3:
+		var a := lrng.randf() * TAU
+		_add_sphere(b, "veg", top + Vector3(cos(a) * 0.34, -0.30, sin(a) * 0.34) * scale_f, Vector3.ONE * 0.27 * scale_f, Color(0.36, 0.26, 0.14), 7, 5)
+	var frond_base := Color(0.07, 0.36, 0.16).lerp(Color(0.12, 0.46, 0.20), lrng.randf())
+	var frond_tip := Color(0.28, 0.62, 0.26)
+	var fronds := 9
+	for fi in fronds:
+		var a := TAU * float(fi) / float(fronds) + lrng.randf_range(-0.15, 0.15)
+		var dir := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(dir.z, 0, -dir.x)
+		var length := lrng.randf_range(3.6, 4.6) * scale_f
+		var lift := lrng.randf_range(0.85, 1.25)
+		var prev_rib := top + Vector3(0, 0.12, 0)
+		var prev_l := prev_rib
+		var prev_r := prev_rib
+		for si in 4:
+			var t := float(si + 1) / 4.0
+			var rib := top + dir * (length * t) + Vector3(0, (sin(t * PI * 0.55) * lift - t * t * 2.0) * scale_f + 0.12, 0)
+			var w := (0.62 * pow(sin(PI * clampf(t * 1.12, 0.0, 1.0)), 0.7) + 0.03) * scale_f
+			var left := rib - side * w - Vector3(0, 0.24 * w, 0)
+			var right := rib + side * w - Vector3(0, 0.24 * w, 0)
+			var col := frond_base.lerp(frond_tip, t)
+			_bquad(b, "veg", prev_rib, prev_l, left, rib, col)
+			_bquad(b, "veg", prev_rib, rib, right, prev_r, col)
+			prev_rib = rib
+			prev_l = left
+			prev_r = right
+
+func _tree_into(b: Dictionary, base: Vector3, lrng: RandomNumberGenerator) -> void:
+	var height := lrng.randf_range(4.2, 6.0)
+	var top := base + Vector3(lrng.randf_range(-0.5, 0.5), height, lrng.randf_range(-0.5, 0.5))
+	_add_tube(b, "veg", base - Vector3(0, 0.3, 0), top, 0.34, 0.18, Color(0.36, 0.25, 0.16), 7)
+	var canopy := Color(0.09, 0.40, 0.18).lerp(Color(0.20, 0.52, 0.22), lrng.randf())
+	for i in 3:
+		var off := Vector3(lrng.randf_range(-1.3, 1.3), lrng.randf_range(0.2, 1.4), lrng.randf_range(-1.3, 1.3))
+		var rad := lrng.randf_range(1.7, 2.5)
+		_add_sphere(b, "veg", top + off, Vector3(rad, rad * 0.78, rad), canopy * lrng.randf_range(0.85, 1.1), 8, 5, 0.14, lrng)
+
+func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
+	var r: float = cfg.r
+	var h: float = cfg.h
+	var flat_r: float = cfg.flat_r
+	var lrng := RandomNumberGenerator.new()
+	lrng.seed = int(cfg.seed) + 777
+	var placed_palms: Array = []
+	var tries := 0
+	while placed_palms.size() < palms and tries < palms * 40:
+		tries += 1
+		var a := lrng.randf() * TAU
+		var d := r * sqrt(lrng.randf()) * 0.86
+		var p := Vector2(cos(a), sin(a)) * d
+		var y := _island_height(cfg, p)
+		if y < 0.42 or y > h * 0.88:
+			continue
+		if flat_r > 0.0 and p.length() < flat_r + 1.0:
+			continue
+		if _path_mask(cfg, p) > 0.35 or _island_slope(cfg, p) > 0.62:
+			continue
+		var too_close := false
+		for q in placed_palms:
+			if p.distance_to(q) < 4.6:
+				too_close = true
+				break
+		if too_close:
+			continue
+		placed_palms.append(p)
+		_palm_into(b, Vector3(p.x, y - 0.15, p.y), lrng, lrng.randf_range(0.85, 1.2))
+	# Arbres feuillus, buissons, herbe en touffes : dense mais fusionne.
+	var trees := int(r / 5.0)
+	for i in trees:
+		var a := lrng.randf() * TAU
+		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.72
+		var y := _island_height(cfg, p)
+		if y > 1.0 and _path_mask(cfg, p) < 0.3 and (flat_r == 0.0 or p.length() > flat_r + 3.0):
+			_tree_into(b, Vector3(p.x, y - 0.1, p.y), lrng)
+	var bushes := int(r * 1.7)
+	for i in bushes:
+		var a := lrng.randf() * TAU
+		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.90
+		var y := _island_height(cfg, p)
+		if y < 0.45 or _path_mask(cfg, p) > 0.4:
+			continue
+		if flat_r > 0.0 and p.length() < flat_r + 1.5:
+			continue
+		var rad := lrng.randf_range(0.8, 1.7)
+		var col := Color(0.10, 0.42, 0.19).lerp(Color(0.30, 0.58, 0.24), lrng.randf())
+		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.35, p.y), Vector3(rad, rad * 0.62, rad), col, 7, 4, 0.20, lrng, lrng.randf() * TAU)
+	var tufts := mini(430, int(r * r * 0.55))
+	for i in tufts:
+		var a := lrng.randf() * TAU
+		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.92
+		var y := _island_height(cfg, p)
+		if y < 0.4 or _path_mask(cfg, p) > 0.45 or _island_slope(cfg, p) > 0.8:
+			continue
+		if flat_r > 0.0 and p.length() < flat_r + 0.8:
+			continue
+		for blade in 3:
+			var ba := lrng.randf() * TAU
+			var dir := Vector3(cos(ba), 0, sin(ba))
+			var side := Vector3(dir.z, 0, -dir.x) * 0.13
+			var base := Vector3(p.x, y - 0.05, p.y) + dir * 0.18
+			var tip := base + dir * lrng.randf_range(0.25, 0.5) + Vector3(0, lrng.randf_range(0.85, 1.45), 0)
+			var col := Color(0.22, 0.55, 0.22).lerp(Color(0.55, 0.68, 0.30), lrng.randf())
+			_btri(b, "veg", base - side, base + side, tip, col, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector3.UP)
+	# Rochers anguleux : rivage partiellement immerge et interieur.
+	var rocks := 14 + int(r / 3.0)
+	for i in rocks:
+		var a := lrng.randf() * TAU
+		var shore := i < rocks * 2 / 3
+		var d := r * (lrng.randf_range(0.84, 1.10) if shore else sqrt(lrng.randf()) * 0.7)
+		var p := Vector2(cos(a), sin(a)) * d
+		var y := _island_height(cfg, p)
+		var rad := lrng.randf_range(1.2, 3.4) if shore else lrng.randf_range(0.9, 2.2)
+		var col := Color(0.40, 0.39, 0.37).lerp(Color(0.56, 0.53, 0.48), lrng.randf())
+		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
+
+func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
 	islands.append({"pos": pos, "r": r})
+	var cfg := _island_cfg(pos, r, h, flat_r)
 	var root := Node3D.new()
+	root.name = "Ile_%d_%d" % [int(pos.x), int(pos.y)]
 	root.position = Vector3(pos.x, 0, pos.y)
 	add_child(root)
-	var sand := mat(Color(0.86, 0.74, 0.50))
-	var rock := mat(Color(0.42, 0.40, 0.38), 0.95)
-	var grass := mat(Color(0.10, 0.42, 0.18))
-	cyl(root, r * 0.82, r * 1.15, 2.2, Vector3(0, 0.2, 0), sand)
-	var hill := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = r * 0.78
-	sph.height = r * 1.56
-	sph.radial_segments = 20
-	sph.rings = 10
-	sph.material = grass
-	hill.mesh = sph
-	hill.scale.y = h / (r * 0.78)
-	hill.position.y = 0.4
-	root.add_child(hill)
-	for i in 5:
-		var a := rng.randf() * TAU
-		var d := r * rng.randf_range(0.55, 0.95)
-		var rock_mi := MeshInstance3D.new()
-		var rs := SphereMesh.new()
-		var rr := rng.randf_range(1.6, 3.6)
-		rs.radius = rr
-		rs.height = rr * 2.0
-		rs.radial_segments = 7
-		rs.rings = 5
-		rs.material = rock
-		rock_mi.mesh = rs
-		rock_mi.position = Vector3(cos(a) * d, 0.2, sin(a) * d)
-		rock_mi.scale.y = 0.65
-		root.add_child(rock_mi)
-	for i in palms:
-		var a := rng.randf() * TAU
-		var d := r * rng.randf_range(0.25, 0.7)
-		_palm(root, Vector3(cos(a) * d, h * 0.55, sin(a) * d))
-
-func _palm(parent: Node3D, pos: Vector3) -> void:
-	var trunk := mat(Color(0.45, 0.32, 0.20))
-	var leaf := mat(Color(0.13, 0.52, 0.26))
-	var lean := rng.randf_range(-0.22, 0.22)
-	cyl(parent, 0.22, 0.38, 6.5, pos + Vector3(0, 3.2, 0), trunk, Vector3(lean, 0, lean))
-	var top := pos + Vector3(lean * 6.0, 6.6, lean * 6.0)
-	for i in 7:
-		var a := TAU * i / 7.0
-		box(parent, Vector3(0.5, 0.08, 3.6), top + Vector3(sin(a) * 1.6, 0.25, cos(a) * 1.6), leaf, Vector3(0.5, a, 0))
+	var terrain := MeshInstance3D.new()
+	terrain.mesh = _island_terrain_mesh(cfg)
+	terrain.material_override = _world_mats()["terrain"]
+	root.add_child(terrain)
+	var b := _bld_new()
+	_island_veg(b, cfg, palms)
+	_bld_finish(b, root, _world_mats())
+	return cfg
 
 func _build_islands() -> void:
-	_island(Vector2(0, -95), 34, 13, 9)
-	_island(Vector2(0, 105), 28, 10, 7)
-	_island(Vector2(-85, 85), 22, 8, 6)
-	_island(Vector2(90, -80), 24, 9, 6)
-	_island(Vector2(-95, -80), 18, 7, 5)
-	_island(Vector2(95, 85), 18, 7, 5)
-	_island(Vector2(0, 0), 15, 6, 4)
-	_island(Vector2(-150, 120), 20, 8, 5)
-	_island(Vector2(150, -125), 20, 8, 5)
+	_island(Vector2(0, -95), 34, 13, 17)
+	_island(Vector2(0, 105), 28, 10, 14)
+	_island(Vector2(-85, 85), 22, 8, 11)
+	_island(Vector2(90, -80), 24, 9, 12)
+	_island(Vector2(-95, -80), 18, 7, 9)
+	_island(Vector2(95, 85), 18, 7, 9)
+	_island(Vector2(0, 0), 15, 6, 7)
+	_island(Vector2(-150, 120), 20, 8, 10)
+	_island(Vector2(150, -125), 20, 8, 10)
+
+# --- Forts de base ---
+
+func _add_barrel(b: Dictionary, pos: Vector3, s := 1.0) -> void:
+	_add_cyl(b, "wood", pos + Vector3(0, 0.30 * s, 0), 0.60 * s, 0.47 * s, 0.60 * s, Color.WHITE, 10)
+	_add_cyl(b, "wood", pos + Vector3(0, 0.90 * s, 0), 0.47 * s, 0.60 * s, 0.60 * s, Color.WHITE, 10)
+	for fy in [0.22, 0.98]:
+		_add_cyl(b, "dark", pos + Vector3(0, fy * s, 0), 0.56 * s, 0.56 * s, 0.10 * s, Color.WHITE, 10, Vector3.ZERO, false)
+
+func _add_crate(b: Dictionary, pos: Vector3, s := 1.0, yaw := 0.0) -> void:
+	_add_box(b, "wood", pos + Vector3(0, 0.55 * s, 0), Vector3.ONE * 1.1 * s, Color.WHITE, Vector3(0, yaw, 0))
+
+func _add_cannon(b: Dictionary, pos: Vector3, dir: Vector3) -> void:
+	var d := dir.normalized()
+	var yaw := atan2(-d.z, d.x)
+	_add_box(b, "wood", pos + Vector3(0, 0.45, 0), Vector3(2.0, 0.55, 1.1), Color.WHITE, Vector3(0, yaw, 0))
+	var side := Vector3(d.z, 0, -d.x)
+	for sgn in [-1.0, 1.0]:
+		var wheel_c: Vector3 = pos + side * (0.62 * sgn) + Vector3(0, 0.42, 0)
+		_add_tube(b, "dark", wheel_c - side * 0.09, wheel_c + side * 0.09, 0.42, 0.42, Color.WHITE, 10)
+	_add_tube(b, "dark", pos + Vector3(0, 0.85, 0) - d * 0.9, pos + Vector3(0, 1.12, 0) + d * 2.0, 0.30, 0.19, Color.WHITE, 10)
+	_add_tube(b, "dark", pos + Vector3(0, 1.10, 0) + d * 1.85, pos + Vector3(0, 1.14, 0) + d * 2.15, 0.26, 0.26, Color.WHITE, 10)
+
+func _add_lantern_post(b: Dictionary, pos: Vector3, height := 3.4) -> void:
+	_add_tube(b, "wood", pos, pos + Vector3(0, height, 0), 0.11, 0.09, Color.WHITE, 7)
+	_add_sphere(b, "emissive", pos + Vector3(0, height + 0.32, 0), Vector3.ONE * 0.34, Color.WHITE, 9, 6)
+	_add_cyl(b, "dark", pos + Vector3(0, height + 0.78, 0), 0.06, 0.52, 0.45, Color.WHITE, 9)
+
+func _add_wall(b: Dictionary, from: Vector3, to: Vector3, base_y: float, height: float, thickness := 1.15) -> void:
+	var mid := (from + to) * 0.5
+	var dir := (to - from)
+	var length := dir.length()
+	dir = dir / length
+	var yaw := atan2(-dir.z, dir.x)
+	_add_box(b, "stone", Vector3(mid.x, base_y + height * 0.5, mid.z), Vector3(length, height, thickness), Color.WHITE, Vector3(0, yaw, 0))
+	# Chemin de ronde et creneaux.
+	_add_box(b, "stone", Vector3(mid.x, base_y + height + 0.14, mid.z), Vector3(length, 0.28, thickness + 0.55), Color(1.06, 1.04, 1.0), Vector3(0, yaw, 0))
+	var steps := int(length / 2.3)
+	for i in steps + 1:
+		var t := (float(i) + 0.5) / float(steps + 1)
+		var p := from.lerp(to, t)
+		_add_box(b, "stone", Vector3(p.x, base_y + height + 0.72, p.z), Vector3(1.15, 0.9, thickness + 0.3), Color(1.1, 1.07, 1.02), Vector3(0, yaw, 0))
+
+func _add_tower(b: Dictionary, pos: Vector3, base_y: float, radius: float, height: float, roof_key: String) -> float:
+	_add_cyl(b, "stone", Vector3(pos.x, base_y + height * 0.5, pos.z), radius * 0.92, radius * 1.08, height, Color.WHITE, 14)
+	_add_cyl(b, "stone", Vector3(pos.x, base_y + height + 0.3, pos.z), radius * 1.18, radius * 1.18, 0.6, Color(1.06, 1.04, 1.0), 14)
+	var roof_y := base_y + height + 0.6
+	if roof_key != "":
+		_add_cyl(b, roof_key, Vector3(pos.x, roof_y + 1.5, pos.z), 0.16, radius * 1.34, 3.0, Color.WHITE, 14)
+		_add_sphere(b, "gold", Vector3(pos.x, roof_y + 3.25, pos.z), Vector3.ONE * 0.30, Color.WHITE, 8, 6)
+		return roof_y + 3.0
+	# Toit plat crenele.
+	for i in 10:
+		var a := TAU * float(i) / 10.0
+		var p := pos + Vector3(cos(a) * radius * 1.02, 0, sin(a) * radius * 1.02)
+		_add_box(b, "stone", Vector3(p.x, roof_y + 0.45, p.z), Vector3(1.05, 0.9, 0.5), Color(1.1, 1.07, 1.02), Vector3(0, -a, 0))
+	return roof_y
+
+func _add_building(b: Dictionary, center: Vector3, size: Vector3, yaw: float, wall_key: String) -> void:
+	_add_box(b, wall_key, center + Vector3(0, size.y * 0.5, 0), size, Color.WHITE, Vector3(0, yaw, 0))
+	_add_prism(b, "team_dark", center + Vector3(0, size.y + size.z * 0.30, 0), Vector3(size.x + 0.9, size.z * 0.62, size.z + 0.9), Color.WHITE, yaw)
+	var basis := Basis.from_euler(Vector3(0, yaw, 0))
+	var door_p := center + basis * Vector3(0, 1.05, size.z * 0.5 + 0.06)
+	_add_box(b, "dark", door_p, Vector3(1.05, 2.1, 0.14), Color.WHITE, Vector3(0, yaw, 0))
+	for fx in [-0.32, 0.32]:
+		var win_p := center + basis * Vector3(size.x * fx, size.y * 0.62, size.z * 0.5 + 0.06)
+		_add_box(b, "emissive", win_p, Vector3(0.85, 0.95, 0.14), Color.WHITE, Vector3(0, yaw, 0))
+
+func _add_pennants(b: Dictionary, a: Vector3, bv: Vector3, team: int) -> void:
+	var prev := a
+	var cols := [TEAM_COLORS[team], Color(0.95, 0.92, 0.85), Color(0.90, 0.68, 0.25)]
+	for i in 9:
+		var t := float(i + 1) / 9.0
+		var p := a.lerp(bv, t) - Vector3(0, sin(t * PI) * 1.5, 0)
+		_add_tube(b, "dark", prev, p, 0.035, 0.035, Color.WHITE, 5)
+		if i < 8:
+			var mid := prev.lerp(p, 0.5)
+			var dir := (p - prev).normalized()
+			_btri(b, "veg", mid - dir * 0.42, mid + dir * 0.42, mid + Vector3(0, -1.05, 0), cols[i % 3])
+		prev = p
 
 func _build_bases() -> void:
 	for team in 2:
-		var b: Vector2 = bases[team]
-		_island(b, 30, 9, 5)
+		var bp: Vector2 = bases[team]
+		var cfg := _island(bp, 30, 9, 12, 13.0)
+		var g := _island_height(cfg, Vector2.ZERO)
 		var root := Node3D.new()
-		root.position = Vector3(b.x, 0, b.y)
+		root.name = "Fort_%d" % team
+		root.position = Vector3(bp.x, 0, bp.y)
 		add_child(root)
-		var stone := mat(Color(0.55, 0.52, 0.48), 0.95)
-		var wood := mat(Color(0.38, 0.26, 0.16))
-		cyl(root, 6.5, 7.5, 11, Vector3(0, 8, 0), stone)
-		cyl(root, 7.6, 7.6, 1.6, Vector3(0, 14, 0), stone)
-		var roof := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.2
-		cone.bottom_radius = 8.4
-		cone.height = 5.5
-		cone.radial_segments = 12
-		cone.material = mat(TEAM_COLORS[team].darkened(0.25))
-		roof.mesh = cone
-		roof.position.y = 17.5
-		root.add_child(roof)
+		var mats := _team_mats(team)
+		var b := _bld_new()
+		# u : axe vers le centre de la carte, v : axe lateral.
+		var dir_c := 1.0 if team == 0 else -1.0
+		var P := func(u: float, v: float, y: float) -> Vector3: return Vector3(dir_c * u, y, v)
+		# Terrasse de pierre du plateau.
+		_add_cyl(b, "stone", Vector3(0, g - 1.1, 0), 12.4, 14.0, 2.6, Color.WHITE, 20)
+		_add_cyl(b, "stone", Vector3(0, g + 0.22, 0), 11.9, 11.9, 0.24, Color(1.08, 1.05, 1.0), 20)
+		# Enceinte : murs creneles, porte decalee cote centre.
+		var wy := g + 0.3
+		_add_wall(b, P.call(-10.5, -9.5, 0), P.call(10.5, -9.5, 0), wy, 4.2)
+		_add_wall(b, P.call(-10.5, 9.5, 0), P.call(10.5, 9.5, 0), wy, 4.2)
+		_add_wall(b, P.call(-10.5, -9.5, 0), P.call(-10.5, 9.5, 0), wy, 4.2)
+		_add_wall(b, P.call(10.5, -9.5, 0), P.call(10.5, -7.6, 0), wy, 4.2)
+		_add_wall(b, P.call(10.5, -3.4, 0), P.call(10.5, 9.5, 0), wy, 4.2)
+		# Linteau et tours de porte.
+		_add_box(b, "stone", P.call(10.5, -5.5, wy + 4.35), Vector3(1.5, 1.7, 5.6), Color.WHITE)
+		_add_box(b, "team", P.call(10.5, -5.5, wy + 5.45), Vector3(1.7, 0.55, 6.0), Color.WHITE)
+		_add_tower(b, P.call(10.5, -8.2, 0), wy, 1.9, 6.4, "team_dark")
+		_add_tower(b, P.call(10.5, -2.8, 0), wy, 1.9, 6.4, "team_dark")
+		# Tours d'angle a toit conique aux couleurs.
+		var corner_tops: Array = []
+		for cu in [-10.5, 10.5]:
+			for cv in [-9.5, 9.5]:
+				var top_y := _add_tower(b, P.call(cu, cv, 0), wy, 2.7, 7.6, "team")
+				corner_tops.append(P.call(cu, cv, top_y - 1.2))
+				_add_box(b, "emissive", P.call(cu + (2.45 if cu > 0 else -2.45), cv, wy + 5.6), Vector3(0.16, 1.0, 0.8), Color.WHITE)
+		# Donjon : tour crenelee sans toit, fenetres eclairees, canons.
+		var keep: Vector3 = P.call(-6.0, -4.2, 0)
+		var keep_top := _add_tower(b, keep, wy, 4.7, 11.0, "")
+		for i in 6:
+			var a := TAU * float(i) / 6.0 + 0.35
+			var wp: Vector3 = keep + Vector3(cos(a) * 4.55, wy + 8.2, sin(a) * 4.55)
+			_add_box(b, "emissive", wp, Vector3(0.85, 1.25, 0.16), Color.WHITE, Vector3(0, PI * 0.5 - a, 0))
+		_add_box(b, "dark", keep + Vector3(dir_c * 4.55, wy + 1.35, 0), Vector3(0.18, 2.7, 1.4), Color.WHITE)
+		_add_cannon(b, keep + Vector3(dir_c * 2.6, keep_top + 0.65, -1.8), Vector3(dir_c, 0, -0.25))
+		_add_cannon(b, keep + Vector3(dir_c * 2.6, keep_top + 0.65, 1.8), Vector3(dir_c, 0, 0.25))
+		_add_lantern_post(b, keep + Vector3(0, keep_top + 0.65, 0), 2.6)
+		# Batiments annexes.
+		_add_building(b, P.call(3.5, -6.2, wy), Vector3(7.2, 3.3, 4.6), 0.0, "white")
+		_add_building(b, P.call(4.2, 6.0, wy), Vector3(6.0, 3.0, 4.4), 0.0, "wood")
+		_add_building(b, P.call(-2.2, 7.0, wy), Vector3(4.6, 2.8, 3.8), 0.35 * dir_c, "white")
+		_add_building(b, P.call(-8.6, 5.6, wy), Vector3(4.0, 2.6, 3.4), -0.3 * dir_c, "wood")
+		# Canons de defense sur le mur cote centre.
+		_add_cannon(b, P.call(10.5, 2.0, wy + 4.55), Vector3(dir_c, 0, 0.15))
+		_add_cannon(b, P.call(10.5, 7.0, wy + 4.55), Vector3(dir_c, 0, -0.15))
+		# Tonneaux, caisses, boulets.
+		for cfgp in [[7.6, 3.4], [8.5, 4.4], [7.8, 5.2], [1.2, -3.2], [-3.4, -8.0], [8.8, -0.6]]:
+			_add_barrel(b, P.call(cfgp[0], cfgp[1], wy + 0.3), 1.05)
+		for cfgp in [[6.4, 4.2, 0.4], [6.5, 5.6, -0.2], [0.2, 3.4, 0.7], [-4.6, 2.8, 0.1]]:
+			_add_crate(b, P.call(cfgp[0], cfgp[1], wy + 0.3), 1.15, cfgp[2])
+		_add_crate(b, P.call(6.45, 4.9, wy + 1.55), 1.0, 0.25)
 		for i in 4:
-			var a := TAU * i / 4.0 + 0.4
-			box(root, Vector3(1.4, 3.2, 1.4), Vector3(cos(a) * 7.0, 15.5, sin(a) * 7.0), wood)
-		# Flag pole + waving flag (the capturable one is a separate node)
-		cyl(root, 0.14, 0.14, 17, Vector3(10, 9, 0), wood)
-		var flag := _make_flag(TEAM_COLORS[team], 4.6)
-		flag.position = Vector3(b.x + 10, 16.2, b.y)
+			_add_sphere(b, "dark", P.call(9.2, 0.6 + float(i) * 0.62, wy + 0.72), Vector3.ONE * 0.34, Color.WHITE, 8, 6)
+		# Fanions entre tours et donjon.
+		_add_pennants(b, corner_tops[1], keep + Vector3(0, keep_top + 1.6, 0), team)
+		_add_pennants(b, corner_tops[3], keep + Vector3(0, keep_top + 1.6, 0), team)
+		# Mat du drapeau capturable : position historique (base + 10 en x),
+		# drapeau agrandi, tres visible de loin.
+		_add_cyl(b, "stone", Vector3(10, g + 0.9, 0), 1.7, 2.1, 1.8, Color.WHITE, 12)
+		_add_tube(b, "wood", Vector3(10, g + 1.2, 0), Vector3(10, 21.5, 0), 0.20, 0.13, Color.WHITE, 8)
+		_add_sphere(b, "gold", Vector3(10, 21.85, 0), Vector3.ONE * 0.38, Color.WHITE, 9, 6)
+		_add_lantern_post(b, Vector3(10, g + 0.3, 2.6), 3.0)
+		_add_lantern_post(b, Vector3(10, g + 0.3, -2.6), 3.0)
+		# Phare repere de navigation, sur la pointe cote centre.
+		var lh: Vector3 = P.call(19.0, -14.0, 0)
+		var lh_ground := _island_height(cfg, Vector2(lh.x, lh.z))
+		_add_cyl(b, "stone", Vector3(lh.x, lh_ground - 0.6, lh.z), 3.1, 3.9, 2.6, Color.WHITE, 14)
+		var lh_base := maxf(lh_ground + 0.6, 1.2)
+		for i in 4:
+			var key := "white" if i % 2 == 0 else "team"
+			var seg_y := lh_base + float(i) * 3.1
+			_add_cyl(b, key, Vector3(lh.x, seg_y + 1.55, lh.z), lerpf(1.95, 1.45, float(i + 1) / 4.0), lerpf(1.95, 1.45, float(i) / 4.0), 3.1, Color.WHITE, 14)
+		var lh_top := lh_base + 12.4
+		_add_cyl(b, "dark", Vector3(lh.x, lh_top + 0.25, lh.z), 2.15, 2.15, 0.5, Color.WHITE, 14)
+		_add_sphere(b, "emissive", Vector3(lh.x, lh_top + 1.55, lh.z), Vector3.ONE * 1.05, Color.WHITE, 12, 8)
+		_add_cyl(b, "team_dark", Vector3(lh.x, lh_top + 3.1, lh.z), 0.14, 1.95, 1.9, Color.WHITE, 14)
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(lh.x, lh_top + 1.55, lh.z)
+		lamp.light_color = Color(1.0, 0.72, 0.38)
+		lamp.light_energy = 1.35
+		lamp.omni_range = 78.0
+		lamp.shadow_enabled = false
+		root.add_child(lamp)
+		# Quai en bois sur pilotis vers le centre, decale en v = 15 pour
+		# laisser libre le couloir de spawn (v = 0).
+		var deck_y := 1.75
+		var u := 15.0
+		while u < 44.0:
+			_add_box(b, "wood", P.call(u, 15.0, deck_y), Vector3(1.75, 0.34, 5.2), Color.WHITE)
+			u += 1.92
+		_add_box(b, "wood", P.call(29.5, 12.7, deck_y - 0.42), Vector3(30.0, 0.5, 0.45), Color.WHITE)
+		_add_box(b, "wood", P.call(29.5, 17.3, deck_y - 0.42), Vector3(30.0, 0.5, 0.45), Color.WHITE)
+		u = 16.0
+		while u <= 44.0:
+			for v in [12.9, 17.1]:
+				_add_tube(b, "wood", P.call(u, v, -2.2), P.call(u, v, deck_y), 0.30, 0.30, Color.WHITE, 8)
+			_add_tube(b, "wood", P.call(u, 12.9, -0.6), P.call(u + 3.0, 12.9, deck_y - 0.3), 0.14, 0.14, Color.WHITE, 6)
+			_add_tube(b, "wood", P.call(u, 17.1, -0.6), P.call(u + 3.0, 17.1, deck_y - 0.3), 0.14, 0.14, Color.WHITE, 6)
+			u += 6.0
+		# Plateforme de bout de quai, cargaison et lanternes.
+		_add_box(b, "wood", P.call(41.5, 15.0, deck_y + 0.05), Vector3(7.5, 0.4, 7.6), Color.WHITE)
+		_add_barrel(b, P.call(39.6, 12.6, deck_y + 0.25), 1.1)
+		_add_barrel(b, P.call(40.7, 12.4, deck_y + 0.25), 1.1)
+		_add_crate(b, P.call(42.8, 17.4, deck_y + 0.25), 1.3, 0.3)
+		_add_crate(b, P.call(41.4, 17.8, deck_y + 0.25), 1.1, -0.15)
+		_add_lantern_post(b, P.call(44.6, 12.2, deck_y + 0.25), 3.6)
+		_add_lantern_post(b, P.call(44.6, 17.8, deck_y + 0.25), 3.6)
+		_add_lantern_post(b, P.call(17.0, 17.2, deck_y + 0.2), 3.2)
+		_bld_finish(b, root, mats)
+		# Drapeau capturable agrandi et bannieres sur les tours cote centre.
+		var flag := _make_flag(TEAM_COLORS[team], 7.2)
+		flag.position = Vector3(bp.x + 10, 16.2, bp.y)
 		add_child(flag)
 		flag_nodes.append(flag)
-		# Dock
-		var dir := -1.0 if team == 0 else 1.0
-		box(root, Vector3(26, 0.7, 5), Vector3(dir * -34.0, 1.0, 0), wood)
+		for cv in [-9.5, 9.5]:
+			var banner := _make_flag(TEAM_COLORS[team], 3.6)
+			banner.position = Vector3(dir_c * 10.5, wy + 10.6, cv)
+			root.add_child(banner)
 
-func _make_flag(color: Color, w: float) -> MeshInstance3D:
+# --- Reperes de navigation entre les bases ---
+
+func _build_navigation() -> void:
+	var root := Node3D.new()
+	root.name = "Navigation"
+	add_child(root)
+	var b := _bld_new()
+	var lrng := RandomNumberGenerator.new()
+	lrng.seed = 424242
+	# Bouees de chenal : vertes au sud, rouges au nord, pointe emissive.
+	var buoy_green := Color(0.10, 0.62, 0.30)
+	var buoy_red := Color(0.82, 0.20, 0.14)
+	for i in 5:
+		var x := -135.0 + float(i) * 60.0
+		for cfgp in [[x, 34.0, buoy_green], [x + 30.0, -34.0, buoy_red]]:
+			var p := Vector3(cfgp[0], 0, cfgp[1])
+			var col: Color = cfgp[2]
+			_add_cyl(b, "veg", p + Vector3(0, 0.35, 0), 0.85, 1.25, 1.5, col, 10)
+			_add_cyl(b, "veg", p + Vector3(0, 1.55, 0), 0.34, 0.82, 1.1, col.lightened(0.15), 10)
+			_add_tube(b, "veg", p + Vector3(0, 2.1, 0), p + Vector3(0, 3.9, 0), 0.09, 0.09, Color(0.25, 0.20, 0.15), 6)
+			_add_sphere(b, "emissive", p + Vector3(0, 4.25, 0), Vector3.ONE * 0.36, Color.WHITE, 9, 6)
+			_add_cyl(b, "foam", p + Vector3(0, 0.10, 0), 2.3, 2.3, 0.10, Color.WHITE, 18, Vector3.ZERO, false)
+	# Rochers marquants : obstacles circulaires ajoutes a la collision.
+	for cfgp in [[-48.0, 58.0], [56.0, 48.0], [-58.0, -48.0], [62.0, -22.0]]:
+		var p := Vector2(cfgp[0], cfgp[1])
+		islands.append({"pos": p, "r": 6.5})
+		for i in 4:
+			var off := Vector3(lrng.randf_range(-3.4, 3.4), 0, lrng.randf_range(-3.4, 3.4))
+			var rad := lrng.randf_range(2.2, 4.2)
+			var col := Color(0.42, 0.41, 0.39).lerp(Color(0.58, 0.55, 0.50), lrng.randf())
+			_add_sphere(b, "veg", Vector3(p.x, 0, p.y) + off + Vector3(0, rad * 0.55, 0), Vector3(rad, rad * lrng.randf_range(0.9, 1.5), rad * 0.85), col, 7, 5, 0.36, lrng, lrng.randf() * TAU)
+		_add_cyl(b, "foam", Vector3(p.x, 0.10, p.y), 7.6, 7.6, 0.10, Color.WHITE, 20, Vector3.ZERO, false)
+	# Arche rocheuse au nord de l'ile centrale : on peut passer dessous.
+	var arch_z := -40.0
+	for sx in [-10.0, 10.0]:
+		islands.append({"pos": Vector2(sx, arch_z), "r": 5.0})
+		for i in 4:
+			var rad := lerpf(4.6, 3.0, float(i) / 3.0)
+			var col := Color(0.44, 0.42, 0.40).lerp(Color(0.60, 0.56, 0.50), lrng.randf())
+			_add_sphere(b, "veg", Vector3(sx + lrng.randf_range(-0.7, 0.7), 1.2 + float(i) * 3.4, arch_z + lrng.randf_range(-0.7, 0.7)), Vector3(rad, rad * 0.92, rad * 0.9), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
+		_add_cyl(b, "foam", Vector3(sx, 0.10, arch_z), 6.2, 6.2, 0.10, Color.WHITE, 18, Vector3.ZERO, false)
+	for i in 5:
+		var t := float(i) / 4.0
+		var x := lerpf(-10.0, 10.0, t)
+		var y := 13.6 + sin(t * PI) * 2.6
+		var col := Color(0.46, 0.44, 0.42).lerp(Color(0.62, 0.58, 0.52), lrng.randf())
+		_add_sphere(b, "veg", Vector3(x, y, arch_z), Vector3(4.4, 2.7, 3.6), col, 7, 5, 0.30, lrng, lrng.randf() * TAU)
+	# Touffes sur l'arche.
+	for i in 7:
+		var x := lrng.randf_range(-9.0, 9.0)
+		var y := 15.6 + sin((x + 10.0) / 20.0 * PI) * 2.4
+		_add_sphere(b, "veg", Vector3(x, y, arch_z + lrng.randf_range(-1.6, 1.6)), Vector3(1.25, 0.8, 1.25), Color(0.16, 0.48, 0.22), 7, 4, 0.2, lrng)
+	_bld_finish(b, root, _world_mats())
+
+func _count_mesh_instances(node: Node) -> int:
+	var total := 1 if node is MeshInstance3D else 0
+	for child in node.get_children():
+		total += _count_mesh_instances(child)
+	return total
+
+func _report_mesh_counts() -> void:
+	var per_island: Array = []
+	var per_fort: Array = []
+	for child in get_children():
+		if child.name.begins_with("Ile_"):
+			per_island.append(_count_mesh_instances(child))
+		elif child.name.begins_with("Fort_"):
+			per_fort.append(_count_mesh_instances(child))
+	var ship_count := 0
+	if ships.size() > 0:
+		ship_count = _count_mesh_instances(ships[0].node)
+	print("[pirates] MeshInstance total=%d iles=%s forts=%s navire=%d" % [
+		_count_mesh_instances(self), str(per_island), str(per_fort), ship_count])
+
+
+func _make_flag(color: Color, w: float) -> Node3D:
 	var mi := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(w, w * 0.62)
@@ -233,7 +873,7 @@ func _make_flag(color: Color, w: float) -> MeshInstance3D:
 	plane.material = m
 	mi.mesh = plane
 	mi.position.x = w * 0.5
-	var holder := MeshInstance3D.new()
+	var holder := Node3D.new()
 	holder.add_child(mi)
 	return holder
 

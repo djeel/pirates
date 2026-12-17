@@ -1,4 +1,4 @@
-/dist
-/package-lock.json
-.godot
-addons/
+node_modules/
+dist/
+exports/
+godot_project/.godot/

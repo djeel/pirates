@@ -1,158 +1,98 @@
 shader_type sky;
-render_mode use_half_res_pass;
 
-group_uniforms clouds;
+// Ciel dynamique passe 5 : degrade horizon > zenith, disque et halo du
+// soleil, nuages stylises en bruit de valeur projete sur un plan,
+// etoiles et lune seulement au crepuscule doux (star_strength pilote
+// par main.gd, jamais de nuit noire). Aucun asset binaire.
+// Les couleurs viennent de la palette du cycle (logic.gd) via main.gd,
+// en coherence avec l'eau de la passe 4 (memes teintes horizon/zenith).
 
-uniform sampler2D cloud_shape_sampler : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D cloud_noise_sampler : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D cloud_curves;
+uniform vec3 sky_top : source_color = vec3(0.10, 0.32, 0.55);
+uniform vec3 sky_horizon : source_color = vec3(0.98, 0.72, 0.45);
+uniform vec3 ground_color : source_color = vec3(0.05, 0.18, 0.22);
+uniform vec3 sun_dir = vec3(0.55, 0.62, -0.45);
+uniform vec3 sun_color : source_color = vec3(1.0, 0.82, 0.58);
+uniform vec3 moon_dir = vec3(-0.45, 0.55, 0.55);
+uniform vec3 cloud_lit : source_color = vec3(1.0, 0.90, 0.78);
+uniform vec3 cloud_shadow : source_color = vec3(0.42, 0.48, 0.60);
+uniform float sky_time = 0.0;
+uniform float cloud_coverage = 0.46;
+uniform float cloud_scale = 1.35;
+uniform float cloud_drift = 0.006;
+uniform float star_strength = 0.0;
+uniform float energy = 1.0;
 
-uniform int clouds_samples : hint_range(8, 32, 8) = 16;
-uniform int shadow_sample : hint_range(1, 4, 1) = 4;
-
-uniform float clouds_density : hint_range(0.0, 1.0, 0.1) = 0.3;
-uniform float clouds_scale : hint_range(0.5, 1.5, 0.1) = 1.0;
-uniform float clouds_smoothness : hint_range(0.01, 0.1, 0.01) = 0.035;
-uniform vec3 clouds_light_color : source_color;
-uniform float clouds_shadow_intensity : hint_range(0.1, 10.0, 0.1) = 1.0;
-uniform float cloud_speed : hint_range(0.0, 0.1, 0.001) = 0.01;
-uniform vec2 cloud_direction = vec2(1.0, 1.0);
-
-group_uniforms sky;
-
-uniform vec3 top_color : source_color = vec3(0.35, 0.59, 1.0);
-uniform vec3 bottom_color : source_color = vec3(0.0, 0.33, 0.97);
-uniform vec3 sun_scatter : source_color = vec3(0.3, 0.3, 0.3);
-
-group_uniforms stars;
-
-uniform float stars_intensity : hint_range(0.0, 5.0, 0.1) = 0.0;
-
-group_uniforms sun_moon;
-
-uniform float sun_size : hint_range(0.01, 0.2) = 0.05;
-uniform vec3 sun_color : source_color = vec3(1.0, 0.95, 0.8);
-uniform float moon_size : hint_range(0.01, 0.2) = 0.04;
-uniform vec3 moon_color : source_color = vec3(0.9, 0.92, 1.0);
-
-// Voronoi for stars - Credit: Inigo Quilez
-vec3 hash( vec3 x ){
-	x = vec3( dot(x,vec3(127.1,311.7, 74.7)),
-			  dot(x,vec3(269.5,183.3,246.1)),
-			  dot(x,vec3(113.5,271.9,124.6)));
-	return fract(sin(x)*43758.5453123);
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-
-vec3 voronoi( in vec3 x ){
-	vec3 p = floor( x );
-	vec3 f = fract( x );
-	
-	float id = 0.0;
-	vec2 res = vec2( 100.0 );
-	for( int k=-1; k<=1; k++ )
-	for( int j=-1; j<=1; j++ )
-	for( int i=-1; i<=1; i++ ) {
-		vec3 b = vec3( float(i), float(j), float(k) );
-		vec3 r = vec3( b ) - f + hash( p + b );
-		float d = dot( r, r );
-		if( d < res.x ) {
-			id = dot( p+b, vec3(1.0,57.0,113.0 ) );
-			res = vec2( d, res.x );
-		} else if( d < res.y ) {
-			res.y = d;
-		}
-    }
-    return vec3( sqrt( res ), abs(id) );
-}
-
-mat3 direction_to_matrix(vec3 direction) {
-	vec3 x_axis = normalize(cross(vec3(0.0, 1.0, 0.0), direction));
-	vec3 y_axis = normalize(cross(direction, x_axis));
-	return mat3(vec3(x_axis.x, y_axis.x, direction.x),
-				vec3(x_axis.y, y_axis.y, direction.y),
-				vec3(x_axis.z, y_axis.z, direction.z));
-}
-
-float cloud_density(vec3 p, float progress){
-	vec2 moving_p = p.xy + normalize(cloud_direction) * (TIME * cloud_speed);
-	float noise = texture(cloud_noise_sampler, moving_p * 4.0).x * 0.1 + 0.9;
-	float clouds_shape = texture(cloud_shape_sampler, moving_p * clouds_scale).x;
-	float height_curve = texture(cloud_curves, vec2(progress, 0.0)).x;
-	float base_density = 1.0 - clouds_density;
-	float density = 
-	smoothstep(base_density - clouds_smoothness,
-	base_density + clouds_smoothness,
-	clouds_shape * noise * height_curve
-	);
-	return density;
-}
-
-vec2 cloud_ray_march(vec3 direction, vec3 sun_direction){
-	float density = 0.0;
-	float light = 0.0;
-	
-	float height = 0.03;
-	vec3 sample_point = vec3(0.0, 0.0, 2.0);
-	
-	int loop_offset = clouds_samples * 3;
-	
-	for(int i = loop_offset; i < clouds_samples + loop_offset; i++) {
-		float progress = float(i) / float(clouds_samples);
-		sample_point = direction * height * progress;
-		float point_density = cloud_density(sample_point, progress);
-		density += point_density;
-		
-		float point_light = 0.0;
-		for(int f = 0; f < shadow_sample; f++){
-			float shadow_progress = float(f) / float(shadow_sample);
-			vec3 shadow_offset = sun_direction * height * shadow_progress;
-			point_light += cloud_density(sample_point + shadow_offset, progress);
-		}
-		light += point_light;
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.55;
+	for (int i = 0; i < 4; i++) {
+		v += a * noise(p);
+		p = p * 2.13 + vec2(17.3, 9.1);
+		a *= 0.52;
 	}
-	return vec2(clamp(density, 0.0, 1.0), light / float(shadow_sample * clouds_samples));
+	return v;
 }
 
 void sky() {
-	float horizon_mask = abs(EYEDIR.y);
-	float bottom_mask = smoothstep(0.5, 0.45, SKY_COORDS.y);
-	
-	// Sky gradient
-	vec3 sky_gradient = mix(bottom_color.rgb, top_color.rgb, clamp(EYEDIR.y, 0.0, 1.0));
-	vec3 sunset_color = sun_scatter * (1.0 - horizon_mask);
-	vec3 sky_color = clamp(sky_gradient + sunset_color, 0.0, 1.0);
-	
-	// Sun
-	vec3 sun_dir = LIGHT0_DIRECTION;
-	float sun_dist = length(EYEDIR - sun_dir);
-	float sun_disc = 1.0 - smoothstep(sun_size * 0.9, sun_size, sun_dist);
-	float sun_glow = exp(-sun_dist * 5.0) * 0.3;
-	float sun_visible = smoothstep(-0.05, 0.1, sun_dir.y);
-	sky_color += sun_color * (sun_disc + sun_glow) * sun_visible;
-	
-	// Moon (opposite to sun)
-	vec3 moon_dir = -sun_dir;
-	float moon_dist = length(EYEDIR - moon_dir);
-	float moon_disc = 1.0 - smoothstep(moon_size * 0.9, moon_size, moon_dist);
-	float moon_glow = exp(-moon_dist * 8.0) * 0.15;
-	float moon_visible = smoothstep(-0.05, 0.1, moon_dir.y) * (1.0 - sun_visible);
-	sky_color += moon_color * (moon_disc + moon_glow) * moon_visible;
-	
-	// Stars (twinkling)
-	if(stars_intensity > 0.0){
-		vec2 stars = voronoi(EYEDIR * 25.0).xz;
-		float twinkle = (1.0 + sin(TIME + stars.y)) / 2.0;
-		sky_color += smoothstep(0.025 + twinkle * 0.05, 0.0, stars.x) * stars_intensity;
+	vec3 dir = normalize(EYEDIR);
+	float h = dir.y;
+	vec3 sd = normalize(sun_dir);
+	float sun_amount = max(dot(dir, sd), 0.0);
+
+	// Degrade principal, horizon chaud qui monte vers le zenith.
+	float grad = pow(clamp(h, 0.0, 1.0), 0.52);
+	vec3 col = mix(sky_horizon, sky_top, grad);
+	// Halo chaud autour du soleil, plus fort pres de l'horizon.
+	col += sun_color * (pow(sun_amount, 6.0) * 0.28 + pow(sun_amount, 40.0) * 0.55)
+		* (1.0 - clamp(h, 0.0, 1.0) * 0.55);
+	// Sous l'horizon : mer lointaine sombre, pas de trou noir.
+	col = mix(ground_color, col, smoothstep(-0.08, 0.015, h));
+
+	// Etoiles : grille directionnelle hashee, seulement en hauteur et
+	// quand star_strength monte (crepuscule doux de la palette).
+	if (star_strength > 0.003 && h > 0.04) {
+		vec2 sp = dir.xz / (h + 0.35) * 26.0;
+		vec2 cell = floor(sp);
+		float star = step(0.992, hash(cell));
+		float twinkle = 0.65 + 0.35 * sin(sky_time * 2.4 + hash(cell + 4.7) * 40.0);
+		float fade = smoothstep(0.04, 0.35, h) * star_strength;
+		col += vec3(0.9, 0.94, 1.0) * star * twinkle * fade * 0.85;
+		// Lune pale, disque doux et halo, visible au crepuscule.
+		float md = max(dot(dir, normalize(moon_dir)), 0.0);
+		col += vec3(0.86, 0.90, 0.98) * (smoothstep(0.9993, 0.9997, md) * 0.9
+			+ pow(md, 220.0) * 0.16) * star_strength;
 	}
-	
-	// Clouds (half resolution pass for performance)
-	if (AT_HALF_RES_PASS) {
-		vec3 clouds_direction = vec3(EYEDIR.xz / clamp(EYEDIR.y, 0.0, 1.0), 1.0);
-		vec2 clouds = EYEDIR.y > 0.0 ? cloud_ray_march(clouds_direction, LIGHT0_DIRECTION) : vec2(0.0);
-		
-		COLOR = mix(bottom_color, clouds_light_color, exp(-clouds.y * clouds_shadow_intensity));
-		ALPHA = (1.0 - exp(-clouds.x * horizon_mask * bottom_mask * 10.0));
-	} else {
-		COLOR.rgb = mix(sky_color, HALF_RES_COLOR.rgb, HALF_RES_COLOR.a);
+
+	// Nuages : projection plane, derive lente, bords doux. Le dessous
+	// prend la couleur d'ombre, le cote soleil se rechauffe.
+	if (h > -0.02) {
+		vec2 cuv = dir.xz / (abs(h) + 0.16) * cloud_scale
+			+ vec2(sky_time * cloud_drift, sky_time * cloud_drift * 0.37);
+		float n = fbm(cuv);
+		float cover = smoothstep(1.0 - cloud_coverage - 0.16,
+			1.0 - cloud_coverage + 0.20, n);
+		float horizon_fade = smoothstep(-0.02, 0.10, h);
+		float density = cover * horizon_fade;
+		if (density > 0.003) {
+			float lit = clamp(0.35 + 0.65 * pow(sun_amount, 2.0)
+				+ (n - 0.5) * 0.9, 0.0, 1.0);
+			vec3 cloud_col = mix(cloud_shadow, cloud_lit, lit);
+			cloud_col += sun_color * pow(sun_amount, 10.0) * 0.35;
+			col = mix(col, cloud_col, density * 0.88);
+		}
 	}
+
+	// Disque solaire par dessus les nuages fins, bord adouci.
+	float disc = smoothstep(0.99955, 0.99985, sun_amount);
+	col = mix(col, sun_color * 2.6, disc * 0.92);
+
+	COLOR = col * energy;
 }

@@ -41,6 +41,26 @@ var time := 0.0
 var water_mat: ShaderMaterial
 var sun_dir := Vector3(0.55, 0.62, -0.45)
 
+# --- Passe 5 : ciel dynamique, lumiere, etalonnage ---
+# Cycle lent sans nuit noire (palette dans logic.gd, fonction pure).
+# Qualite reglable preparee pour la passe 9 : ces variables sont les
+# seuls points d'entree a brancher sur un menu d'options.
+var quality_cloud_coverage := 0.46
+var quality_cloud_scale := 1.35
+var quality_shadow_distance := 380.0
+var quality_shadow_blur := 1.6
+var quality_glow_intensity := 0.28
+var quality_vignette := 0.32
+var quality_fog_end := 980.0
+var day_cycle_seconds := 480.0
+var day_phase := 0.78
+var sky_mat: ShaderMaterial
+var env_ref: Environment
+var sun_light: DirectionalLight3D
+var fill_light: DirectionalLight3D
+var vignette_mat: ShaderMaterial
+var dusk_lamps: Array = []
+
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -93,41 +113,141 @@ func _ready() -> void:
 func _build_environment() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
+	env_ref = env
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.10, 0.32, 0.55)
-	sky_mat.sky_horizon_color = Color(0.98, 0.72, 0.45)
-	sky_mat.ground_bottom_color = Color(0.02, 0.14, 0.18)
-	sky_mat.ground_horizon_color = Color(0.55, 0.55, 0.48)
-	sky_mat.sun_angle_max = 12.0
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_mat.set_shader_parameter("cloud_coverage", quality_cloud_coverage)
+	sky_mat.set_shader_parameter("cloud_scale", quality_cloud_scale)
 	sky.sky_material = sky_mat
+	# Temps reel : nuages qui derivent et soleil qui bouge. Radiance
+	# basse, l'ambient n'a pas besoin de plus et le web respire.
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.75
+	env.ambient_light_sky_contribution = 0.85
+	env.ambient_light_energy = 0.78
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	# Etalonnage : ACES, glow dose (seuil haut, seuls lanternes, reflets
+	# d'eau et disque solaire depassent), contraste doux.
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.94
+	env.tonemap_white = 1.12
 	env.glow_enabled = true
-	env.glow_intensity = 0.35
+	env.glow_intensity = quality_glow_intensity
+	env.glow_strength = 0.75
+	env.glow_bloom = 0.14
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# Brouillard approche : fondu de profondeur vers la couleur d'horizon
+	# du moment, ciel partiellement affecte pour souder mer et ciel.
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.75, 0.72, 0.62)
-	env.fog_density = 0.0016
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 230.0
+	env.fog_depth_end = quality_fog_end
+	env.fog_depth_curve = 1.15
+	env.fog_sky_affect = 0.42
+	env.fog_light_color = Color(0.80, 0.72, 0.60)
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.12
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.11
+	env.adjustment_contrast = 1.04
+	env.adjustment_brightness = 1.0
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-38, -52, 0)
-	sun.light_color = Color(1.0, 0.86, 0.68)
-	sun.light_energy = 1.12
-	sun.shadow_enabled = true
-	sun_dir = Basis.from_euler(sun.rotation).z.normalized()
-	sun.directional_shadow_max_distance = 420.0
-	add_child(sun)
+	sun_light = DirectionalLight3D.new()
+	sun_light.light_color = Color(1.0, 0.88, 0.70)
+	sun_light.light_energy = 1.16
+	sun_light.shadow_enabled = true
+	# Ombres GL Compatibility : 4 splits paralleles, distance couvrant le
+	# champ de jeu utile, biais regles pour eviter acne et peter-panning
+	# sur coques et terrain fusionne, flou doux.
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun_light.directional_shadow_max_distance = quality_shadow_distance
+	sun_light.directional_shadow_split_1 = 0.10
+	sun_light.directional_shadow_split_2 = 0.28
+	sun_light.directional_shadow_split_3 = 0.55
+	sun_light.directional_shadow_blend_splits = true
+	sun_light.shadow_bias = 0.06
+	sun_light.shadow_normal_bias = 1.4
+	sun_light.shadow_blur = quality_shadow_blur
+	sun_light.shadow_opacity = 0.88
+	add_child(sun_light)
+	# Fill light opposee au soleil, sans ombre : corrige les faces trop
+	# sombres cote oppose signalees en passe 3, teinte ciel froide.
+	fill_light = DirectionalLight3D.new()
+	fill_light.light_color = Color(0.62, 0.74, 0.92)
+	fill_light.light_energy = 0.30
+	fill_light.shadow_enabled = false
+	add_child(fill_light)
+	_build_vignette()
+	_update_sky(0.0)
 	cam = Camera3D.new()
 	cam.fov = 62.0
 	cam.far = 1600.0
 	add_child(cam)
+
+func _build_vignette() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	add_child(layer)
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette_mat = ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nuniform float strength = 0.32;\nvoid fragment() {\n\tvec2 d = UV - vec2(0.5);\n\td.x *= 1.25;\n\tfloat v = smoothstep(0.42, 0.92, length(d));\n\tCOLOR = vec4(vec3(0.02, 0.02, 0.05), v * strength);\n}"
+	vignette_mat.shader = sh
+	vignette_mat.set_shader_parameter("strength", quality_vignette)
+	rect.material = vignette_mat
+	layer.add_child(rect)
+
+# Applique la palette du cycle : soleil, fill, ciel, fog, eau, lanternes.
+# Appelee chaque frame, cout faible (lerps de couleurs et uniforms).
+func _update_sky(dt: float) -> void:
+	day_phase = fposmod(day_phase + dt / day_cycle_seconds, 1.0)
+	var pal: Dictionary = Logic.day_palette(day_phase)
+	var elev := deg_to_rad(float(pal.elevation_deg))
+	# Azimut continu sur le cycle complet, pas de saut au bouclage.
+	var azim := -0.85 + day_phase * TAU
+	sun_dir = Vector3(cos(elev) * sin(azim), sin(elev), cos(elev) * cos(azim)).normalized()
+	if sun_light:
+		sun_light.basis = Basis.looking_at(-sun_dir, Vector3.UP)
+		sun_light.light_color = pal.sun_color
+		sun_light.light_energy = float(pal.sun_energy)
+	if fill_light:
+		var fill_dir := Vector3(-sun_dir.x, 0.85, -sun_dir.z).normalized()
+		fill_light.basis = Basis.looking_at(-fill_dir, Vector3.UP)
+		# Plus de fill quand le soleil est bas : faces opposees lisibles.
+		fill_light.light_energy = lerpf(0.34, 0.20, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0))
+		fill_light.light_color = (pal.sky_top as Color).lerp(Color(0.85, 0.88, 0.95), 0.45)
+	if sky_mat:
+		sky_mat.set_shader_parameter("sky_time", time)
+		sky_mat.set_shader_parameter("sun_dir", sun_dir)
+		sky_mat.set_shader_parameter("sun_color", pal.sun_color)
+		sky_mat.set_shader_parameter("sky_top", pal.sky_top)
+		sky_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
+		sky_mat.set_shader_parameter("cloud_lit", pal.cloud_lit)
+		sky_mat.set_shader_parameter("cloud_shadow", pal.cloud_shadow)
+		sky_mat.set_shader_parameter("star_strength", float(pal.star_strength))
+		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, 0.62, -sun_dir.z).normalized())
+	if env_ref:
+		env_ref.ambient_light_energy = float(pal.ambient_energy)
+		env_ref.fog_light_color = pal.fog_color
+		env_ref.adjustment_saturation = float(pal.saturation)
+	if vignette_mat:
+		vignette_mat.set_shader_parameter("strength",
+			quality_vignette + float(pal.star_strength) * 0.14)
+	# Eau de la passe 4 : memes teintes que le ciel du moment.
+	if water_mat:
+		water_mat.set_shader_parameter("sun_dir", sun_dir)
+		water_mat.set_shader_parameter("sun_color", pal.sun_color)
+		water_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
+		water_mat.set_shader_parameter("sky_zenith", pal.sky_top)
+	# Lanternes et phares montent au crepuscule doux.
+	var lamp_energy := lerpf(0.85, 2.1, float(pal.star_strength))
+	for lamp in dusk_lamps:
+		(lamp as OmniLight3D).light_energy = lamp_energy
 
 func _build_ocean() -> void:
 	var mi := MeshInstance3D.new()
@@ -793,6 +913,7 @@ func _build_bases() -> void:
 		lamp.light_energy = 1.35
 		lamp.omni_range = 78.0
 		lamp.shadow_enabled = false
+		dusk_lamps.append(lamp)
 		root.add_child(lamp)
 		# Quai en bois sur pilotis vers le centre, decale en v = 15 pour
 		# laisser libre le couloir de spawn (v = 0).
@@ -1634,6 +1755,7 @@ func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> v
 
 func _process(dt: float) -> void:
 	time += dt
+	_update_sky(dt)
 	if water_mat:
 		water_mat.set_shader_parameter("wave_time", time)
 		var ship_data: Array = []

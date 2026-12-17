@@ -120,6 +120,7 @@ var quality_buttons := {}
 var music_slider: HSlider
 var sfx_slider: HSlider
 var match_time := 0.0
+var minimap_timer := 0.0
 var stat_shots := 0
 var stat_hits := 0
 var stat_sunk := 0
@@ -348,6 +349,9 @@ func _build_ocean() -> void:
 	water_mat.set_shader_parameter("sun_dir", sun_dir)
 	plane.material = water_mat
 	mi.mesh = plane
+	# Passe 10 : l'ocean ne projette pas d'ombre, le sortir des
+	# 4 splits d'ombre economise ses 131k triangles fois 4.
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ocean_mi = mi
 	add_child(mi)
 
@@ -1424,6 +1428,87 @@ func _spray_emitter(amount: int, lifetime: float, vel_min: float, vel_max: float
 	p.draw_pass_1 = quad
 	return p
 
+
+# Passe 10 : fusion des pieces statiques du navire par materiau.
+# 56 MeshInstance par navire avant fusion, une vingtaine apres :
+# restent separes les voiles (shader par navire), le fanion, les
+# particules, et les canons fusionnes par bord (recul conserve).
+# Geometries fusionnees mises en cache par equipe, partagees ensuite.
+func _merge_ship_static(root: Node3D, team: int, sail_mat: Material) -> void:
+	var cache_key := "merged_%d" % team
+	var cannons: Dictionary = root.get_meta("cannons")
+	var keep := {}
+	for side in cannons:
+		for c in cannons[side]:
+			keep[c.barrel] = true
+			keep[c.carriage] = true
+	var groups := {}
+	var doomed: Array = []
+	for child in root.get_children():
+		if not child is MeshInstance3D or keep.has(child):
+			continue
+		var mi := child as MeshInstance3D
+		var material: Material = mi.material_override
+		if material == null and mi.mesh and mi.mesh.get_surface_count() > 0:
+			material = mi.mesh.surface_get_material(0)
+		if material == null or material == sail_mat:
+			continue
+		if not groups.has(material):
+			groups[material] = []
+		groups[material].append(mi)
+		doomed.append(mi)
+	var merged_cache: Dictionary = _ship_cache.get(cache_key, {})
+	for material in groups:
+		var mesh: Mesh
+		if merged_cache.has(material):
+			mesh = merged_cache[material]
+		else:
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for mi in groups[material]:
+				for surf in mi.mesh.get_surface_count():
+					st.append_from(mi.mesh, surf, mi.transform)
+			mesh = st.commit()
+			merged_cache[material] = mesh
+		var node := MeshInstance3D.new()
+		node.mesh = mesh
+		node.material_override = material
+		root.add_child(node)
+	_ship_cache[cache_key] = merged_cache
+	for mi in doomed:
+		root.remove_child(mi)
+		mi.queue_free()
+	# Canons : un mesh fusionne par bord et par type, recul en offset.
+	var new_cannons := {}
+	for side in cannons:
+		var entry := {}
+		for kind in ["barrel", "carriage"]:
+			var ckey := "%s_%s_%s" % [cache_key, kind, str(side)]
+			var mesh2: Mesh
+			if _ship_cache.has(ckey):
+				mesh2 = _ship_cache[ckey]
+			else:
+				var st2 := SurfaceTool.new()
+				st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+				for c in cannons[side]:
+					var part := c[kind] as MeshInstance3D
+					st2.append_from(part.mesh, 0, part.transform)
+				mesh2 = st2.commit()
+				_ship_cache[ckey] = mesh2
+			var node2 := MeshInstance3D.new()
+			node2.mesh = mesh2
+			node2.material_override = (cannons[side][0][kind] as MeshInstance3D).material_override
+			root.add_child(node2)
+			entry[kind] = node2
+			entry[kind + "_base"] = Vector3.ZERO
+		entry["gz"] = 0.0
+		new_cannons[side] = [entry]
+		for c in cannons[side]:
+			for kind in ["barrel", "carriage"]:
+				root.remove_child(c[kind])
+				(c[kind] as Node).queue_free()
+	root.set_meta("cannons", new_cannons)
+
 func _build_ship_mesh(team: int) -> Node3D:
 	var root := Node3D.new()
 	var m := _ship_materials(team).duplicate()
@@ -1570,6 +1655,7 @@ func _build_ship_mesh(team: int) -> Node3D:
 	fire.position = Vector3(0, 3.7, 0.2)
 	root.add_child(fire)
 	root.set_meta("fire", fire)
+	_merge_ship_static(root, team, m.sail)
 	return root
 
 # Emetteur continu de degats : fumee grise qui monte et derive, ou
@@ -2505,8 +2591,10 @@ func _update_cannons(ship: Dictionary) -> void:
 			var u := (t - 0.12) / (Logic.RELOAD_TIME - 0.12)
 			k = 1.0 - u * u * (3.0 - 2.0 * u)
 		for c in ship.cannons[side]:
-			(c.barrel as Node3D).position = Vector3(side * (2.45 - 0.62 * k), 3.38 + 0.05 * k, c.gz)
-			(c.carriage as Node3D).position = Vector3(side * (1.95 - 0.42 * k), 3.02, c.gz)
+			var bbase: Vector3 = c.get("barrel_base", Vector3(side * 2.45, 3.38, c.gz))
+			var cbase: Vector3 = c.get("carriage_base", Vector3(side * 1.95, 3.02, c.gz))
+			(c.barrel as Node3D).position = bbase + Vector3(-side * 0.62 * k, 0.05 * k, 0)
+			(c.carriage as Node3D).position = cbase + Vector3(-side * 0.42 * k, 0, 0)
 
 func _muzzle_smoke(pos: Vector3, dir: Vector2) -> void:
 	if player_is_bot:
@@ -3225,4 +3313,9 @@ func _process(dt: float) -> void:
 		Logic.allure_name(player.heading, wind_to)]
 	objective_label.text = _objective_text(player)
 	_update_flag_markers(player)
-	minimap.queue_redraw()
+	# Minimap a 12 Hz : le redraw complet chaque frame ne sert a rien
+	# a cette echelle, les navires bougent lentement sur la carte.
+	minimap_timer -= dt
+	if minimap_timer <= 0.0:
+		minimap_timer = 1.0 / 12.0
+		minimap.queue_redraw()

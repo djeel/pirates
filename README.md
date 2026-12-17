@@ -25,12 +25,14 @@ Sea of Thieves, minus the loading screens and the subscription. Two crews, two i
 
 ## What it does
 
-- **Open world** > animated ocean with a custom water shader, foam on the crests, nine islands, palm trees, rocks, two fortified bases.
+- **Open world** > Gerstner ocean with a custom water shader, shore and wake foam, nine islands, navigation buoys, two fortified bases, a full day cycle with drifting clouds.
 - **Capture the flag** > steal, carry, drop it when you sink, return your own flag by touching it, score only while yours is home. First crew to 3 captures wins.
-- **Naval combat** > broadsides from both sides, ballistic cannonballs, splash and impact particles, sinking and respawn.
-- **Bot crews** > attackers, a defender, flag chasers and escorts. They shoot when you cross their broadside.
-- **HUD** > score, flag states, hull integrity, speed, live minimap.
-- **Sound** > cannon, splash, hull hits and capture bells, generated and spatialized.
+- **Sailing that feels like sailing** > wind that rewards your point of sail, heel, pitch on the swell, wake ribbons, bow spray, a camera with inertia and mouse zoom.
+- **Naval combat** > independent broadsides with aim sectors on the water, ballistic cannonballs, localized damage to hull, rudder and sails, smoke, fire, repairs at your fort, sinking and respawn.
+- **Bot crews** > coordinated roles, attackers, defender, carrier escorts, interceptors, repair runs. Three difficulties, balanced over simulated bot matches.
+- **Menus and HUD** > main menu, pause, settings, a four step tutorial, live objective line, off-screen flag markers with distance, minimap with wind, heading wedges and flag states, end screen with your match stats.
+- **Settings that persist** > difficulty, three graphics quality levels, music and effects volume, saved between sessions.
+- **Sound** > the original soundtrack and ambience from the repo, four music tracks in rotation, waves and wind loops, real cannon and reload samples, spatialized.
 
 ## Play
 
@@ -42,12 +44,12 @@ godot --headless --path godot_project --export-release "Web" exports/web/index.h
 godot --headless --path godot_project --export-release "Linux" exports/linux/pirates.x86_64
 ```
 
-Controls: ZQSD or arrows to sail, Shift for full sail, A and E for port and starboard broadsides, hold the mouse to move the camera, R to restart.
+Controls: ZQSD or arrows to sail, Shift for full sail, A and E for port and starboard broadsides, hold the mouse to move the camera, mouse wheel to zoom, Esc to pause, R to restart.
 
 ## How it works
 
-The whole world is built in code from `godot_project/scripts/ctf/main.gd`: ocean, islands, forts, ships, particles, HUD. The flag rules live in `scripts/ctf/logic.gd`, pure and unit tested headless in `godot_project/tests/`. Water and sails have custom shaders in `godot_project/shaders/`. The renderer is GL Compatibility, which is what makes the web export fast and honest. The older prototype scenes stay in the repo as an archive, the game no longer uses them.
+The whole world is built in code from `godot_project/scripts/ctf/main.gd`: ocean, islands, forts, ships, particles, menus, HUD. Static geometry is merged per material, so hundreds of palms and merlons cost a handful of draw calls. The flag rules, bot roles and balance constants live in `scripts/ctf/logic.gd`, pure functions tested headless in `godot_project/tests/`, alongside a UI smoke test, a bot-versus-bot match simulator and a measured performance report. Water, sails, wood, terrain, stone and sky have custom shaders in `godot_project/shaders/`. The renderer is GL Compatibility, which is what makes the web export fast and honest. The older prototype scenes and the Three.js prototype stay in the repo as documented archives, the game no longer uses them.
 
 ## Known limits
 
-Solo against bots for now. Networked multiplayer is the next pass, the rules are already separated from the rendering to make that possible. Ships are stylized low-poly built from primitives, not sculpted models. Web performance depends on the GPU, shadows and glow are the first things to tune down on weak machines.
+Solo against bots for now. Networked multiplayer is the next pass, the rules are already separated from the rendering to make that possible. Ships and islands are stylized low-poly built in code, not sculpted models with painted textures, and there are no planar reflections or caustics in the water. Web performance depends on the GPU: pick the low quality level in settings on weak machines, it drops shadows, glow, MSAA and ocean subdivision. The splash, capture bell and hull hit sounds are still synthesized, the repo has no originals for those three.

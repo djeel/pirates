@@ -18,3 +18,7 @@ renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.02, 0.13, 0.17, 1)
 anti_aliasing/quality/msaa_3d=2
+
+[audio]
+
+buses/default_bus_layout="res://default_bus_layout.tres"

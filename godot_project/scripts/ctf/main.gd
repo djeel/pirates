@@ -70,8 +70,7 @@ func _ready() -> void:
 		for i in 3:
 			_spawn_ship(team, team == 0 and i == 0)
 	_build_hud()
-	for n in ["cannon", "splash", "bell", "hit"]:
-		sounds[n] = _synth(n)
+	_setup_audio()
 	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
 
 func _build_environment() -> void:
@@ -339,8 +338,48 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.respawn = 0.0
 	(ship.node as Node3D).visible = true
 
+func _setup_audio() -> void:
+	# Vrais fichiers audio du repo d'origine (assets/music, assets/sounds).
+	# Le procédural ne reste que pour splash, bell et hit, sans équivalent réel.
+	sounds["cannon"] = load("res://assets/sounds/player/shoot.mp3")
+	sounds["reload"] = load("res://assets/sounds/player/reload.mp3")
+	sounds["ui_open"] = load("res://assets/sounds/ui/open.mp3")
+	sounds["ui_switch"] = load("res://assets/sounds/ui/switch.mp3")
+	for n in ["splash", "bell", "hit"]:
+		sounds[n] = _synth(n)
+	# Musique : les 4 pistes d'origine en rotation, Caribbean Tidewatch d'abord
+	# (piste de jour dans l'ancien MusicManager).
+	var tracks := [
+		"res://assets/music/Caribbean Tidewatch.mp3",
+		"res://assets/music/Tide of Lanterns.mp3",
+		"res://assets/music/Harbor Lantern Glow.mp3",
+		"res://assets/music/Tide of Quiet Sails.mp3",
+	]
+	var music := AudioStreamPlayer.new()
+	music.bus = "Music"
+	music.volume_db = -15.0
+	add_child(music)
+	var idx := [0]
+	var play_next := func() -> void:
+		music.stream = load(tracks[idx[0] % tracks.size()])
+		idx[0] += 1
+		music.play()
+	music.finished.connect(play_next)
+	play_next.call()
+	# Ambiance mer d'origine, en boucle (volumes repris de l'AmbianceManager).
+	for cfg in [["res://assets/sounds/ambiance/waves.mp3", -15.0], ["res://assets/sounds/ambiance/wind.mp3", -25.0]]:
+		var amb := AudioStreamPlayer.new()
+		var stream: AudioStreamMP3 = load(cfg[0])
+		if stream:
+			stream.loop = true
+		amb.stream = stream
+		amb.bus = "SFX"
+		amb.volume_db = cfg[1]
+		add_child(amb)
+		amb.play()
+
 func _synth(kind: String) -> AudioStreamWAV:
-	# Procedural audio, no binary assets in the repo.
+	# Procédural, seulement pour les sons sans fichier d'origine : splash, bell, hit.
 	var sr := 22050
 	var dur: float = {"cannon": 0.7, "splash": 0.5, "bell": 1.2, "hit": 0.3}[kind]
 	var frames := int(sr * dur)
@@ -375,7 +414,17 @@ func _play(name: String, pos: Vector3, vol := -6.0) -> void:
 	p.stream = sounds[name]
 	p.position = pos
 	p.volume_db = vol
+	p.bus = "SFX"
 	p.max_distance = 320.0
+	add_child(p)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+func _play_ui(name: String) -> void:
+	var p := AudioStreamPlayer.new()
+	p.stream = sounds[name]
+	p.bus = "SFX"
+	p.volume_db = -5.0
 	add_child(p)
 	p.play()
 	p.finished.connect(p.queue_free)
@@ -481,6 +530,7 @@ func _restart() -> void:
 		(b.node as Node).queue_free()
 	balls.clear()
 	end_panel.visible = false
+	_play_ui("ui_open")
 	_show_msg("Nouvelle bataille !")
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -509,6 +559,9 @@ func _fire(ship: Dictionary, side: float) -> void:
 		var vel: Vector2 = right * side * 46.0 + fwd * ship.speed * 0.6
 		balls.append({"node": node, "vel": Vector3(vel.x, 9.5, vel.y), "team": ship.team, "life": 3.2})
 	_play("cannon", Vector3(ship.pos.x, 3, ship.pos.y), -4.0)
+	if ship.player:
+		var at := Vector3(ship.pos.x, 3, ship.pos.y)
+		get_tree().create_timer(0.9).timeout.connect(func() -> void: _play("reload", at, -10.0))
 	_burst(Vector3(ship.pos.x, 3.2, ship.pos.y) + Vector3(right.x, 0, right.y) * side * 5.0, Color(1.0, 0.72, 0.35), 14, 6.0)
 
 func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
@@ -649,6 +702,8 @@ func _process(dt: float) -> void:
 				if ev == "pickup":
 					_show_msg("%s %s le drapeau %s !" % ["Tu prends" if ship.player else TEAM_NAMES[ship.team] + " prennent", "", TEAM_NAMES[home].to_lower()])
 					_play("bell", Vector3(ship.pos.x, 6, ship.pos.y), -5.0)
+					if ship.player:
+						_play_ui("ui_switch")
 				elif ev == "return":
 					_show_msg("Drapeau %s rendu à sa base." % TEAM_NAMES[home].to_lower())
 		if ship.pos.distance_to(bases[ship.team]) < 46.0 and logic.try_score(ship.id, ship.team):
@@ -658,6 +713,7 @@ func _process(dt: float) -> void:
 			if logic.winner != -1:
 				end_label.text = "Victoire des %s !" % TEAM_NAMES[logic.winner].to_lower()
 				end_panel.visible = true
+				_play_ui("ui_open")
 		# Sync node, bobbing on waves
 		var node := ship.node as Node3D
 		var bob := sin(time * 1.25 + ship.pos.x * 0.05) * 0.32 + sin(time * 0.95 + ship.pos.y * 0.06) * 0.26

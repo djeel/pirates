@@ -5,6 +5,18 @@ const Logic := preload("res://scripts/ctf/logic.gd")
 const WORLD := 520.0
 const TEAM_COLORS := [Color(0.49, 0.23, 0.93), Color(0.85, 0.22, 0.16)]
 const TEAM_NAMES := ["Violets", "Rouges"]
+# Vagues de Gerstner, constantes partagees avec shaders/water.gdshader.
+# Toute modification doit etre reportee des deux cotes, sinon le tangage
+# des navires (wave_height ci-dessous) ne suit plus la surface visible.
+const WAVE_DIRS := [Vector2(0.943, 0.330), Vector2(-0.482, 0.876), Vector2(0.800, -0.600), Vector2(-0.970, -0.243)]
+const WAVE_LENGTHS := [62.0, 31.0, 17.0, 9.5]
+const WAVE_AMPS := [0.34, 0.22, 0.13, 0.07]
+const WAVE_STEEPNESS := [0.55, 0.50, 0.45, 0.40]
+const WAVE_SPEEDS := [9.8, 6.95, 5.15, 3.85]
+# Subdivision du plan d'eau : 256 = pas de 4.8 m, 131k triangles.
+# Qualite basse web : 160 (pas de 7.6 m), la vague de 9.5 m devient
+# alors surtout un detail de normale dans le fragment shader.
+const WATER_SUBDIV := 256
 
 var bases := [Vector2(-190, 0), Vector2(190, 0)]
 var islands: Array = []  # {pos:Vector2, r:float}
@@ -26,6 +38,8 @@ var rng := RandomNumberGenerator.new()
 var flag_nodes: Array = []
 var sounds := {}
 var time := 0.0
+var water_mat: ShaderMaterial
+var sun_dir := Vector3(0.55, 0.62, -0.45)
 
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -67,6 +81,7 @@ func _ready() -> void:
 	_build_islands()
 	_build_bases()
 	_build_navigation()
+	_update_water_shore()
 	for team in 2:
 		for i in 3:
 			_spawn_ship(team, team == 0 and i == 0)
@@ -106,6 +121,7 @@ func _build_environment() -> void:
 	sun.light_color = Color(1.0, 0.86, 0.68)
 	sun.light_energy = 1.12
 	sun.shadow_enabled = true
+	sun_dir = Basis.from_euler(sun.rotation).z.normalized()
 	sun.directional_shadow_max_distance = 420.0
 	add_child(sun)
 	cam = Camera3D.new()
@@ -116,14 +132,45 @@ func _build_environment() -> void:
 func _build_ocean() -> void:
 	var mi := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(WORLD * 2.6, WORLD * 2.6)
-	plane.subdivide_width = 180
-	plane.subdivide_depth = 180
-	var sh := ShaderMaterial.new()
-	sh.shader = load("res://shaders/water.gdshader")
-	plane.material = sh
+	plane.size = Vector2(WORLD * 2.35, WORLD * 2.35)
+	plane.subdivide_width = WATER_SUBDIV
+	plane.subdivide_depth = WATER_SUBDIV
+	water_mat = ShaderMaterial.new()
+	water_mat.shader = load("res://shaders/water.gdshader")
+	water_mat.set_shader_parameter("sun_dir", sun_dir)
+	plane.material = water_mat
 	mi.mesh = plane
 	add_child(mi)
+
+# Hauteur de houle miroir du vertex shader (memes constantes, meme temps).
+# La passe 6 (physique) doit utiliser cette fonction, pas une copie.
+func wave_height(pos: Vector2, t: float) -> float:
+	var h := 0.0
+	for i in 4:
+		var k: float = TAU / float(WAVE_LENGTHS[i])
+		h += float(WAVE_AMPS[i]) * sin(k * ((WAVE_DIRS[i] as Vector2).dot(pos) - WAVE_SPEEDS[i] * t))
+	return h
+
+# Pente de la surface (gradient), pour tangage et roulis des navires.
+func wave_slope(pos: Vector2, t: float) -> Vector2:
+	var grad := Vector2.ZERO
+	for i in 4:
+		var k: float = TAU / float(WAVE_LENGTHS[i])
+		grad += (WAVE_DIRS[i] as Vector2) * (float(WAVE_AMPS[i]) * k * cos(k * ((WAVE_DIRS[i] as Vector2).dot(pos) - WAVE_SPEEDS[i] * t)))
+	return grad
+
+# Rivages pour l'ecume analytique du shader : memes cercles que la
+# collision gameplay (tableau islands), 18 max.
+func _update_water_shore() -> void:
+	var shore: Array = []
+	for isl in islands:
+		if shore.size() >= 18:
+			break
+		shore.append(Vector4(isl.pos.x, isl.pos.y, isl.r, 0.0))
+	while shore.size() < 18:
+		shore.append(Vector4(0, 0, -1000.0, 0))
+	water_mat.set_shader_parameter("shore", shore)
+	water_mat.set_shader_parameter("shore_count", mini(islands.size(), 18))
 
 # ---------------------------------------------------------------------------
 # Passe 3 : iles, vegetation, forts, reperes de navigation.
@@ -814,7 +861,6 @@ func _build_navigation() -> void:
 			var rad := lrng.randf_range(2.2, 4.2)
 			var col := Color(0.42, 0.41, 0.39).lerp(Color(0.58, 0.55, 0.50), lrng.randf())
 			_add_sphere(b, "veg", Vector3(p.x, 0, p.y) + off + Vector3(0, rad * 0.55, 0), Vector3(rad, rad * lrng.randf_range(0.9, 1.5), rad * 0.85), col, 7, 5, 0.36, lrng, lrng.randf() * TAU)
-		_add_cyl(b, "foam", Vector3(p.x, 0.10, p.y), 7.6, 7.6, 0.10, Color.WHITE, 20, Vector3.ZERO, false)
 	# Arche rocheuse au nord de l'ile centrale : on peut passer dessous.
 	var arch_z := -40.0
 	for sx in [-10.0, 10.0]:
@@ -823,7 +869,6 @@ func _build_navigation() -> void:
 			var rad := lerpf(4.6, 3.0, float(i) / 3.0)
 			var col := Color(0.44, 0.42, 0.40).lerp(Color(0.60, 0.56, 0.50), lrng.randf())
 			_add_sphere(b, "veg", Vector3(sx + lrng.randf_range(-0.7, 0.7), 1.2 + float(i) * 3.4, arch_z + lrng.randf_range(-0.7, 0.7)), Vector3(rad, rad * 0.92, rad * 0.9), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
-		_add_cyl(b, "foam", Vector3(sx, 0.10, arch_z), 6.2, 6.2, 0.10, Color.WHITE, 18, Vector3.ZERO, false)
 	for i in 5:
 		var t := float(i) / 4.0
 		var x := lerpf(-10.0, 10.0, t)
@@ -1589,6 +1634,14 @@ func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> v
 
 func _process(dt: float) -> void:
 	time += dt
+	if water_mat:
+		water_mat.set_shader_parameter("wave_time", time)
+		var ship_data: Array = []
+		for ship in ships:
+			ship_data.append(Vector4(ship.pos.x, ship.pos.y, ship.heading, ship.speed if ship.sinking == 0.0 else 0.0))
+		while ship_data.size() < 6:
+			ship_data.append(Vector4(0, 0, 0, 0))
+		water_mat.set_shader_parameter("ships", ship_data)
 	if msg_label and msg_label.modulate.a > 0.0:
 		msg_label.modulate.a = maxf(0.0, msg_label.modulate.a - dt * 0.22)
 	var player: Dictionary = ships[0]
@@ -1661,11 +1714,15 @@ func _process(dt: float) -> void:
 				end_label.text = "Victoire des %s !" % TEAM_NAMES[logic.winner].to_lower()
 				end_panel.visible = true
 				_play_ui("ui_open")
-		# Sync node, bobbing on waves
+		# Sync node : flottaison sur la houle de Gerstner visible,
+		# tangage et roulis deduits de la pente locale (amortis).
 		var node := ship.node as Node3D
-		var bob := sin(time * 1.25 + ship.pos.x * 0.05) * 0.32 + sin(time * 0.95 + ship.pos.y * 0.06) * 0.26
-		node.position = Vector3(ship.pos.x, bob, ship.pos.y)
-		node.rotation = Vector3(sin(time * 0.9 + ship.id) * 0.022, -ship.heading, sin(time * 0.75 + ship.id * 2.0) * 0.035 - clampf(ship.speed, 0, 27) * 0.0016)
+		var slope := wave_slope(ship.pos, time)
+		var right2 := Vector2(-fwd2.y, fwd2.x)
+		var pitch := clampf(atan(slope.dot(fwd2)) * 0.75, -0.09, 0.09)
+		var roll := clampf(atan(slope.dot(right2)) * 0.75, -0.10, 0.10)
+		node.position = Vector3(ship.pos.x, wave_height(ship.pos, time) * 0.85, ship.pos.y)
+		node.rotation = Vector3(pitch, -ship.heading, roll - clampf(ship.speed, 0, 27) * 0.0016)
 	# Cannonballs
 	for i in range(balls.size() - 1, -1, -1):
 		var b: Dictionary = balls[i]

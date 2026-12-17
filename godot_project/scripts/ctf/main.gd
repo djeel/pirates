@@ -82,6 +82,24 @@ var status_label: Label
 var aim_arcs := {}  # side > MeshInstance3D
 var aim_arc_mats := {}
 
+# --- Passe 8 : bots coordonnes, difficulte ---
+# difficulty est le point d'entree du futur menu (passe 9) :
+# set_difficulty("facile" / "normal" / "difficile").
+var difficulty := "normal"
+# Simulation bots contre bots (tests/sim_bots.gd) : le navire 0 est
+# pilote par l'IA, la camera et le HUD suivent quand meme.
+var player_is_bot := false
+# Decalage de phase du vent, randomise par la simulation pour ne pas
+# favoriser une equipe d'une manche a l'autre.
+var wind_phase := 0.0
+
+func set_difficulty(name: String) -> void:
+	if Logic.DIFFICULTIES.has(name):
+		difficulty = name
+
+func difficulty_params() -> Dictionary:
+	return Logic.difficulty_params(difficulty)
+
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -125,7 +143,7 @@ func _ready() -> void:
 	_update_water_shore()
 	for team in 2:
 		for i in 3:
-			_spawn_ship(team, team == 0 and i == 0)
+			_spawn_ship(team, team == 0 and i == 0 and not player_is_bot)
 	_build_hud()
 	_build_aim_arcs()
 	_report_mesh_counts()
@@ -1586,6 +1604,7 @@ func _spawn_ship(team: int, is_player: bool) -> void:
 		"cannons": node.get_meta("cannons"),
 		"smoke": node.get_meta("smoke"), "fire": node.get_meta("fire"),
 		"distress_side": 1.0 if idx % 2 == 0 else -1.0,
+		"role": "attaquant", "role_timer": rng.randf_range(0.0, 0.5),
 		"respawn": 0.0, "sinking": 0.0, "skill": rng.randf_range(0.75, 1.05),
 		"wander": rng.randf() * TAU,
 		"turn_rate": 0.0, "heel": 0.0, "vel": Vector2.ZERO,
@@ -1619,6 +1638,10 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.turn_rate = 0.0
 	ship.heel = 0.0
 	ship.vel = Vector2.ZERO
+	ship.role = "attaquant"
+	ship.role_timer = float(ship.id % 3) * 0.17
+	ship.tack_timer = 0.0
+	ship.tack_side = 1.0 if ship.id % 2 == 0 else -1.0
 	ship.wake_points.clear()
 	(ship.node as Node3D).visible = true
 
@@ -1694,6 +1717,8 @@ func _synth(kind: String) -> AudioStreamWAV:
 	return stream
 
 func _play(name: String, pos: Vector3, vol := -6.0) -> void:
+	if player_is_bot:
+		return
 	var p := AudioStreamPlayer3D.new()
 	p.stream = sounds[name]
 	p.position = pos
@@ -1705,6 +1730,8 @@ func _play(name: String, pos: Vector3, vol := -6.0) -> void:
 	p.finished.connect(p.queue_free)
 
 func _play_ui(name: String) -> void:
+	if player_is_bot:
+		return
 	var p := AudioStreamPlayer.new()
 	p.stream = sounds[name]
 	p.bus = "SFX"
@@ -1930,6 +1957,8 @@ func _update_cannons(ship: Dictionary) -> void:
 			(c.carriage as Node3D).position = Vector3(side * (1.95 - 0.42 * k), 3.02, c.gz)
 
 func _muzzle_smoke(pos: Vector3, dir: Vector2) -> void:
+	if player_is_bot:
+		return
 	var p := GPUParticles3D.new()
 	p.amount = 9
 	p.lifetime = 1.7
@@ -2012,13 +2041,14 @@ func _ball_trail() -> GPUParticles3D:
 func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	if ship.reload[side] > 0.0 or ship.sinking > 0.0:
 		return
-	ship.reload[side] = Logic.RELOAD_TIME
+	ship.reload[side] = Logic.RELOAD_TIME * (1.0 if ship.player else 1.35)
 	ship.recoil_t[side] = 0.0
 	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 	var right := Vector2(-fwd.y, fwd.x)
 	var beam: Vector2 = right * side
-	var spread: float = 0.010 if ship.player else Logic.aim_spread_rad(ship.skill)
-	var vy_spread: float = 0.8 if ship.player else 1.1
+	var diff_spread: float = 1.0 if ship.player else float(difficulty_params().spread)
+	var spread: float = (0.010 if ship.player else Logic.aim_spread_rad(ship.skill)) * diff_spread
+	var vy_spread: float = (0.8 if ship.player else 1.1) * diff_spread
 	for i in 3:
 		var origin: Vector2 = ship.pos + beam * Logic.BALL_ORIGIN_X + fwd * (-2.6 + i * 2.6)
 		var node := MeshInstance3D.new()
@@ -2028,8 +2058,10 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 		sph.material = mat(Color(0.08, 0.08, 0.09), 0.45, 0.7)
 		node.mesh = sph
 		node.position = Vector3(origin.x, Logic.BALL_ORIGIN_Y, origin.y)
-		var trail := _ball_trail()
-		node.add_child(trail)
+		var trail: GPUParticles3D = null
+		if not player_is_bot:
+			trail = _ball_trail()
+			node.add_child(trail)
 		add_child(node)
 		var dir: Vector2 = beam.rotated(aim_angle + rng.randfn(0.0, spread))
 		var vel: Vector2 = dir * Logic.BALL_SPEED + fwd * ship.speed * 0.6
@@ -2047,6 +2079,8 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	_burst(Vector3(ship.pos.x, 3.2, ship.pos.y) + Vector3(beam.x, 0, beam.y) * 5.0, Color(1.0, 0.72, 0.35), 12, 6.0)
 
 func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
+	if player_is_bot:
+		return
 	var p := GPUParticles3D.new()
 	p.amount = amount
 	p.lifetime = 0.9
@@ -2118,33 +2152,107 @@ func _damage(ship: Dictionary, zone: String, at: Vector3, owner_id: int) -> void
 			_show_msg("Le drapeau %s est à la mer !" % TEAM_NAMES[1 - ship.team].to_lower())
 		_show_msg("Tu coules un navire !" if ship.team == 1 else "L'ennemi coule un navire !")
 
+# Passe 8 : reattribution des roles a intervalle regulier (reaction
+# selon la difficulte), logique pure dans Logic.assign_roles.
+func _refresh_roles() -> void:
+	var info: Array = []
+	for s in ships:
+		info.append({"id": s.id, "team": s.team, "pos": s.pos, "hp": s.hp,
+			"sail_hp": s.sail_hp, "repairing": s.repairing, "sinking": s.sinking})
+	var roles: Dictionary = Logic.assign_roles(info, logic.flags, bases,
+		float(difficulty_params().flee_hp), float(difficulty_params().aggression))
+	for s in ships:
+		if roles.has(s.id):
+			s.role = roles[s.id]
+
+func _nearest_enemy(ship: Dictionary, max_dist: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := max_dist
+	for other in ships:
+		if other.team == ship.team or other.sinking > 0.0:
+			continue
+		var d: float = ship.pos.distance_to(other.pos)
+		if d < best_d:
+			best_d = d
+			best = other
+	return best
+
 func _bot_target(ship: Dictionary) -> Vector2:
 	var team: int = ship.team
+	var dir_home := 1.0 if team == 0 else -1.0
 	var enemy_flag: Dictionary = logic.flags[1 - team]
 	var own_flag: Dictionary = logic.flags[team]
-	if enemy_flag.carrier == ship.id:
-		return bases[team] + Vector2(42.0 if team == 0 else -42.0, 0)
-	if own_flag.carrier != -1:
-		# Chase the thief
-		return ships[own_flag.carrier].pos
-	if own_flag.dropped and ship.id % 3 == 1:
-		return own_flag.pos
-	if enemy_flag.carrier != -1:
-		return ships[enemy_flag.carrier].pos  # escort
-	# Attackers go for flag, one defender loiters near base
-	if ship.id % 3 == 2:
-		var home: Vector2 = bases[team] + Vector2(55.0 if team == 0 else -55.0, sin(time * 0.25 + ship.id) * 55.0)
-		return home
-	return enemy_flag.pos + Vector2(14.0 if team == 0 else -14.0, 0)
+	var slot := float(ship.id % 3) - 1.0
+	match String(ship.role):
+		"porteur":
+			# Viser le centre du fort : le score se declenche a 46,
+			# un point d'arrivee decale faisait orbiter le porteur.
+			return bases[team]
+		"reparation":
+			# Point d'anneau de reparation devant le fort, a l'abri.
+			return bases[team] + Vector2(dir_home * 44.0, slot * 18.0)
+		"intercepteur":
+			if own_flag.carrier != -1:
+				var thief: Dictionary = ships[own_flag.carrier]
+				return thief.pos + thief.vel * 1.2
+			return own_flag.pos
+		"retour":
+			return own_flag.pos
+		"escorte":
+			if enemy_flag.carrier != -1:
+				var carrier: Dictionary = ships[enemy_flag.carrier]
+				# Menace proche du porteur : s'interposer.
+				var threat := _nearest_enemy(carrier, 78.0)
+				if not threat.is_empty():
+					return threat.pos
+				# Sinon station derriere-laterale du porteur.
+				return carrier.pos + Vector2(-dir_home * 26.0, slot * 22.0)
+			return bases[team] + Vector2(dir_home * 55.0, slot * 30.0)
+		"defenseur":
+			# Ennemi proche du fort ou du drapeau : le charger.
+			var threat := _nearest_enemy(ship, 112.0)
+			if not threat.is_empty() \
+					and threat.pos.distance_to(bases[team]) < 118.0:
+				return threat.pos
+			return bases[team] + Vector2(dir_home * 58.0,
+				sin(time * 0.22 + float(ship.id) * 2.1) * 52.0)
+		_:  # attaquant
+			if enemy_flag.dropped:
+				return enemy_flag.pos
+			if enemy_flag.carrier != -1:
+				# Le porteur allie rentre, l'attaquant couvre le retour
+				# par le couloir oppose a l'escorte.
+				var carrier: Dictionary = ships[enemy_flag.carrier]
+				return carrier.pos + Vector2(-dir_home * 10.0, -slot * 34.0)
+			# Couloirs d'approche differents selon le slot : nord,
+			# centre, sud. Pas tous sur le meme point.
+			var approach: Vector2 = enemy_flag.pos \
+				+ Vector2(-dir_home * 16.0, slot * 30.0)
+			if ship.pos.distance_to(enemy_flag.pos) < 85.0:
+				# Cap direct sur le drapeau : la prise se fait a 40,
+				# un point decale de 16 faisait rater la prise.
+				return enemy_flag.pos
+			return approach
 
 func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> void:
 	var to: Vector2 = target - ship.pos
-	# Island avoidance
+	# Evitement des iles : repulsion plus composante tangentielle du
+	# cote de la cible, pour contourner au lieu de buter face au vent.
 	for isl in islands:
 		var d: Vector2 = ship.pos - isl.pos
 		var dist := d.length()
-		if dist < isl.r + 26.0 and dist > 0.1:
-			to += d.normalized() * (isl.r + 26.0 - dist) * 3.2
+		if dist < isl.r + 30.0 and dist > 0.1:
+			var push: float = (isl.r + 30.0 - dist) * 3.4
+			var tangent := Vector2(-d.y, d.x).normalized()
+			if tangent.dot(to) < 0.0:
+				tangent = -tangent
+			to += d.normalized() * push + tangent * push * 0.85
+	# Bordures du monde : repulsion douce vers l'interieur.
+	var margin := WORLD - 75.0
+	if absf(ship.pos.x) > margin:
+		to.x -= signf(ship.pos.x) * (absf(ship.pos.x) - margin) * 4.0
+	if absf(ship.pos.y) > margin:
+		to.y -= signf(ship.pos.y) * (absf(ship.pos.y) - margin) * 4.0
 	var desired := atan2(to.x, -to.y)
 	# Passe 6 : les bots subissent le vent. Cible face au vent : ils
 	# tirent des bords en zigzag au lieu de ramer droit dans le vent.
@@ -2165,8 +2273,12 @@ func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> v
 	ship.speed = move_toward(ship.speed, target_speed, rate * dt)
 
 func _update_wind() -> void:
-	wind_to = PI / 2.0 + sin(time * 0.011) * 0.55 + sin(time * 0.0037 + 1.3) * 0.35
-	wind_strength = clampf(0.98 + sin(time * 0.017 + 0.6) * 0.14 + sin(time * 0.0051) * 0.10, 0.72, 1.22)
+	var wt := time + wind_phase
+	# Le vent vire lentement sur 360 degres (periode ~28 min) : avant,
+	# il soufflait toujours vers l'est et favorisait structurellement
+	# l'attaque violette (mesure en simulation passe 8).
+	wind_to = PI / 2.0 + wt * 0.0037 + sin(wt * 0.011) * 0.35
+	wind_strength = clampf(0.98 + sin(wt * 0.017 + 0.6) * 0.14 + sin(wt * 0.0051) * 0.10, 0.72, 1.22)
 
 func wind_vector() -> Vector2:
 	return Vector2(sin(wind_to), -cos(wind_to))
@@ -2221,11 +2333,12 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 
 func _process(dt: float) -> void:
 	time += dt
-	_update_sky(dt)
+	if not player_is_bot:
+		_update_sky(dt)
 	_update_wind()
-	if wake_mat:
+	if wake_mat and not player_is_bot:
 		wake_mat.set_shader_parameter("wake_time", time)
-	if water_mat:
+	if water_mat and not player_is_bot:
 		water_mat.set_shader_parameter("wave_time", time)
 		var ship_data: Array = []
 		for ship in ships:
@@ -2266,6 +2379,8 @@ func _process(dt: float) -> void:
 				var base := 27.0 if Input.is_key_pressed(KEY_SHIFT) else 19.0
 				target_speed = base * Logic.wind_factor(ship.heading, wind_to) \
 					* wind_strength * Logic.sail_speed_factor(ship.sail_hp)
+				if logic.flags[1 - ship.team].carrier == ship.id:
+					target_speed *= 1.08
 			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 				target_speed = -6.0
 			# Acceleration lente sous voile, deceleration plus douce
@@ -2277,27 +2392,51 @@ func _process(dt: float) -> void:
 			if Input.is_key_pressed(KEY_A): _fire(ship, -1.0)
 			if Input.is_key_pressed(KEY_E): _fire(ship, 1.0)
 		else:
-			_steer(ship, _bot_target(ship), dt,
-				20.5 * ship.skill * Logic.sail_speed_factor(ship.sail_hp))
-			# Tir quand un ennemi est au travers, a portee, sans ile
-			# entre les deux. Traverse des canons bornee, dispersion
-			# selon l'adresse du bot.
+			ship.role_timer -= dt
+			if ship.role_timer <= 0.0:
+				ship.role_timer = float(difficulty_params().decision)
+				_refresh_roles()
+			var bot_speed: float = 22.0 * ship.skill * float(difficulty_params().speed) \
+				* Logic.sail_speed_factor(ship.sail_hp)
+			if String(ship.role) == "porteur":
+				bot_speed *= 1.14
+			_steer(ship, _bot_target(ship), dt, bot_speed)
+			# Tir : cible prioritaire au travers, a portee, sans ile
+			# entre les deux. Porteur ennemi d'abord, puis coque basse,
+			# puis distance. Traverse bornee, dispersion selon adresse
+			# et difficulte, cadence de decision selon reaction.
 			var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 			var right := Vector2(-fwd.y, fwd.x)
+			var best: Dictionary = {}
+			var best_score := -1.0e9
+			var best_side := 1.0
 			for other in ships:
 				if other.team == ship.team or other.sinking > 0.0:
 					continue
 				var rel: Vector2 = other.pos - ship.pos
 				var dist := rel.length()
-				if dist < Logic.CANNON_RANGE and dist > 14.0:
-					var side_dot := rel.normalized().dot(right)
-					if absf(side_dot) > 0.78 and rng.randf() < dt * 1.6 * ship.skill \
-							and not Logic.segment_blocked(ship.pos, other.pos, islands):
-						var side := signf(side_dot)
-						var aim := clampf((right * side).angle_to(rel.normalized()), -0.42, 0.42)
-						# Anticipation simple : viser devant la cible.
-						aim -= clampf(other.vel.dot(fwd) / Logic.BALL_SPEED, -0.18, 0.18) * side
-						_fire(ship, side, clampf(aim, -0.46, 0.46))
+				if dist >= Logic.CANNON_RANGE or dist <= 14.0:
+					continue
+				var side_dot := rel.normalized().dot(right)
+				if absf(side_dot) <= 0.78:
+					continue
+				if Logic.segment_blocked(ship.pos, other.pos, islands):
+					continue
+				var score: float = -dist + (100.0 - other.hp) * 0.6
+				if logic.flags[ship.team].carrier == other.id:
+					score += 120.0
+				if score > best_score:
+					best_score = score
+					best = other
+					best_side = signf(side_dot)
+			if not best.is_empty() and rng.randf() < dt * 1.6 * ship.skill \
+					* float(difficulty_params().reaction) \
+					* float(difficulty_params().aggression):
+				var rel2: Vector2 = best.pos - ship.pos
+				var aim := clampf((right * best_side).angle_to(rel2.normalized()), -0.42, 0.42)
+				# Anticipation simple : viser devant la cible.
+				aim -= clampf(best.vel.dot(fwd) / Logic.BALL_SPEED, -0.18, 0.18) * best_side
+				_fire(ship, best_side, clampf(aim, -0.46, 0.46))
 		var fwd2 := Vector2(sin(ship.heading), -cos(ship.heading))
 		var right_pre := Vector2(-fwd2.y, fwd2.x)
 		var leeway := wind_vector().dot(right_pre) * wind_strength * 0.85 * clampf(absf(ship.speed) / 19.0, 0.0, 1.0)
@@ -2314,8 +2453,8 @@ func _process(dt: float) -> void:
 		# CTF interactions
 		for home in 2:
 			var f: Dictionary = logic.flags[home]
-			if f.carrier == -1 and ship.pos.distance_to(f.pos) < 17.0:
-				var ev: String = logic.touch_flag(ship.id, ship.team)
+			if f.carrier == -1 and ship.pos.distance_to(f.pos) < Logic.FLAG_TOUCH_RADIUS:
+				var ev: String = logic.touch_flag(ship.id, ship.team, home)
 				if ev == "pickup":
 					_show_msg("%s %s le drapeau %s !" % ["Tu prends" if ship.player else TEAM_NAMES[ship.team] + " prennent", "", TEAM_NAMES[home].to_lower()])
 					_play("bell", Vector3(ship.pos.x, 6, ship.pos.y), -5.0)
@@ -2375,9 +2514,10 @@ func _process(dt: float) -> void:
 		sail_m.set_shader_parameter("phase_offset", float(ship.id) * 2.39)
 		var bow_pos: Vector2 = ship.pos + fwd2 * 7.0
 		var crest := clampf(wave_height(bow_pos, time) * 1.4 + 0.35, 0.0, 1.0)
-		(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest)
-		(ship.stern_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 4.0) / 18.0, 0.0, 0.8)
-		_update_wake(ship, dt)
+		if not player_is_bot:
+			(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest)
+			(ship.stern_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 4.0) / 18.0, 0.0, 0.8)
+			_update_wake(ship, dt)
 	# Cannonballs
 	for i in range(balls.size() - 1, -1, -1):
 		var b: Dictionary = balls[i]
@@ -2417,11 +2557,12 @@ func _process(dt: float) -> void:
 		if dead:
 			# La trainee finit de se dissiper apres la mort du boulet.
 			var trail := b.trail as GPUParticles3D
-			node.remove_child(trail)
-			trail.position = node.position
-			add_child(trail)
-			trail.emitting = false
-			get_tree().create_timer(0.5).timeout.connect(trail.queue_free)
+			if trail != null:
+				node.remove_child(trail)
+				trail.position = node.position
+				add_child(trail)
+				trail.emitting = false
+				get_tree().create_timer(0.5).timeout.connect(trail.queue_free)
 			node.queue_free()
 			balls.remove_at(i)
 	# Flag visuals follow carriers
@@ -2462,6 +2603,8 @@ func _process(dt: float) -> void:
 		cam_shake = maxf(0.0, cam_shake - dt * 2.6)
 		var sh := cam_shake * cam_shake * 0.55
 		cam.position += Vector3(sin(time * 61.0), sin(time * 53.0 + 1.7), cos(time * 47.0)) * sh
+	if player_is_bot:
+		return
 	# HUD
 	score_label.text = "VIOLETS  %d : %d  ROUGES" % [logic.score[0], logic.score[1]]
 	var parts: Array = []

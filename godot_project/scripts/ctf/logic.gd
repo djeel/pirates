@@ -3,6 +3,10 @@ extends RefCounted
 ## Pure capture-the-flag rules, unit tested headless.
 
 const WIN_SCORE := 3
+# Rayon de prise/retour du drapeau. Le fort est une ile de rayon 30
+# et la collision garde les navires a 35 du centre : un rayon de 17
+# rendait la prise impossible (decouvert en simulation passe 8).
+const FLAG_TOUCH_RADIUS := 40.0
 var score := [0, 0]
 var winner := -1
 # flags[home] = {carrier:int(-1 none), pos:Vector2, dropped:bool}
@@ -14,19 +18,21 @@ func _init(base_positions: Array) -> void:
 	for i in 2:
 		flags.append({"carrier": -1, "pos": bases[i], "dropped": false})
 
-func touch_flag(ship_id: int, team: int) -> String:
-	for home in 2:
-		var f: Dictionary = flags[home]
-		if f.carrier != -1:
-			continue
-		if home != team:
-			f.carrier = ship_id
-			f.dropped = false
-			return "pickup"
-		if f.dropped:
-			f.pos = bases[home]
-			f.dropped = false
-			return "return"
+# home : equipe proprietaire du drapeau touche. Explicite depuis la
+# passe 8 : sans lui, un defenseur pres de son fort prenait le
+# drapeau ennemi a distance (bug revele par la simulation).
+func touch_flag(ship_id: int, team: int, home: int) -> String:
+	var f: Dictionary = flags[home]
+	if f.carrier != -1:
+		return ""
+	if home != team:
+		f.carrier = ship_id
+		f.dropped = false
+		return "pickup"
+	if f.dropped:
+		f.pos = bases[home]
+		f.dropped = false
+		return "return"
 	return ""
 
 func drop_flag(ship_id: int, pos: Vector2) -> bool:
@@ -244,3 +250,127 @@ static func segment_blocked(a: Vector2, b: Vector2, islands: Array) -> bool:
 		if center.distance_to(a + ab * t) < float(isl.r) * 0.92:
 			return true
 	return false
+
+# ---------------------------------------------------------------------------
+# Passe 8 : bots coordonnes et difficulte.
+# assign_roles est pure : elle recoit l'etat simplifie des navires et
+# des drapeaux, rend un role par navire. Roles : porteur, escorte,
+# intercepteur, retour, defenseur, attaquant, reparation.
+# Coordination : un seul intercepteur principal sur le voleur, un seul
+# retour sur le drapeau tombe, une escorte pres du porteur, les
+# attaquants prennent des couloirs differents (gere dans main.gd).
+# ---------------------------------------------------------------------------
+
+const DIFFICULTIES := {
+	"facile": {"speed": 0.82, "spread": 1.9, "reaction": 0.55,
+		"aggression": 0.7, "decision": 0.9, "flee_hp": 34.0},
+	"normal": {"speed": 1.0, "spread": 1.0, "reaction": 1.0,
+		"aggression": 1.0, "decision": 0.5, "flee_hp": 24.0},
+	"difficile": {"speed": 1.1, "spread": 0.55, "reaction": 1.6,
+		"aggression": 1.35, "decision": 0.3, "flee_hp": 18.0},
+}
+
+static func difficulty_params(name: String) -> Dictionary:
+	return DIFFICULTIES.get(name, DIFFICULTIES["normal"])
+
+# ships_info : [{id, team, pos, hp, sail_hp, repairing, sinking}]
+# flags_info : [{carrier, pos, dropped}] indexe par equipe proprietaire
+# bases : [Vector2, Vector2]. flee_hp : seuil de reparation.
+static func assign_roles(ships_info: Array, flags_info: Array,
+		bases: Array, flee_hp: float, aggression: float = 1.0) -> Dictionary:
+	var roles := {}
+	for team in 2:
+		var mates: Array = []
+		for s in ships_info:
+			if int(s.team) == team and float(s.get("sinking", 0.0)) == 0.0:
+				mates.append(s)
+		if mates.is_empty():
+			continue
+		var own_flag: Dictionary = flags_info[team]
+		var enemy_flag: Dictionary = flags_info[1 - team]
+		var free: Array = []
+		for s in mates:
+			var id := int(s.id)
+			if int(enemy_flag.carrier) == id:
+				roles[id] = "porteur"
+			elif float(s.hp) < flee_hp or (bool(s.get("repairing", false))
+					and (float(s.hp) < 85.0 or float(s.sail_hp) < 80.0)):
+				# Fuite et reparation, sauf porteur qui rentre deja.
+				roles[id] = "reparation"
+			else:
+				free.append(s)
+		if free.is_empty():
+			continue
+		# Tri par distance a un point, pour designer les plus proches.
+		var by_dist := func(point: Vector2) -> Array:
+			var sorted := free.duplicate()
+			sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return (a.pos as Vector2).distance_to(point) \
+					< (b.pos as Vector2).distance_to(point))
+			return sorted
+		var taken := {}
+		var claim := func(s: Dictionary, role: String) -> void:
+			roles[int(s.id)] = role
+			taken[int(s.id)] = true
+		# Drapeau propre vole : le plus proche du voleur intercepte,
+		# un deuxieme seulement si l'equipe est au complet.
+		if int(own_flag.carrier) != -1:
+			var thief_pos: Vector2 = own_flag.pos
+			for s in ships_info:
+				if int(s.id) == int(own_flag.carrier):
+					thief_pos = s.pos
+			var sorted: Array = by_dist.call(thief_pos)
+			claim.call(sorted[0], "intercepteur")
+		# Drapeau propre tombe : le plus proche le rend.
+		elif bool(own_flag.dropped):
+			var sorted: Array = by_dist.call(own_flag.pos)
+			for s in sorted:
+				if not taken.has(int(s.id)):
+					claim.call(s, "retour")
+					break
+		# Porteur allie : le plus proche libre escorte.
+		if int(enemy_flag.carrier) != -1:
+			var carrier_pos: Vector2 = enemy_flag.pos
+			for s in ships_info:
+				if int(s.id) == int(enemy_flag.carrier):
+					carrier_pos = s.pos
+			var sorted: Array = by_dist.call(carrier_pos)
+			for s in sorted:
+				if not taken.has(int(s.id)):
+					claim.call(s, "escorte")
+					break
+		# Reste : un defenseur pres de la base si personne ne defend
+		# deja le drapeau, les autres attaquent.
+		var rest: Array = []
+		for s in free:
+			if not taken.has(int(s.id)):
+				rest.append(s)
+		if not rest.is_empty():
+			var has_defender := false
+			for s in free:
+				if roles.get(int(s.id), "") in ["intercepteur", "retour"]:
+					has_defender = true
+			# Le defenseur est le plus proche de la base, sauf si un
+			# attaquant est deja loin devant (il continue son raid).
+			var sorted := rest.duplicate()
+			sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return (a.pos as Vector2).distance_to(bases[team]) \
+					< (b.pos as Vector2).distance_to(bases[team]))
+			# Agressivite : difficile ne laisse personne en defense,
+			# facile en laisse deux si l'equipe est au complet.
+			var defenders_wanted := 1
+			if aggression >= 1.3:
+				defenders_wanted = 0
+			elif aggression < 0.85 and rest.size() >= 3:
+				defenders_wanted = 2
+			var defenders := 0
+			for i in sorted.size():
+				var s: Dictionary = sorted[i]
+				var far_forward: bool = (s.pos as Vector2).distance_to(bases[1 - team]) < 150.0
+				if not has_defender and rest.size() >= 2 and not far_forward \
+						and defenders < defenders_wanted:
+					roles[int(s.id)] = "defenseur"
+					defenders += 1
+				else:
+					roles[int(s.id)] = "attaquant"
+	return roles

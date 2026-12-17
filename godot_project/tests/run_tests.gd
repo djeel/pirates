@@ -3,14 +3,14 @@ func _init() -> void:
 	var Logic = load("res://scripts/ctf/logic.gd")
 	var bases = [Vector2(-190, 0), Vector2(190, 0)]
 	var s = Logic.new(bases)
-	assert(s.touch_flag(1, 0) == "pickup")
+	assert(s.touch_flag(1, 0, 1) == "pickup")
 	assert(s.try_score(1, 0))
 	assert(s.score[0] == 1)
-	assert(s.touch_flag(2, 1) == "pickup")
-	assert(s.touch_flag(1, 0) == "pickup")
+	assert(s.touch_flag(2, 1, 0) == "pickup")
+	assert(s.touch_flag(1, 0, 1) == "pickup")
 	assert(not s.try_score(1, 0), "own flag away must block")
 	assert(s.drop_flag(2, Vector2.ZERO))
-	assert(s.touch_flag(3, 0) == "return")
+	assert(s.touch_flag(3, 0, 0) == "return")
 	assert(s.try_score(1, 0))
 	assert(absf(Logic.angle_diff(0.1, TAU - 0.1) - 0.2) < 0.0001)
 	# Passe 5 : cycle de lumiere, jamais de nuit noire, boucle continue.
@@ -116,5 +116,82 @@ func _init() -> void:
 				assert(to_sink <= 4.0, "trop de bordees pour couler a 40")
 	print("COMBAT reparation coque_pleine=%.1fs voiles_pleines=%.1fs rayon=%.0f" % [
 		100.0 / Logic.REPAIR_HULL_RATE, 100.0 / Logic.REPAIR_SAIL_RATE, Logic.REPAIR_RADIUS])
+	# Passe 8 : difficulte exposee, defaut normal coherent.
+	var facile: Dictionary = Logic.difficulty_params("facile")
+	var normal: Dictionary = Logic.difficulty_params("normal")
+	var difficile: Dictionary = Logic.difficulty_params("difficile")
+	assert(facile.speed < normal.speed and normal.speed < difficile.speed)
+	assert(facile.spread > normal.spread and normal.spread > difficile.spread)
+	assert(facile.reaction < normal.reaction and normal.reaction < difficile.reaction)
+	assert(Logic.difficulty_params("inconnue").speed == normal.speed, "fallback normal")
+	print("DIFFICULTE facile vitesse=%.2f dispersion=%.2f reaction=%.2f | normal 1/1/1 | difficile vitesse=%.2f dispersion=%.2f reaction=%.2f" % [
+		facile.speed, facile.spread, facile.reaction,
+		difficile.speed, difficile.spread, difficile.reaction])
+	# Roles : scenario de depart, un defenseur et deux attaquants.
+	var mk := func(id: int, team: int, pos: Vector2, hp := 100.0) -> Dictionary:
+		return {"id": id, "team": team, "pos": pos, "hp": hp,
+			"sail_hp": 100.0, "repairing": false, "sinking": 0.0}
+	var flags0 = [{"carrier": -1, "pos": bases[0], "dropped": false},
+		{"carrier": -1, "pos": bases[1], "dropped": false}]
+	var start_info = [mk.call(0, 0, Vector2(-148, -22)), mk.call(1, 0, Vector2(-148, 0)),
+		mk.call(2, 0, Vector2(-148, 22)), mk.call(3, 1, Vector2(148, -22)),
+		mk.call(4, 1, Vector2(148, 0)), mk.call(5, 1, Vector2(148, 22))]
+	var roles0: Dictionary = Logic.assign_roles(start_info, flags0, bases, 30.0)
+	for team in 2:
+		var counts := {}
+		for id in roles0:
+			if int(id) / 3 == team:
+				counts[roles0[id]] = int(counts.get(roles0[id], 0)) + 1
+		assert(int(counts.get("defenseur", 0)) == 1, "un defenseur par equipe: %s" % str(counts))
+		assert(int(counts.get("attaquant", 0)) == 2, "deux attaquants: %s" % str(counts))
+	# Porteur allie : escorte designee, pas tous sur le porteur.
+	var flags1 = [{"carrier": -1, "pos": bases[0], "dropped": false},
+		{"carrier": 0, "pos": Vector2(60, 0), "dropped": false}]
+	var info1 = [mk.call(0, 0, Vector2(60, 0)), mk.call(1, 0, Vector2(20, 30)),
+		mk.call(2, 0, Vector2(-120, -40)), mk.call(3, 1, Vector2(148, 0)),
+		mk.call(4, 1, Vector2(100, 40)), mk.call(5, 1, Vector2(148, 22))]
+	var roles1: Dictionary = Logic.assign_roles(info1, flags1, bases, 30.0)
+	assert(roles1[0] == "porteur" and roles1[1] == "escorte", "escorte du porteur: %s" % str(roles1))
+	# Voleur ennemi : intercepteurs coordonnes, pas trois sur lui.
+	var flags2 = [{"carrier": 4, "pos": Vector2(-40, 0), "dropped": false},
+		{"carrier": -1, "pos": bases[1], "dropped": false}]
+	var info2 = [mk.call(0, 0, Vector2(-60, 10)), mk.call(1, 0, Vector2(-20, -30)),
+		mk.call(2, 0, Vector2(-148, 22)), mk.call(3, 1, Vector2(148, 0)),
+		mk.call(4, 1, Vector2(-40, 0)), mk.call(5, 1, Vector2(60, 30))]
+	var roles2: Dictionary = Logic.assign_roles(info2, flags2, bases, 30.0)
+	assert(roles2[4] == "porteur")
+	assert(roles2[0] == "intercepteur", "plus proche intercepte: %s" % str(roles2))
+	# Drapeau tombe : un seul retour. Coque basse : reparation.
+	var flags3 = [{"carrier": -1, "pos": Vector2(-30, 20), "dropped": true},
+		{"carrier": -1, "pos": bases[1], "dropped": false}]
+	var info3 = [mk.call(0, 0, Vector2(-50, 10)), mk.call(1, 0, Vector2(0, -60), 18.0),
+		mk.call(2, 0, Vector2(-148, 22)), mk.call(3, 1, Vector2(148, 0)),
+		mk.call(4, 1, Vector2(100, 40)), mk.call(5, 1, Vector2(148, 22))]
+	var roles3: Dictionary = Logic.assign_roles(info3, flags3, bases, 30.0)
+	assert(roles3[0] == "retour" and roles3[1] == "reparation", "retour et reparation: %s" % str(roles3))
+	# Cas limites CTF : victoire a 3, restart propre, double prise
+	# impossible, reprise du drapeau tombe par l'ennemi.
+	var m = Logic.new(bases)
+	for round_i in 3:
+		assert(m.touch_flag(0, 0, 1) == "pickup")
+		assert(m.touch_flag(1, 0, 1) == "", "drapeau deja porte, pas de double prise")
+		assert(not m.try_score(1, 0), "non-porteur ne marque pas")
+		assert(m.try_score(0, 0))
+	assert(m.winner == 0 and m.score[0] == 3, "victoire a 3 captures")
+	var fresh = Logic.new(bases)
+	assert(fresh.score == [0, 0] and fresh.winner == -1, "restart propre")
+	assert(fresh.flags[0].carrier == -1 and not fresh.flags[0].dropped)
+	assert(fresh.touch_flag(3, 1, 0) == "pickup")
+	assert(fresh.drop_flag(3, Vector2(10, 10)), "perte a la mer")
+	assert(fresh.touch_flag(4, 1, 0) == "pickup", "reprise par un allie du porteur tombe")
+	assert(fresh.drop_flag(4, Vector2(20, 0)))
+	assert(fresh.touch_flag(0, 0, 0) == "return", "retour par le proprietaire")
+	assert(fresh.touch_flag(0, 0, 1) == "pickup", "apres retour, le drapeau ennemi reste prenable")
+	assert(Logic.FLAG_TOUCH_RADIUS > 35.0, "prise possible malgre la collision du fort (35)")
+	# Regression passe 8 : toucher son propre drapeau a la base ne
+	# prend pas le drapeau ennemi a distance.
+	var reg = Logic.new(bases)
+	assert(reg.touch_flag(5, 1, 1) == "", "defenseur chez lui ne prend rien")
+	assert(reg.flags[0].carrier == -1, "drapeau ennemi toujours a sa base")
 	print("CTF LOGIC TESTS OK")
 	quit(0)

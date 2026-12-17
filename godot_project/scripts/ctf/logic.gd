@@ -121,3 +121,46 @@ static func day_palette(phase: float) -> Dictionary:
 		"star_strength": lerpf(float(a[10]), float(b[10]), t),
 		"saturation": lerpf(float(a[11]), float(b[11]), t),
 	}
+
+# ---------------------------------------------------------------------------
+# Passe 6 : vent et allures. Convention du jeu : heading 0 = nord (-z),
+# avant = (sin h, -cos h). wind_to = direction vers laquelle le vent
+# souffle, meme convention d'angle. point_of_sail = angle entre l'avant
+# et la source du vent : 0 face au vent, PI vent arriere.
+# Fonctions pures, testees et mesurees dans tests/run_tests.gd.
+# ---------------------------------------------------------------------------
+
+static func point_of_sail(heading: float, wind_to: float) -> float:
+	return absf(angle_diff(heading, wind_to + PI))
+
+static func wind_factor(heading: float, wind_to: float) -> float:
+	# Pas de zone morte frustrante : face au vent on avance encore a
+	# 38 % de la vitesse de base. Grand largue le plus rapide, vent
+	# arriere rapide mais un peu moins (voiles masquees), travers bon.
+	var point := point_of_sail(heading, wind_to)
+	var base := 0.38 + 0.62 * pow(sin(point * 0.5), 1.35)
+	var reach_bonus := 0.16 * pow(sin(point), 2.0) * sin(point * 0.5)
+	return minf(base + reach_bonus, 1.08)
+
+static func sail_fullness(heading: float, wind_to: float) -> float:
+	# 0 = voile qui faseye face au vent, 1 = voile pleine au portant.
+	var point := point_of_sail(heading, wind_to)
+	return clampf(sin(point * 0.5) * 1.25 - 0.08, 0.0, 1.0)
+
+static func allure_name(heading: float, wind_to: float) -> String:
+	var deg := rad_to_deg(point_of_sail(heading, wind_to))
+	if deg < 35.0:
+		return "face au vent"
+	if deg < 65.0:
+		return "près"
+	if deg < 115.0:
+		return "travers"
+	if deg < 155.0:
+		return "grand largue"
+	return "vent arrière"
+
+static func compass_name(angle: float) -> String:
+	# Angle convention heading : 0 nord, PI/2 est, PI sud, -PI/2 ouest.
+	var names := ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"]
+	var idx := int(round(fposmod(angle, TAU) / (TAU / 8.0))) % 8
+	return names[idx]

@@ -61,6 +61,19 @@ var fill_light: DirectionalLight3D
 var vignette_mat: ShaderMaterial
 var dusk_lamps: Array = []
 
+# --- Passe 6 : vent, gite, sillage, camera ---
+# Vent global lentement variable. wind_to : direction vers laquelle il
+# souffle (convention heading, PI/2 = vers l'est au depart, vent
+# arriere pour le joueur qui part vers le centre).
+var wind_to := PI / 2.0
+var wind_strength := 1.0
+var wind_label: Label
+var cam_dist := 46.0
+var cam_dist_target := 46.0
+var cam_shake := 0.0
+var soft_texture: Texture2D
+var wake_mat: ShaderMaterial
+
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -715,7 +728,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
 
 func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
-	islands.append({"pos": pos, "r": r})
+	islands.append({"pos": pos, "r": r, "h": h})
 	var cfg := _island_cfg(pos, r, h, flat_r)
 	var root := Node3D.new()
 	root.name = "Ile_%d_%d" % [int(pos.x), int(pos.y)]
@@ -1283,9 +1296,63 @@ func _part(parent: Node3D, mesh: Mesh, pos: Vector3, material: Material, rot := 
 	parent.add_child(mi)
 	return mi
 
+
+# Texture douce generee en code (disque a bord fondu) : fini les carres
+# blancs des particules a quad brut signales en passes 3 et 4.
+func _soft_texture() -> Texture2D:
+	if soft_texture:
+		return soft_texture
+	var size := 64
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	for y in size:
+		for x in size:
+			var d := Vector2(x - size / 2.0, y - size / 2.0).length() / (size / 2.0)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a * a * (3.0 - 2.0 * a)))
+	soft_texture = ImageTexture.create_from_image(img)
+	return soft_texture
+
+func _spray_emitter(amount: int, lifetime: float, vel_min: float, vel_max: float, spread: float, scale_max: float) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = lifetime
+	p.local_coords = false
+	p.amount_ratio = 0.0
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 1, 0)
+	pm.spread = spread
+	pm.initial_velocity_min = vel_min
+	pm.initial_velocity_max = vel_max
+	pm.gravity = Vector3(0, -7.5, 0)
+	pm.scale_min = 0.45
+	pm.scale_max = scale_max
+	pm.color = Color(0.94, 0.98, 0.97, 0.55)
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.85))
+	ramp.set_color(1, Color(1, 1, 1, 0.0))
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pm.color_ramp = ramp_tex
+	p.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.5, 1.5)
+	var qm := StandardMaterial3D.new()
+	qm.albedo_texture = _soft_texture()
+	qm.albedo_color = Color(0.94, 0.98, 0.97, 0.5)
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	quad.material = qm
+	p.draw_pass_1 = quad
+	return p
+
 func _build_ship_mesh(team: int) -> Node3D:
 	var root := Node3D.new()
-	var m := _ship_materials(team)
+	var m := _ship_materials(team).duplicate()
+	# Copie par navire : gonflement et faseyement selon son allure.
+	m.sail = (m.sail as ShaderMaterial).duplicate()
+	root.set_meta("sail_mat", m.sail)
 	# Coque courbee par sections, pont en planches, lisse de pavois.
 	_part(root, _hull_mesh(), Vector3.ZERO, m.hull)
 	_part(root, _deck_mesh(), Vector3.ZERO, m.deck)
@@ -1399,43 +1466,43 @@ func _build_ship_mesh(team: int) -> Node3D:
 	var pen := _make_flag(TEAM_COLORS[team], 2.7)
 	pen.position = Vector3(0, 15.75, 0.1)
 	root.add_child(pen)
-	# Sillage.
-	var wake := GPUParticles3D.new()
-	wake.amount = 42
-	wake.lifetime = 1.6
-	wake.local_coords = false
-	var pm := ParticleProcessMaterial.new()
-	pm.direction = Vector3(0, 1, 0)
-	pm.spread = 32.0
-	pm.initial_velocity_min = 1.2
-	pm.initial_velocity_max = 2.6
-	pm.gravity = Vector3(0, -1.5, 0)
-	pm.scale_min = 0.7
-	pm.scale_max = 1.6
-	pm.color = Color(0.92, 0.97, 0.96, 0.28)
-	wake.process_material = pm
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.1, 1.1)
-	var qm := StandardMaterial3D.new()
-	qm.albedo_color = Color(0.92, 0.97, 0.96, 0.26)
-	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	quad.material = qm
-	wake.draw_pass_1 = quad
-	wake.position = Vector3(0, 0.5, 6.4)
-	root.add_child(wake)
+	# Embruns de proue et ecume de poupe : particules douces a texture
+	# ronde fondue, debit pilote par la vitesse et la houle (passe 6).
+	# La trainee principale est un ruban d'ecume en espace monde,
+	# construit par _update_wake, pas des particules.
+	var bow_spray := _spray_emitter(90, 0.85, 2.2, 5.2, 46.0, 1.9)
+	bow_spray.position = Vector3(0, 0.7, -7.0)
+	root.add_child(bow_spray)
+	root.set_meta("bow_spray", bow_spray)
+	var stern_spray := _spray_emitter(60, 1.15, 0.7, 2.0, 38.0, 2.4)
+	stern_spray.position = Vector3(0, 0.45, 6.3)
+	root.add_child(stern_spray)
+	root.set_meta("stern_spray", stern_spray)
 	return root
 
 func _spawn_ship(team: int, is_player: bool) -> void:
 	var node := _build_ship_mesh(team)
 	add_child(node)
 	var idx := ships.size()
+	# Ruban de sillage en espace monde, reconstruit chaque frame.
+	if wake_mat == null:
+		wake_mat = ShaderMaterial.new()
+		wake_mat.shader = load("res://shaders/wake.gdshader")
+	var wake_node := MeshInstance3D.new()
+	wake_node.material_override = wake_mat
+	wake_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wake_node)
 	var ship := {
 		"id": idx, "team": team, "player": is_player, "node": node,
 		"pos": Vector2.ZERO, "heading": 0.0, "speed": 0.0, "hp": 100.0,
 		"cooldown": 0.0, "respawn": 0.0, "sinking": 0.0, "skill": rng.randf_range(0.75, 1.05),
 		"wander": rng.randf() * TAU,
+		"turn_rate": 0.0, "heel": 0.0, "vel": Vector2.ZERO,
+		"tack_side": 1.0 if idx % 2 == 0 else -1.0, "tack_timer": 0.0,
+		"sail_mat": node.get_meta("sail_mat"),
+		"bow_spray": node.get_meta("bow_spray"),
+		"stern_spray": node.get_meta("stern_spray"),
+		"wake_node": wake_node, "wake_points": [], "wake_timer": 0.0,
 	}
 	ships.append(ship)
 	_reset_ship(ship)
@@ -1449,6 +1516,10 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.hp = 100.0
 	ship.sinking = 0.0
 	ship.respawn = 0.0
+	ship.turn_rate = 0.0
+	ship.heel = 0.0
+	ship.vel = Vector2.ZERO
+	ship.wake_points.clear()
 	(ship.node as Node3D).visible = true
 
 func _setup_audio() -> void:
@@ -1588,6 +1659,11 @@ func _build_hud() -> void:
 	hp_bar.custom_minimum_size = Vector2(240, 16)
 	hp_bar.size = Vector2(240, 16)
 	layer.add_child(hp_bar)
+	wind_label = Label.new()
+	wind_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	wind_label.position = Vector2(18, -112)
+	wind_label.add_theme_font_size_override("font_size", 16)
+	layer.add_child(wind_label)
 	speed_label = Label.new()
 	speed_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	speed_label.position = Vector2(18, -84)
@@ -1627,6 +1703,11 @@ func _draw_minimap() -> void:
 		minimap.draw_circle(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), Color(0.76, 0.64, 0.42))
 	for team in 2:
 		minimap.draw_circle(c + bases[team] * scale_f, 6, TEAM_COLORS[team])
+	var wv := wind_vector()
+	var w_from := c - wv * (c.x - 14.0)
+	var w_to := c + wv * (c.x - 14.0)
+	minimap.draw_line(w_from, w_to, Color(0.75, 0.88, 0.98, 0.55), 2.0)
+	minimap.draw_circle(w_from, 4.0, Color(0.75, 0.88, 0.98, 0.9))
 	for ship in ships:
 		if ship.sinking > 0.0:
 			continue
@@ -1652,6 +1733,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		cam_pitch = clampf(cam_pitch + event.relative.y * 0.004, 0.12, 1.15)
 	if event is InputEventKey and event.pressed and event.keycode == KEY_R:
 		_restart()
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_dist_target = clampf(cam_dist_target - 5.0, 26.0, 82.0)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_dist_target = clampf(cam_dist_target + 5.0, 26.0, 82.0)
 
 func _fire(ship: Dictionary, side: float) -> void:
 	if ship.cooldown > 0.0 or ship.sinking > 0.0:
@@ -1673,6 +1759,7 @@ func _fire(ship: Dictionary, side: float) -> void:
 		balls.append({"node": node, "vel": Vector3(vel.x, 9.5, vel.y), "team": ship.team, "life": 3.2})
 	_play("cannon", Vector3(ship.pos.x, 3, ship.pos.y), -4.0)
 	if ship.player:
+		add_cam_shake(0.16)
 		var at := Vector3(ship.pos.x, 3, ship.pos.y)
 		get_tree().create_timer(0.9).timeout.connect(func() -> void: _play("reload", at, -10.0))
 	_burst(Vector3(ship.pos.x, 3.2, ship.pos.y) + Vector3(right.x, 0, right.y) * side * 5.0, Color(1.0, 0.72, 0.35), 14, 6.0)
@@ -1696,10 +1783,12 @@ func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.9, 0.9)
 	var qm := StandardMaterial3D.new()
+	qm.albedo_texture = _soft_texture()
 	qm.albedo_color = color
 	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	quad.material = qm
 	p.draw_pass_1 = quad
 	p.position = pos
@@ -1711,6 +1800,8 @@ func _damage(ship: Dictionary, amount: float, at: Vector3) -> void:
 	if ship.sinking > 0.0:
 		return
 	ship.hp -= amount
+	if ship.player:
+		add_cam_shake(0.55)
 	_burst(at, Color(0.95, 0.55, 0.25), 16, 8.0)
 	_play("hit", at, -8.0)
 	if ship.hp <= 0.0:
@@ -1748,14 +1839,84 @@ func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> v
 		if dist < isl.r + 26.0 and dist > 0.1:
 			to += d.normalized() * (isl.r + 26.0 - dist) * 3.2
 	var desired := atan2(to.x, -to.y)
+	# Passe 6 : les bots subissent le vent. Cible face au vent : ils
+	# tirent des bords en zigzag au lieu de ramer droit dans le vent.
+	ship.tack_timer -= dt
+	if Logic.point_of_sail(desired, wind_to) < 0.72:
+		if ship.tack_timer <= 0.0:
+			ship.tack_side = -ship.tack_side
+			ship.tack_timer = randf_range(9.0, 15.0)
+		desired += ship.tack_side * 0.82
 	var diff := Logic.angle_diff(desired, ship.heading)
-	ship.heading += clampf(diff, -0.85 * dt, 0.85 * dt)
-	var throttle := clampf(1.0 - absf(diff) * 0.55, 0.25, 1.0)
-	ship.speed = move_toward(ship.speed, max_speed * throttle, 7.0 * dt)
+	# Inertie de barre, comme le joueur.
+	var want_turn := clampf(diff * 1.6, -0.62, 0.62)
+	ship.turn_rate = move_toward(ship.turn_rate, want_turn, 1.5 * dt)
+	ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 10.0 + 0.45, 0.45, 1.0)
+	var throttle := clampf(1.0 - absf(diff) * 0.45, 0.30, 1.0)
+	var target_speed := max_speed * throttle * Logic.wind_factor(ship.heading, wind_to) * wind_strength
+	var rate := 3.6 if target_speed > ship.speed else 2.6
+	ship.speed = move_toward(ship.speed, target_speed, rate * dt)
+
+func _update_wind() -> void:
+	wind_to = PI / 2.0 + sin(time * 0.011) * 0.55 + sin(time * 0.0037 + 1.3) * 0.35
+	wind_strength = clampf(0.98 + sin(time * 0.017 + 0.6) * 0.14 + sin(time * 0.0051) * 0.10, 0.72, 1.22)
+
+func wind_vector() -> Vector2:
+	return Vector2(sin(wind_to), -cos(wind_to))
+
+# Tremblement camera prepare pour la passe 7 (impacts, abordages).
+func add_cam_shake(amount: float) -> void:
+	cam_shake = clampf(cam_shake + amount, 0.0, 1.2)
+
+# Ruban d'ecume : points de poupe echantillonnes, largeur qui grandit,
+# alpha qui fond avec l'age, hauteur sur la houle visible.
+func _update_wake(ship: Dictionary, dt: float) -> void:
+	var points: Array = ship.wake_points
+	ship.wake_timer -= dt
+	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
+	if ship.wake_timer <= 0.0 and absf(ship.speed) > 2.5 and ship.sinking == 0.0:
+		ship.wake_timer = 0.14
+		var stern: Vector2 = ship.pos - fwd * 6.0
+		points.push_front({"pos": stern, "right": Vector2(-fwd.y, fwd.x),
+			"age": 0.0, "strength": clampf(absf(ship.speed) / 20.0, 0.25, 1.0), "jitter": randf_range(0.82, 1.18)})
+	for i in range(points.size() - 1, -1, -1):
+		points[i].age += dt
+		if points[i].age > 3.6:
+			points.remove_at(i)
+	var node := ship.wake_node as MeshInstance3D
+	if points.size() < 2:
+		node.mesh = null
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in points.size() - 1:
+		var a: Dictionary = points[i]
+		var b: Dictionary = points[i + 1]
+		var quad: Array = []
+		for pt in [a, b]:
+			var age_f: float = clampf(pt.age / 3.6, 0.0, 1.0)
+			var half_w := lerpf(1.7, 6.2, pow(age_f, 0.7)) * (0.55 + 0.45 * float(pt.strength)) * float(pt.get("jitter", 1.0))
+			var alpha := (1.0 - age_f) * 0.55 * float(pt.strength)
+			var center: Vector2 = pt.pos
+			var right: Vector2 = pt.right
+			var y := wave_height(center, time) + 0.16
+			quad.append([
+				[Vector3(center.x - right.x * half_w, y, center.y - right.y * half_w), Vector2(0, age_f), alpha],
+				[Vector3(center.x + right.x * half_w, y, center.y + right.y * half_w), Vector2(1, age_f), alpha],
+			])
+		for idx in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+			var v: Array = quad[idx[0]][idx[1]]
+			st.set_uv(v[1])
+			st.set_color(Color(1, 1, 1, v[2]))
+			st.add_vertex(v[0])
+	node.mesh = st.commit()
 
 func _process(dt: float) -> void:
 	time += dt
 	_update_sky(dt)
+	_update_wind()
+	if wake_mat:
+		wake_mat.set_shader_parameter("wake_time", time)
 	if water_mat:
 		water_mat.set_shader_parameter("wave_time", time)
 		var ship_data: Array = []
@@ -1783,13 +1944,22 @@ func _process(dt: float) -> void:
 			var turn := 0.0
 			if Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_LEFT): turn -= 1.0
 			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): turn += 1.0
-			ship.heading += turn * 0.95 * dt * clampf(absf(ship.speed) / 9.0 + 0.35, 0.35, 1.0)
+			# Barre avec inertie : la vitesse de giration monte et
+			# retombe progressivement, l'efficacite suit l'erre.
+			ship.turn_rate = move_toward(ship.turn_rate, turn * 0.78, 2.2 * dt)
+			ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 9.0 + 0.35, 0.35, 1.0)
 			var target_speed := 0.0
 			if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
-				target_speed = 27.0 if Input.is_key_pressed(KEY_SHIFT) else 19.0
+				var base := 27.0 if Input.is_key_pressed(KEY_SHIFT) else 19.0
+				target_speed = base * Logic.wind_factor(ship.heading, wind_to) * wind_strength
 			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 				target_speed = -6.0
-			ship.speed = move_toward(ship.speed, target_speed, 6.5 * dt)
+			# Acceleration lente sous voile, deceleration plus douce
+			# encore quand on largue tout : inertie de coque.
+			var rate := 4.2 if target_speed > ship.speed else 2.4
+			if target_speed < 0.0:
+				rate = 5.0
+			ship.speed = move_toward(ship.speed, target_speed, rate * dt)
 			if Input.is_key_pressed(KEY_A): _fire(ship, -1.0)
 			if Input.is_key_pressed(KEY_E): _fire(ship, 1.0)
 		else:
@@ -1807,7 +1977,10 @@ func _process(dt: float) -> void:
 					if absf(side_dot) > 0.72 and rng.randf() < dt * 1.6 * ship.skill:
 						_fire(ship, signf(side_dot))
 		var fwd2 := Vector2(sin(ship.heading), -cos(ship.heading))
-		ship.pos += fwd2 * ship.speed * dt
+		var right_pre := Vector2(-fwd2.y, fwd2.x)
+		var leeway := wind_vector().dot(right_pre) * wind_strength * 0.85 * clampf(absf(ship.speed) / 19.0, 0.0, 1.0)
+		ship.vel = fwd2 * ship.speed + right_pre * leeway
+		ship.pos += ship.vel * dt
 		ship.pos.x = clampf(ship.pos.x, -WORLD, WORLD)
 		ship.pos.y = clampf(ship.pos.y, -WORLD, WORLD)
 		for isl in islands:
@@ -1843,8 +2016,25 @@ func _process(dt: float) -> void:
 		var right2 := Vector2(-fwd2.y, fwd2.x)
 		var pitch := clampf(atan(slope.dot(fwd2)) * 0.75, -0.09, 0.09)
 		var roll := clampf(atan(slope.dot(right2)) * 0.75, -0.10, 0.10)
+		# Gite : poussee laterale du vent (plus fort au travers) et
+		# inclinaison dans le virage, lissee pour le poids du navire.
+		var lateral := wind_vector().dot(right2)
+		var heel_target := clampf(-lateral * wind_strength * 0.13 * clampf(absf(ship.speed) / 16.0, 0.0, 1.0)
+			- ship.turn_rate * clampf(ship.speed, 0.0, 24.0) * 0.0035, -0.20, 0.20)
+		ship.heel = lerpf(ship.heel, heel_target, clampf(dt * 1.8, 0.0, 1.0))
 		node.position = Vector3(ship.pos.x, wave_height(ship.pos, time) * 0.85, ship.pos.y)
-		node.rotation = Vector3(pitch, -ship.heading, roll - clampf(ship.speed, 0, 27) * 0.0016)
+		node.rotation = Vector3(pitch, -ship.heading, roll + ship.heel)
+		# Voiles selon l'allure, embruns selon vitesse et crete de houle.
+		var fullness := Logic.sail_fullness(ship.heading, wind_to)
+		var sail_m := ship.sail_mat as ShaderMaterial
+		sail_m.set_shader_parameter("fullness", fullness)
+		sail_m.set_shader_parameter("luff", clampf(1.0 - fullness * 1.6, 0.0, 1.0) * clampf(absf(ship.speed) / 8.0 + 0.35, 0.0, 1.0))
+		sail_m.set_shader_parameter("phase_offset", float(ship.id) * 2.39)
+		var bow_pos: Vector2 = ship.pos + fwd2 * 7.0
+		var crest := clampf(wave_height(bow_pos, time) * 1.4 + 0.35, 0.0, 1.0)
+		(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest)
+		(ship.stern_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 4.0) / 18.0, 0.0, 0.8)
+		_update_wake(ship, dt)
 	# Cannonballs
 	for i in range(balls.size() - 1, -1, -1):
 		var b: Dictionary = balls[i]
@@ -1879,15 +2069,34 @@ func _process(dt: float) -> void:
 			f.pos = c.pos
 		else:
 			node.position = Vector3(f.pos.x + (10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
-	# Camera chase
+	# Camera chase : inertie, anticipation sur la vitesse reelle,
+	# recul et hauteur qui montent avec la vitesse, zoom molette.
 	var pfwd := Vector2(sin(player.heading), -cos(player.heading))
 	var desired_yaw := atan2(-pfwd.x, pfwd.y)
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		cam_yaw = lerp_angle(cam_yaw, desired_yaw, dt * 1.4)
-	var dist := 46.0
-	var cam_pos := Vector3(player.pos.x, 0, player.pos.y) + Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch)) * dist + Vector3(0, 7, 0)
-	cam.position = cam.position.lerp(cam_pos, clampf(dt * 4.5, 0.0, 1.0)) if time > 0.1 else cam_pos
-	cam.look_at(Vector3(player.pos.x, 6, player.pos.y) + Vector3(pfwd.x, 0, pfwd.y) * 14.0, Vector3.UP)
+	cam_dist = lerpf(cam_dist, cam_dist_target, clampf(dt * 5.0, 0.0, 1.0))
+	var speed_f := clampf(absf(player.speed) / 24.0, 0.0, 1.0)
+	var dist := cam_dist + speed_f * 9.0
+	var pitch_now := cam_pitch + speed_f * 0.07
+	var anchor := Vector3(player.pos.x, 0, player.pos.y) + Vector3(player.vel.x, 0, player.vel.y) * 0.35
+	var cam_pos := anchor + Vector3(sin(cam_yaw) * cos(pitch_now), sin(pitch_now), cos(cam_yaw) * cos(pitch_now)) * dist + Vector3(0, 7.0 + speed_f * 3.0, 0)
+	# Anti-clipping simple : remonter au-dessus du relief des iles.
+	for isl in islands:
+		var d := Vector2(cam_pos.x, cam_pos.z).distance_to(isl.pos)
+		var rr: float = isl.r + 8.0
+		if d < rr:
+			var min_y := (float(isl.get("h", 6.0)) + 5.0) * clampf(1.0 - d / rr, 0.0, 1.0) + 3.0
+			cam_pos.y = maxf(cam_pos.y, min_y)
+	cam_pos.y = maxf(cam_pos.y, wave_height(Vector2(cam_pos.x, cam_pos.z), time) + 3.2)
+	cam.position = cam.position.lerp(cam_pos, clampf(dt * 3.6, 0.0, 1.0)) if time > 0.1 else cam_pos
+	cam.fov = lerpf(cam.fov, 62.0 + speed_f * 4.5, clampf(dt * 2.5, 0.0, 1.0))
+	var look := Vector3(player.pos.x, 6, player.pos.y) + Vector3(player.vel.x, 0, player.vel.y) * 0.85 + Vector3(pfwd.x, 0, pfwd.y) * 10.0
+	cam.look_at(look, Vector3.UP)
+	if cam_shake > 0.001:
+		cam_shake = maxf(0.0, cam_shake - dt * 2.6)
+		var sh := cam_shake * cam_shake * 0.55
+		cam.position += Vector3(sin(time * 61.0), sin(time * 53.0 + 1.7), cos(time * 47.0)) * sh
 	# HUD
 	score_label.text = "VIOLETS  %d : %d  ROUGES" % [logic.score[0], logic.score[1]]
 	var parts: Array = []
@@ -1898,4 +2107,8 @@ func _process(dt: float) -> void:
 	flag_label.text = " · ".join(parts)
 	hp_bar.value = maxf(0.0, player.hp)
 	speed_label.text = "Coque %d %% · %.0f nœuds" % [int(maxf(0.0, player.hp)), absf(player.speed) * 0.9]
+	var beaufort := int(round(2.0 + wind_strength * 3.0))
+	wind_label.text = "Vent d'%s, force %d · allure : %s" % [
+		Logic.compass_name(wind_to + PI), beaufort,
+		Logic.allure_name(player.heading, wind_to)]
 	minimap.queue_redraw()

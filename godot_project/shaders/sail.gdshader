@@ -6,6 +6,12 @@ render_mode cull_disabled, diffuse_lambert;
 uniform vec3 cloth_color : source_color = vec3(0.93, 0.87, 0.74);
 uniform vec3 stripe_color : source_color = vec3(0.49, 0.23, 0.93);
 uniform float belly_amount = 0.85;
+// Passe 6 : pilotes par main.gd selon l'allure de chaque navire.
+// fullness 1 = voile pleine au portant, 0 = face au vent.
+// luff 1 = bordure qui faseye (face au vent), 0 = voile tendue.
+uniform float fullness = 1.0;
+uniform float luff = 0.0;
+uniform float phase_offset = 0.0;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -21,9 +27,19 @@ void vertex() {
 	// Retrecissement vers le haut, comme une vraie voile carree.
 	VERTEX.x *= mix(0.78, 1.0, UV.y);
 	float belly = sin(UV.x * 3.14159) * pow(sin(UV.y * 3.14159), 0.75);
-	float flutter = sin(TIME * 3.1 + UV.x * 9.0) * 0.07 * UV.y * UV.y;
+	// Gonflement selon l'allure : plein au portant, creux face au vent.
+	float belly_now = belly_amount * mix(0.18, 1.0, fullness);
+	// Faseyement : rapide, fort sur la bordure libre (bas et cotes),
+	// seulement quand luff monte (pres et face au vent).
+	float edge = pow(abs(UV.x - 0.5) * 2.0, 2.0) * 0.6 + UV.y * UV.y * 0.7;
+	float flog = sin(TIME * 17.0 + phase_offset + UV.x * 22.0 + UV.y * 9.0)
+		* 0.16 * luff * edge
+		+ sin(TIME * 23.0 + phase_offset * 1.7 + UV.y * 30.0) * 0.07 * luff * UV.y;
+	float flutter = sin(TIME * 3.1 + UV.x * 9.0) * 0.07 * UV.y * UV.y
+		* mix(1.6, 0.5, fullness);
 	// Gonflement vers la proue (-z local), le vent vient de l'arriere.
-	VERTEX.z -= belly * belly_amount + flutter;
+	VERTEX.z -= belly * belly_now + flutter + flog;
+	VERTEX.x += flog * 0.35;
 	VERTEX.y -= sin(UV.x * 3.14159) * 0.16 * UV.y;
 }
 

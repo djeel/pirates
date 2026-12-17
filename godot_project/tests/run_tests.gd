@@ -30,5 +30,23 @@ func _init() -> void:
 	var wrap_b = Logic.day_palette(0.001)
 	assert(absf(wrap_a.elevation_deg - wrap_b.elevation_deg) < 1.0, "boucle du cycle discontinue")
 	print("DAY CYCLE min_elev=%.1f max_star=%.2f" % [min_elev, max_star])
+	# Passe 6 : vent, allures mesurees (vitesse de base joueur 19,
+	# pleine voile 27, force de vent 1.0). Chiffres imprimes tels quels.
+	var wind_to := PI / 2.0
+	var rows := []
+	for deg in [0.0, 45.0, 90.0, 135.0, 180.0]:
+		var heading: float = wind_to + PI - deg_to_rad(deg)
+		var f: float = Logic.wind_factor(heading, wind_to)
+		rows.append(f)
+		print("ALLURE %3.0f deg %-14s facteur %.3f vitesse %.1f pleine voile %.1f voile %.2f" % [
+			deg, Logic.allure_name(heading, wind_to), f, 19.0 * f, 27.0 * f,
+			Logic.sail_fullness(heading, wind_to)])
+	assert(rows[0] > 0.30, "zone morte face au vent interdite")
+	assert(rows[4] > rows[2] and rows[2] > rows[1] and rows[1] > rows[0], "ordre des allures")
+	assert(rows[3] >= rows[4], "grand largue au moins aussi rapide que vent arriere")
+	assert(Logic.sail_fullness(wind_to + PI, wind_to) == 0.0, "voile faseyante face au vent")
+	assert(Logic.sail_fullness(wind_to, wind_to) > 0.95, "voile pleine vent arriere")
+	assert(Logic.compass_name(0.0) == "nord" and Logic.compass_name(PI / 2.0) == "est")
+	assert(Logic.compass_name(-PI / 2.0) == "ouest" and Logic.compass_name(PI) == "sud")
 	print("CTF LOGIC TESTS OK")
 	quit(0)

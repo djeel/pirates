@@ -48,5 +48,73 @@ func _init() -> void:
 	assert(Logic.sail_fullness(wind_to, wind_to) > 0.95, "voile pleine vent arriere")
 	assert(Logic.compass_name(0.0) == "nord" and Logic.compass_name(PI / 2.0) == "est")
 	assert(Logic.compass_name(-PI / 2.0) == "ouest" and Logic.compass_name(PI) == "sud")
+	# Passe 7 : zones de degats, table de degats, facteurs.
+	assert(Logic.hit_zone(0.0, 0.0, 3.0) == "hull")
+	assert(Logic.hit_zone(-6.0, 0.0, 3.0) == "rudder", "poupe basse = barre")
+	assert(Logic.hit_zone(0.0, 0.0, 7.0) == "sails", "hauteur = voiles")
+	assert(Logic.hit_zone(0.0, 9.0, 3.0) == "", "a cote = rien")
+	assert(Logic.hit_zone(0.0, 0.0, 20.0) == "", "au-dessus des mats = rien")
+	assert(Logic.damage_for_zone("hull").hull == Logic.DMG_HULL)
+	assert(Logic.damage_for_zone("sails").sail == Logic.DMG_SAIL)
+	assert(Logic.sail_speed_factor(100.0) == 1.0)
+	assert(absf(Logic.sail_speed_factor(0.0) - 0.55) < 0.001)
+	assert(Logic.rudder_turn_factor(3.0) == 0.4 and Logic.rudder_turn_factor(0.0) == 1.0)
+	# Ligne de vue : ile entre les deux bloque, degagee sinon.
+	var test_islands = [{"pos": Vector2(0, 0), "r": 20.0}]
+	assert(Logic.segment_blocked(Vector2(-50, 0), Vector2(50, 0), test_islands))
+	assert(not Logic.segment_blocked(Vector2(-50, 40), Vector2(50, 40), test_islands))
+	assert(not Logic.segment_blocked(Vector2(-50, 0), Vector2(-30, 0), test_islands))
+	# Equilibrage mesure : simulation balistique pas a pas (dt 1/240)
+	# contre une cible parallele immobile, dispersion reelle du jeu,
+	# 600 bordees par distance. Chiffres imprimes tels quels.
+	var splash: float = Logic.ball_splash_range()
+	print("COMBAT portee_eau=%.1f portee_utile=%.0f recharge=%.1fs/bord degats coque=%.0f barre=%.0f voiles=%.0f+%.0f respawn=%.0fs" % [
+		splash, Logic.CANNON_RANGE, Logic.RELOAD_TIME, Logic.DMG_HULL,
+		Logic.DMG_RUDDER_HULL, Logic.DMG_SAIL_HULL, Logic.DMG_SAIL, Logic.RESPAWN_TIME])
+	assert(splash > Logic.CANNON_RANGE, "la portee utile doit etre atteignable")
+	var srng := RandomNumberGenerator.new()
+	srng.seed = 777
+	for cfg in [["joueur", 0.010, 0.8], ["bot moyen", Logic.aim_spread_rad(0.9), 1.1]]:
+		for dist in [25.0, 40.0, 55.0]:
+			var hits := {"hull": 0, "rudder": 0, "sails": 0, "miss": 0}
+			var hull_dmg := 0.0
+			var broadsides := 600
+			for b in broadsides:
+				for i in 3:
+					var ang: float = srng.randfn(0.0, cfg[1])
+					var vx: float = cos(ang) * Logic.BALL_SPEED
+					var vlong: float = sin(ang) * Logic.BALL_SPEED
+					var vy: float = Logic.BALL_VY + srng.randfn(0.0, cfg[2])
+					var x: float = Logic.BALL_ORIGIN_X
+					var lng: float = -2.6 + i * 2.6
+					var y: float = Logic.BALL_ORIGIN_Y
+					var zone := "miss"
+					var dt := 1.0 / 240.0
+					for step in 400:
+						vy -= Logic.BALL_GRAVITY * dt
+						x += vx * dt
+						lng += vlong * dt
+						y += vy * dt
+						if y < 0.2:
+							break
+						var z: String = Logic.hit_zone(lng, x - dist, y)
+						if z != "":
+							zone = z
+							break
+					hits[zone] += 1
+					hull_dmg += float(Logic.damage_for_zone(zone).hull)
+			var total := float(broadsides * 3)
+			var per_broadside := hull_dmg / broadsides
+			var to_sink: float = ceilf(100.0 / per_broadside) if per_broadside > 0.0 else -1.0
+			print("COMBAT %s dist=%.0f touches=%.0f%% (coque %.0f barre %.0f voiles %.0f) degats_coque/bordee=%.1f bordees_pour_couler=%.0f temps_min=%.1fs" % [
+				cfg[0], dist, 100.0 * (total - hits.miss) / total,
+				100.0 * hits.hull / total, 100.0 * hits.rudder / total,
+				100.0 * hits.sails / total, per_broadside, to_sink,
+				(to_sink - 1.0) * Logic.RELOAD_TIME + dist / Logic.BALL_SPEED])
+			if cfg[0] == "joueur" and dist == 40.0:
+				assert(per_broadside > 20.0, "bordee a 40 trop faible: %.1f" % per_broadside)
+				assert(to_sink <= 4.0, "trop de bordees pour couler a 40")
+	print("COMBAT reparation coque_pleine=%.1fs voiles_pleines=%.1fs rayon=%.0f" % [
+		100.0 / Logic.REPAIR_HULL_RATE, 100.0 / Logic.REPAIR_SAIL_RATE, Logic.REPAIR_RADIUS])
 	print("CTF LOGIC TESTS OK")
 	quit(0)

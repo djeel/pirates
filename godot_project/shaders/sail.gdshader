@@ -12,6 +12,9 @@ uniform float belly_amount = 0.85;
 uniform float fullness = 1.0;
 uniform float luff = 0.0;
 uniform float phase_offset = 0.0;
+// Passe 7 : 0 voiles intactes, 1 lambeaux. Trous de boulets, trainee
+// de suie, toile qui pend plus bas.
+uniform float damage = 0.0;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -41,6 +44,9 @@ void vertex() {
 	VERTEX.z -= belly * belly_now + flutter + flog;
 	VERTEX.x += flog * 0.35;
 	VERTEX.y -= sin(UV.x * 3.14159) * 0.16 * UV.y;
+	// Voile dechiree : la bordure basse pend et claque davantage.
+	VERTEX.y -= damage * UV.y * UV.y * 0.55;
+	VERTEX.z += sin(TIME * 9.0 + phase_offset + UV.x * 14.0) * 0.22 * damage * UV.y;
 }
 
 void fragment() {
@@ -66,7 +72,16 @@ void fragment() {
 	// Ourlet sombre sur les bords.
 	float edge = min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y));
 	col *= mix(0.72, 1.0, smoothstep(0.0, 0.025, edge));
+	// Passe 7 : dechirures. Bruit a deux echelles, trous francs en
+	// alpha-scissor, bords roussis et suie autour des trous.
+	float tear = noise(UV * vec2(7.0, 5.0) + phase_offset) * 0.65
+		+ noise(UV * vec2(18.0, 13.0) + phase_offset * 2.7) * 0.35;
+	float hole = smoothstep(1.0 - damage * 0.52, 1.0 - damage * 0.52 + 0.05, tear);
+	col = mix(col, vec3(0.16, 0.12, 0.09), hole * 0.85);
+	col *= 1.0 - damage * 0.28 * smoothstep(0.35, 0.85, stain);
 	ALBEDO = col;
+	ALPHA = 1.0 - step(0.92, hole) * step(0.04, damage);
+	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.12;
 }

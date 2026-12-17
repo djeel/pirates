@@ -74,6 +74,14 @@ var cam_shake := 0.0
 var soft_texture: Texture2D
 var wake_mat: ShaderMaterial
 
+# --- Passe 7 : combat ---
+# Bordées independantes, arcs de visee au sol, jauges HUD par bord.
+var reload_bars := {}  # -1 babord, 1 tribord > ProgressBar
+var reload_labels := {}
+var status_label: Label
+var aim_arcs := {}  # side > MeshInstance3D
+var aim_arc_mats := {}
+
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -118,8 +126,9 @@ func _ready() -> void:
 	for team in 2:
 		for i in 3:
 			_spawn_ship(team, team == 0 and i == 0)
-	_report_mesh_counts()
 	_build_hud()
+	_build_aim_arcs()
+	_report_mesh_counts()
 	_setup_audio()
 	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
 
@@ -1318,6 +1327,7 @@ func _spray_emitter(amount: int, lifetime: float, vel_min: float, vel_max: float
 	p.lifetime = lifetime
 	p.local_coords = false
 	p.amount_ratio = 0.0
+	p.visibility_aabb = AABB(Vector3(-34, -12, -34), Vector3(68, 44, 68))
 	var pm := ParticleProcessMaterial.new()
 	pm.direction = Vector3(0, 1, 0)
 	pm.spread = spread
@@ -1408,12 +1418,17 @@ func _build_ship_mesh(team: int) -> Node3D:
 		var b := BoxMesh.new()
 		b.size = Vector3(0.10, 0.66, 0.66)
 		return b)
+	# Passe 7 : les affuts sont conserves par bord pour le recul et la
+	# rentree des canons pendant le rechargement.
+	var cannons := {-1.0: [], 1.0: []}
 	for side in [-1.0, 1.0]:
 		for i in 3:
 			var gz := -2.6 + i * 2.6
 			_part(root, port_mesh, Vector3(side * 2.52, 3.02, gz), m.dark)
-			_part(root, carriage_mesh, Vector3(side * 1.95, 3.02, gz), m.wood)
-			_part(root, barrel_mesh, Vector3(side * 2.45, 3.38, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
+			var carriage := _part(root, carriage_mesh, Vector3(side * 1.95, 3.02, gz), m.wood)
+			var barrel := _part(root, barrel_mesh, Vector3(side * 2.45, 3.38, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
+			cannons[side].append({"barrel": barrel, "carriage": carriage, "gz": gz})
+	root.set_meta("cannons", cannons)
 	# Tonneaux, caisses et boulets sur le pont.
 	var cask_mesh := _shared_mesh("cask", func() -> Mesh:
 		var c := CylinderMesh.new()
@@ -1478,7 +1493,77 @@ func _build_ship_mesh(team: int) -> Node3D:
 	stern_spray.position = Vector3(0, 0.45, 6.3)
 	root.add_child(stern_spray)
 	root.set_meta("stern_spray", stern_spray)
+	# Passe 7 : fumee de degats et feu critique, debit pilote par la
+	# coque restante dans _process (amount_ratio, 0 au depart).
+	var smoke := _damage_emitter("smoke")
+	smoke.position = Vector3(0, 4.6, 0.6)
+	root.add_child(smoke)
+	root.set_meta("smoke", smoke)
+	var fire := _damage_emitter("fire")
+	fire.position = Vector3(0, 3.7, 0.2)
+	root.add_child(fire)
+	root.set_meta("fire", fire)
 	return root
+
+# Emetteur continu de degats : fumee grise qui monte et derive, ou
+# flammes orange courtes. local_coords faux : la fumee traine derriere
+# le navire en marche au lieu de le suivre rigidement.
+func _damage_emitter(kind: String) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.local_coords = false
+	p.amount_ratio = 0.0
+	p.visibility_aabb = AABB(Vector3(-34, -12, -34), Vector3(68, 44, 68))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	var ramp := Gradient.new()
+	var quad := QuadMesh.new()
+	var qm := StandardMaterial3D.new()
+	qm.albedo_texture = _soft_texture()
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	if kind == "smoke":
+		p.amount = 64
+		p.lifetime = 2.3
+		pm.emission_sphere_radius = 1.5
+		pm.direction = Vector3(0, 1, 0)
+		pm.spread = 24.0
+		pm.initial_velocity_min = 2.4
+		pm.initial_velocity_max = 4.2
+		pm.gravity = Vector3(0, 1.1, 0)
+		pm.damping_min = 0.4
+		pm.damping_max = 0.9
+		pm.scale_min = 1.1
+		pm.scale_max = 2.6
+		pm.color = Color(0.20, 0.19, 0.20, 0.92)
+		ramp.set_color(0, Color(1, 1, 1, 0.75))
+		ramp.set_color(1, Color(1, 1, 1, 0.0))
+		quad.size = Vector2(3.1, 3.1)
+		qm.albedo_color = Color(0.20, 0.19, 0.20, 0.92)
+	else:
+		p.amount = 40
+		p.lifetime = 0.72
+		pm.emission_sphere_radius = 1.9
+		pm.direction = Vector3(0, 1, 0)
+		pm.spread = 30.0
+		pm.initial_velocity_min = 3.2
+		pm.initial_velocity_max = 5.6
+		pm.gravity = Vector3(0, 2.2, 0)
+		pm.scale_min = 0.55
+		pm.scale_max = 1.35
+		pm.color = Color(1.0, 0.46, 0.12, 0.95)
+		ramp.set_color(0, Color(1, 0.85, 0.45, 0.95))
+		ramp.set_color(1, Color(0.85, 0.16, 0.03, 0.0))
+		quad.size = Vector2(2.0, 2.6)
+		qm.albedo_color = Color(1.0, 0.46, 0.12, 0.95)
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pm.color_ramp = ramp_tex
+	p.process_material = pm
+	quad.material = qm
+	p.draw_pass_1 = quad
+	return p
 
 func _spawn_ship(team: int, is_player: bool) -> void:
 	var node := _build_ship_mesh(team)
@@ -1495,7 +1580,13 @@ func _spawn_ship(team: int, is_player: bool) -> void:
 	var ship := {
 		"id": idx, "team": team, "player": is_player, "node": node,
 		"pos": Vector2.ZERO, "heading": 0.0, "speed": 0.0, "hp": 100.0,
-		"cooldown": 0.0, "respawn": 0.0, "sinking": 0.0, "skill": rng.randf_range(0.75, 1.05),
+		"sail_hp": 100.0, "rudder_timer": 0.0, "repairing": false,
+		"reload": {-1.0: 0.0, 1.0: 0.0},
+		"recoil_t": {-1.0: 99.0, 1.0: 99.0},
+		"cannons": node.get_meta("cannons"),
+		"smoke": node.get_meta("smoke"), "fire": node.get_meta("fire"),
+		"distress_side": 1.0 if idx % 2 == 0 else -1.0,
+		"respawn": 0.0, "sinking": 0.0, "skill": rng.randf_range(0.75, 1.05),
 		"wander": rng.randf() * TAU,
 		"turn_rate": 0.0, "heel": 0.0, "vel": Vector2.ZERO,
 		"tack_side": 1.0 if idx % 2 == 0 else -1.0, "tack_timer": 0.0,
@@ -1514,6 +1605,15 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.heading = PI / 2 if ship.team == 0 else -PI / 2
 	ship.speed = 0.0
 	ship.hp = 100.0
+	ship.sail_hp = 100.0
+	ship.rudder_timer = 0.0
+	ship.repairing = false
+	ship.reload = {-1.0: 0.0, 1.0: 0.0}
+	ship.recoil_t = {-1.0: 99.0, 1.0: 99.0}
+	_update_cannons(ship)
+	(ship.smoke as GPUParticles3D).amount_ratio = 0.0
+	(ship.fire as GPUParticles3D).amount_ratio = 0.0
+	(ship.sail_mat as ShaderMaterial).set_shader_parameter("damage", 0.0)
 	ship.sinking = 0.0
 	ship.respawn = 0.0
 	ship.turn_rate = 0.0
@@ -1647,7 +1747,7 @@ func _build_hud() -> void:
 	help.custom_minimum_size = Vector2(860, 50)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_font_size_override("font_size", 15)
-	help.text = "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures."
+	help.text = "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
 	layer.add_child(help)
 	hp_bar = ProgressBar.new()
 	hp_bar.min_value = 0
@@ -1659,6 +1759,32 @@ func _build_hud() -> void:
 	hp_bar.custom_minimum_size = Vector2(240, 16)
 	hp_bar.size = Vector2(240, 16)
 	layer.add_child(hp_bar)
+	# Passe 7 : jauge de rechargement par bord, au-dessus de la coque.
+	# Babord a gauche (A), tribord a droite (E), comme au clavier.
+	for side in [-1.0, 1.0]:
+		var x := 18.0 if side < 0.0 else 146.0
+		var lab := Label.new()
+		lab.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		lab.position = Vector2(x, -158)
+		lab.add_theme_font_size_override("font_size", 14)
+		layer.add_child(lab)
+		reload_labels[side] = lab
+		var bar := ProgressBar.new()
+		bar.min_value = 0
+		bar.max_value = 100
+		bar.value = 100
+		bar.show_percentage = false
+		bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		bar.position = Vector2(x, -138)
+		bar.custom_minimum_size = Vector2(112, 10)
+		bar.size = Vector2(112, 10)
+		layer.add_child(bar)
+		reload_bars[side] = bar
+	status_label = Label.new()
+	status_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	status_label.position = Vector2(18, -184)
+	status_label.add_theme_font_size_override("font_size", 15)
+	layer.add_child(status_label)
 	wind_label = Label.new()
 	wind_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	wind_label.position = Vector2(18, -112)
@@ -1739,30 +1865,186 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			cam_dist_target = clampf(cam_dist_target + 5.0, 26.0, 82.0)
 
-func _fire(ship: Dictionary, side: float) -> void:
-	if ship.cooldown > 0.0 or ship.sinking > 0.0:
+# Passe 7 : secteurs de visee au sol, un par bord, rayon = portee
+# utile des canons. Pale quand la bordee est prete, dore quand un
+# ennemi est dans le secteur a portee et sans ile entre les deux,
+# presque invisible pendant le rechargement.
+func _build_aim_arcs() -> void:
+	for side in [-1.0, 1.0]:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var steps := 14
+		for i in steps:
+			var a0 := lerpf(-0.24, 0.24, float(i) / steps)
+			var a1 := lerpf(-0.24, 0.24, float(i + 1) / steps)
+			var quad: Array = []
+			for a in [a0, a1]:
+				# Repere navire : +x tribord, -z proue. Le secteur est
+				# centre sur le travers du bord concerne.
+				var dir := Vector3(side * cos(a), 0, sin(a) * side)
+				quad.append([dir * 9.0, dir * Logic.CANNON_RANGE])
+			for idx in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				st.add_vertex(quad[idx[0]][idx[1]])
+		var node := MeshInstance3D.new()
+		node.mesh = st.commit()
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var m := StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.85, 0.92, 0.95, 0.08)
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		node.material_override = m
+		add_child(node)
+		aim_arcs[side] = node
+		aim_arc_mats[side] = m
+
+func _enemy_in_arc(player: Dictionary, side: float) -> bool:
+	var fwd := Vector2(sin(player.heading), -cos(player.heading))
+	var right := Vector2(-fwd.y, fwd.x)
+	for other in ships:
+		if other.team == player.team or other.sinking > 0.0:
+			continue
+		var rel: Vector2 = other.pos - player.pos
+		var dist := rel.length()
+		if dist < 12.0 or dist > Logic.CANNON_RANGE:
+			continue
+		if rel.normalized().dot(right * side) > cos(0.26) \
+				and not Logic.segment_blocked(player.pos, other.pos, islands):
+			return true
+	return false
+
+# Recul puis rentree des canons : rentree rapide a l'impact du tir,
+# ressortie lente qui se termine avec le rechargement du bord.
+func _update_cannons(ship: Dictionary) -> void:
+	for side in [-1.0, 1.0]:
+		var t: float = ship.recoil_t[side]
+		var k := 0.0
+		if t < 0.12:
+			k = t / 0.12
+		elif t < Logic.RELOAD_TIME:
+			var u := (t - 0.12) / (Logic.RELOAD_TIME - 0.12)
+			k = 1.0 - u * u * (3.0 - 2.0 * u)
+		for c in ship.cannons[side]:
+			(c.barrel as Node3D).position = Vector3(side * (2.45 - 0.62 * k), 3.38 + 0.05 * k, c.gz)
+			(c.carriage as Node3D).position = Vector3(side * (1.95 - 0.42 * k), 3.02, c.gz)
+
+func _muzzle_smoke(pos: Vector3, dir: Vector2) -> void:
+	var p := GPUParticles3D.new()
+	p.amount = 9
+	p.lifetime = 1.7
+	p.one_shot = true
+	p.explosiveness = 0.9
+	p.local_coords = false
+	p.visibility_aabb = AABB(Vector3(-34, -12, -34), Vector3(68, 44, 68))
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(dir.x, 0.22, dir.y).normalized()
+	pm.spread = 17.0
+	pm.initial_velocity_min = 4.5
+	pm.initial_velocity_max = 8.5
+	pm.gravity = Vector3(0, 0.85, 0)
+	pm.damping_min = 1.1
+	pm.damping_max = 1.8
+	pm.scale_min = 0.8
+	pm.scale_max = 1.9
+	pm.color = Color(0.88, 0.87, 0.84, 0.85)
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.8))
+	ramp.set_color(1, Color(1, 1, 1, 0.0))
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pm.color_ramp = ramp_tex
+	p.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.3, 2.3)
+	var qm := StandardMaterial3D.new()
+	qm.albedo_texture = _soft_texture()
+	qm.albedo_color = Color(0.88, 0.87, 0.84, 0.85)
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	quad.material = qm
+	p.draw_pass_1 = quad
+	p.position = pos
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(2.1).timeout.connect(p.queue_free)
+
+func _ball_trail() -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = 26
+	p.lifetime = 0.38
+	p.local_coords = false
+	p.visibility_aabb = AABB(Vector3(-20, -10, -20), Vector3(40, 30, 40))
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 1, 0)
+	pm.spread = 180.0
+	pm.initial_velocity_min = 0.15
+	pm.initial_velocity_max = 0.55
+	pm.gravity = Vector3(0, 0.4, 0)
+	pm.scale_min = 0.35
+	pm.scale_max = 0.8
+	pm.color = Color(0.92, 0.90, 0.85, 0.55)
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.65))
+	ramp.set_color(1, Color(1, 1, 1, 0.0))
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pm.color_ramp = ramp_tex
+	p.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.85, 0.85)
+	var qm := StandardMaterial3D.new()
+	qm.albedo_texture = _soft_texture()
+	qm.albedo_color = Color(0.92, 0.90, 0.85, 0.55)
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	quad.material = qm
+	p.draw_pass_1 = quad
+	return p
+
+# aim_angle : traverse des canons (bots, borne a 0.42 rad), 0 pour le
+# joueur qui vise en manoeuvrant. Dispersion par boulet : faible pour
+# le joueur, selon l'adresse pour les bots.
+func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
+	if ship.reload[side] > 0.0 or ship.sinking > 0.0:
 		return
-	ship.cooldown = 1.5
+	ship.reload[side] = Logic.RELOAD_TIME
+	ship.recoil_t[side] = 0.0
 	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 	var right := Vector2(-fwd.y, fwd.x)
+	var beam: Vector2 = right * side
+	var spread: float = 0.010 if ship.player else Logic.aim_spread_rad(ship.skill)
+	var vy_spread: float = 0.8 if ship.player else 1.1
 	for i in 3:
-		var origin: Vector2 = ship.pos + right * side * 4.0 + fwd * (-2.6 + i * 2.6)
+		var origin: Vector2 = ship.pos + beam * Logic.BALL_ORIGIN_X + fwd * (-2.6 + i * 2.6)
 		var node := MeshInstance3D.new()
 		var sph := SphereMesh.new()
 		sph.radius = 0.42
 		sph.height = 0.84
 		sph.material = mat(Color(0.08, 0.08, 0.09), 0.45, 0.7)
 		node.mesh = sph
-		node.position = Vector3(origin.x, 3.0, origin.y)
+		node.position = Vector3(origin.x, Logic.BALL_ORIGIN_Y, origin.y)
+		var trail := _ball_trail()
+		node.add_child(trail)
 		add_child(node)
-		var vel: Vector2 = right * side * 46.0 + fwd * ship.speed * 0.6
-		balls.append({"node": node, "vel": Vector3(vel.x, 9.5, vel.y), "team": ship.team, "life": 3.2})
+		var dir: Vector2 = beam.rotated(aim_angle + rng.randfn(0.0, spread))
+		var vel: Vector2 = dir * Logic.BALL_SPEED + fwd * ship.speed * 0.6
+		balls.append({"node": node, "trail": trail,
+			"vel": Vector3(vel.x, Logic.BALL_VY + rng.randfn(0.0, vy_spread), vel.y),
+			"team": ship.team, "owner": ship.id, "life": 2.6})
+		_muzzle_smoke(Vector3(origin.x, 3.35, origin.y) + Vector3(beam.x, 0, beam.y) * 1.6, beam)
 	_play("cannon", Vector3(ship.pos.x, 3, ship.pos.y), -4.0)
 	if ship.player:
 		add_cam_shake(0.16)
+		# Son de rechargement cale pour finir avec la jauge du bord.
 		var at := Vector3(ship.pos.x, 3, ship.pos.y)
-		get_tree().create_timer(0.9).timeout.connect(func() -> void: _play("reload", at, -10.0))
-	_burst(Vector3(ship.pos.x, 3.2, ship.pos.y) + Vector3(right.x, 0, right.y) * side * 5.0, Color(1.0, 0.72, 0.35), 14, 6.0)
+		get_tree().create_timer(Logic.RELOAD_TIME - 0.55).timeout.connect(
+			func() -> void: _play("reload", at, -10.0))
+	_burst(Vector3(ship.pos.x, 3.2, ship.pos.y) + Vector3(beam.x, 0, beam.y) * 5.0, Color(1.0, 0.72, 0.35), 12, 6.0)
 
 func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
 	var p := GPUParticles3D.new()
@@ -1779,6 +2061,12 @@ func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
 	pm.scale_min = 0.5
 	pm.scale_max = 1.3
 	pm.color = color
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.95))
+	ramp.set_color(1, Color(1, 1, 1, 0.0))
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pm.color_ramp = ramp_tex
 	p.process_material = pm
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.9, 0.9)
@@ -1796,20 +2084,39 @@ func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
 	p.emitting = true
 	get_tree().create_timer(1.4).timeout.connect(p.queue_free)
 
-func _damage(ship: Dictionary, amount: float, at: Vector3) -> void:
-	if ship.sinking > 0.0:
+# Degats localises : zone decidee par Logic.hit_zone. Coque pleine,
+# barre a la poupe (gouvernail lent 5 s), voiles en hauteur (vitesse
+# reduite, toile dechiree via le shader).
+func _damage(ship: Dictionary, zone: String, at: Vector3, owner_id: int) -> void:
+	if ship.sinking > 0.0 or zone == "":
 		return
-	ship.hp -= amount
+	var dmg: Dictionary = Logic.damage_for_zone(zone)
+	ship.hp -= float(dmg.hull)
+	ship.sail_hp = maxf(0.0, ship.sail_hp - float(dmg.sail))
+	if zone == "rudder":
+		ship.rudder_timer = Logic.RUDDER_TIME
+		if ship.player:
+			_show_msg("Barre touchée ! Gouvernail lent.")
+	elif zone == "sails" and ship.player and ship.sail_hp < 55.0:
+		_show_msg("Voiles déchirées ! Vitesse réduite.")
 	if ship.player:
-		add_cam_shake(0.55)
-	_burst(at, Color(0.95, 0.55, 0.25), 16, 8.0)
+		add_cam_shake(0.55 if zone == "hull" else 0.42)
+	elif owner_id == 0:
+		add_cam_shake(0.12)
+	# Impact coque : eclats de bois. Voiles : toile pale. Barre : sombre.
+	var col := Color(0.95, 0.55, 0.25)
+	if zone == "sails":
+		col = Color(0.93, 0.87, 0.74)
+	elif zone == "rudder":
+		col = Color(0.45, 0.32, 0.20)
+	_burst(at, col, 16, 8.0)
 	_play("hit", at, -8.0)
 	if ship.hp <= 0.0:
 		ship.sinking = 0.001
-		ship.respawn = 4.0
+		ship.respawn = Logic.RESPAWN_TIME
 		if logic.drop_flag(ship.id, ship.pos):
 			_show_msg("Le drapeau %s est à la mer !" % TEAM_NAMES[1 - ship.team].to_lower())
-		_show_msg("%s coule un navire !" % ("Tu coules" if ship.team == 1 else "L'ennemi coule"))
+		_show_msg("Tu coules un navire !" if ship.team == 1 else "L'ennemi coule un navire !")
 
 func _bot_target(ship: Dictionary) -> Vector2:
 	var team: int = ship.team
@@ -1849,7 +2156,7 @@ func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> v
 		desired += ship.tack_side * 0.82
 	var diff := Logic.angle_diff(desired, ship.heading)
 	# Inertie de barre, comme le joueur.
-	var want_turn := clampf(diff * 1.6, -0.62, 0.62)
+	var want_turn := clampf(diff * 1.6, -0.62, 0.62) * Logic.rudder_turn_factor(ship.rudder_timer)
 	ship.turn_rate = move_toward(ship.turn_rate, want_turn, 1.5 * dt)
 	ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 10.0 + 0.45, 0.45, 1.0)
 	var throttle := clampf(1.0 - absf(diff) * 0.45, 0.30, 1.0)
@@ -1885,8 +2192,9 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 			points.remove_at(i)
 	var node := ship.wake_node as MeshInstance3D
 	if points.size() < 2:
-		node.mesh = null
+		node.visible = false
 		return
+	node.visible = true
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in points.size() - 1:
@@ -1929,7 +2237,11 @@ func _process(dt: float) -> void:
 		msg_label.modulate.a = maxf(0.0, msg_label.modulate.a - dt * 0.22)
 	var player: Dictionary = ships[0]
 	for ship in ships:
-		ship.cooldown = maxf(0.0, ship.cooldown - dt)
+		for side in [-1.0, 1.0]:
+			ship.reload[side] = maxf(0.0, ship.reload[side] - dt)
+			ship.recoil_t[side] += dt
+		ship.rudder_timer = maxf(0.0, ship.rudder_timer - dt)
+		_update_cannons(ship)
 		if ship.sinking > 0.0:
 			ship.sinking += dt
 			ship.respawn -= dt
@@ -1946,12 +2258,14 @@ func _process(dt: float) -> void:
 			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): turn += 1.0
 			# Barre avec inertie : la vitesse de giration monte et
 			# retombe progressivement, l'efficacite suit l'erre.
-			ship.turn_rate = move_toward(ship.turn_rate, turn * 0.78, 2.2 * dt)
+			ship.turn_rate = move_toward(ship.turn_rate,
+				turn * 0.78 * Logic.rudder_turn_factor(ship.rudder_timer), 2.2 * dt)
 			ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 9.0 + 0.35, 0.35, 1.0)
 			var target_speed := 0.0
 			if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
 				var base := 27.0 if Input.is_key_pressed(KEY_SHIFT) else 19.0
-				target_speed = base * Logic.wind_factor(ship.heading, wind_to) * wind_strength
+				target_speed = base * Logic.wind_factor(ship.heading, wind_to) \
+					* wind_strength * Logic.sail_speed_factor(ship.sail_hp)
 			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 				target_speed = -6.0
 			# Acceleration lente sous voile, deceleration plus douce
@@ -1963,8 +2277,11 @@ func _process(dt: float) -> void:
 			if Input.is_key_pressed(KEY_A): _fire(ship, -1.0)
 			if Input.is_key_pressed(KEY_E): _fire(ship, 1.0)
 		else:
-			_steer(ship, _bot_target(ship), dt, 20.5 * ship.skill)
-			# Fire when an enemy is abeam
+			_steer(ship, _bot_target(ship), dt,
+				20.5 * ship.skill * Logic.sail_speed_factor(ship.sail_hp))
+			# Tir quand un ennemi est au travers, a portee, sans ile
+			# entre les deux. Traverse des canons bornee, dispersion
+			# selon l'adresse du bot.
 			var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 			var right := Vector2(-fwd.y, fwd.x)
 			for other in ships:
@@ -1972,10 +2289,15 @@ func _process(dt: float) -> void:
 					continue
 				var rel: Vector2 = other.pos - ship.pos
 				var dist := rel.length()
-				if dist < 62.0 and dist > 12.0:
+				if dist < Logic.CANNON_RANGE and dist > 14.0:
 					var side_dot := rel.normalized().dot(right)
-					if absf(side_dot) > 0.72 and rng.randf() < dt * 1.6 * ship.skill:
-						_fire(ship, signf(side_dot))
+					if absf(side_dot) > 0.78 and rng.randf() < dt * 1.6 * ship.skill \
+							and not Logic.segment_blocked(ship.pos, other.pos, islands):
+						var side := signf(side_dot)
+						var aim := clampf((right * side).angle_to(rel.normalized()), -0.42, 0.42)
+						# Anticipation simple : viser devant la cible.
+						aim -= clampf(other.vel.dot(fwd) / Logic.BALL_SPEED, -0.18, 0.18) * side
+						_fire(ship, side, clampf(aim, -0.46, 0.46))
 		var fwd2 := Vector2(sin(ship.heading), -cos(ship.heading))
 		var right_pre := Vector2(-fwd2.y, fwd2.x)
 		var leeway := wind_vector().dot(right_pre) * wind_strength * 0.85 * clampf(absf(ship.speed) / 19.0, 0.0, 1.0)
@@ -2009,6 +2331,22 @@ func _process(dt: float) -> void:
 				end_label.text = "Victoire des %s !" % TEAM_NAMES[logic.winner].to_lower()
 				end_panel.visible = true
 				_play_ui("ui_open")
+		# Reparation a la base d'origine : coque et voiles remontent,
+		# barre reparee plus vite. Pas de touche dediee, pas d'abordage.
+		ship.repairing = ship.pos.distance_to(bases[ship.team]) < Logic.REPAIR_RADIUS \
+			and (ship.hp < 100.0 or ship.sail_hp < 100.0)
+		if ship.repairing:
+			ship.hp = minf(100.0, ship.hp + Logic.REPAIR_HULL_RATE * dt)
+			ship.sail_hp = minf(100.0, ship.sail_hp + Logic.REPAIR_SAIL_RATE * dt)
+			ship.rudder_timer = maxf(0.0, ship.rudder_timer - dt * 2.0)
+		# Etats visuels de degats : fumee des 70 % de coque, feu sous
+		# 38 %, voiles dechirees selon sail_hp.
+		(ship.smoke as GPUParticles3D).amount_ratio = \
+			clampf((70.0 - ship.hp) / 55.0, 0.0, 1.0)
+		(ship.fire as GPUParticles3D).amount_ratio = \
+			clampf((38.0 - ship.hp) / 30.0, 0.0, 1.0)
+		(ship.sail_mat as ShaderMaterial).set_shader_parameter(
+			"damage", 1.0 - ship.sail_hp / 100.0)
 		# Sync node : flottaison sur la houle de Gerstner visible,
 		# tangage et roulis deduits de la pente locale (amortis).
 		var node := ship.node as Node3D
@@ -2021,8 +2359,13 @@ func _process(dt: float) -> void:
 		var lateral := wind_vector().dot(right2)
 		var heel_target := clampf(-lateral * wind_strength * 0.13 * clampf(absf(ship.speed) / 16.0, 0.0, 1.0)
 			- ship.turn_rate * clampf(ship.speed, 0.0, 24.0) * 0.0035, -0.20, 0.20)
+		# Gite de detresse : coque percee, le navire penche et s'enfonce.
+		if ship.hp < 55.0:
+			heel_target += ship.distress_side * (55.0 - ship.hp) / 55.0 * 0.10
 		ship.heel = lerpf(ship.heel, heel_target, clampf(dt * 1.8, 0.0, 1.0))
-		node.position = Vector3(ship.pos.x, wave_height(ship.pos, time) * 0.85, ship.pos.y)
+		var sink_offset: float = (1.0 - ship.hp / 100.0) * 0.45 if ship.hp < 60.0 else 0.0
+		node.position = Vector3(ship.pos.x,
+			wave_height(ship.pos, time) * 0.85 - sink_offset, ship.pos.y)
 		node.rotation = Vector3(pitch, -ship.heading, roll + ship.heel)
 		# Voiles selon l'allure, embruns selon vitesse et crete de houle.
 		var fullness := Logic.sail_fullness(ship.heading, wind_to)
@@ -2043,20 +2386,42 @@ func _process(dt: float) -> void:
 		var node := b.node as MeshInstance3D
 		node.position += b.vel * dt
 		var dead: bool = b.life <= 0.0
+		var sp := Vector2(node.position.x, node.position.z)
 		if node.position.y < 0.2:
-			_burst(node.position + Vector3(0, 0.6, 0), Color(0.85, 0.95, 0.97), 12, 6.5)
+			# Gerbe d'eau : colonne blanche-bleue, distincte des eclats.
+			_burst(Vector3(sp.x, 0.7, sp.y), Color(0.82, 0.94, 0.98), 20, 8.5)
 			_play("splash", node.position, -12.0)
 			dead = true
+		if not dead:
+			# Les iles arretent les boulets : pas de tir a travers.
+			for isl in islands:
+				if sp.distance_to(isl.pos) < float(isl.r) * 0.92 \
+						and node.position.y < float(isl.get("h", 4.0)) * 0.85:
+					_burst(node.position, Color(0.62, 0.55, 0.44), 12, 6.0)
+					dead = true
+					break
 		if not dead:
 			for ship in ships:
 				if ship.team == b.team or ship.sinking > 0.0:
 					continue
-				var sp := Vector2(node.position.x, node.position.z)
-				if sp.distance_to(ship.pos) < 6.4 and node.position.y < 8.0:
-					_damage(ship, 17.0, node.position)
+				var rel: Vector2 = sp - ship.pos
+				if rel.length() > 9.0:
+					continue
+				var sfwd := Vector2(sin(ship.heading), -cos(ship.heading))
+				var sright := Vector2(-sfwd.y, sfwd.x)
+				var zone := Logic.hit_zone(rel.dot(sfwd), rel.dot(sright), node.position.y)
+				if zone != "":
+					_damage(ship, zone, node.position, b.owner)
 					dead = true
 					break
 		if dead:
+			# La trainee finit de se dissiper apres la mort du boulet.
+			var trail := b.trail as GPUParticles3D
+			node.remove_child(trail)
+			trail.position = node.position
+			add_child(trail)
+			trail.emitting = false
+			get_tree().create_timer(0.5).timeout.connect(trail.queue_free)
 			node.queue_free()
 			balls.remove_at(i)
 	# Flag visuals follow carriers
@@ -2107,6 +2472,33 @@ func _process(dt: float) -> void:
 	flag_label.text = " · ".join(parts)
 	hp_bar.value = maxf(0.0, player.hp)
 	speed_label.text = "Coque %d %% · %.0f nœuds" % [int(maxf(0.0, player.hp)), absf(player.speed) * 0.9]
+	# Passe 7 : jauges par bord, etat du navire, arcs de visee.
+	for side in [-1.0, 1.0]:
+		var ready: bool = player.reload[side] <= 0.0
+		(reload_bars[side] as ProgressBar).value = \
+			100.0 * (1.0 - player.reload[side] / Logic.RELOAD_TIME)
+		var side_name := "A bâbord" if side < 0.0 else "E tribord"
+		(reload_labels[side] as Label).text = side_name + (" · PRÊT" if ready else " · recharge")
+		(reload_labels[side] as Label).modulate = \
+			Color(0.55, 0.95, 0.60) if ready else Color(0.85, 0.80, 0.70)
+		var arc := aim_arcs[side] as MeshInstance3D
+		arc.position = Vector3(player.pos.x, 0.45, player.pos.y)
+		arc.rotation.y = -player.heading
+		var arc_mat := aim_arc_mats[side] as StandardMaterial3D
+		if not ready:
+			arc_mat.albedo_color = Color(0.75, 0.78, 0.80, 0.025)
+		elif _enemy_in_arc(player, side):
+			arc_mat.albedo_color = Color(1.0, 0.78, 0.30, 0.20)
+		else:
+			arc_mat.albedo_color = Color(0.85, 0.92, 0.95, 0.08)
+	var status_parts: Array = ["Voiles %d %%" % int(player.sail_hp)]
+	if player.rudder_timer > 0.0:
+		status_parts.append("barre touchée %.0f s" % ceilf(player.rudder_timer))
+	if player.repairing:
+		status_parts.append("réparation en cours")
+	elif player.hp < 55.0:
+		status_parts.append("réparation près de ta base")
+	status_label.text = " · ".join(status_parts)
 	var beaufort := int(round(2.0 + wind_strength * 3.0))
 	wind_label.text = "Vent d'%s, force %d · allure : %s" % [
 		Logic.compass_name(wind_to + PI), beaufort,

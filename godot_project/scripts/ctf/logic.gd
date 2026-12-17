@@ -164,3 +164,83 @@ static func compass_name(angle: float) -> String:
 	var names := ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"]
 	var idx := int(round(fposmod(angle, TAU) / (TAU / 8.0))) % 8
 	return names[idx]
+
+# ---------------------------------------------------------------------------
+# Passe 7 : combat. Constantes partagees main.gd / tests, fonctions
+# pures. Bordées independantes par bord, degats localises selon la
+# hauteur et la position longitudinale du boulet dans le repere du
+# navire touche (long > 0 vers la proue, lat = ecart lateral).
+# Reparation a la base d'origine (choix assume : boucle CTF, les bots
+# peuvent l'utiliser, pas de mecanique d'abordage a moitie).
+# ---------------------------------------------------------------------------
+
+const BALL_SPEED := 52.0
+const BALL_VY := 9.0
+const BALL_GRAVITY := 22.0
+const BALL_ORIGIN_X := 4.0
+const BALL_ORIGIN_Y := 3.1
+const CANNON_RANGE := 56.0
+const RELOAD_TIME := 2.4
+const DMG_HULL := 14.0
+const DMG_RUDDER_HULL := 10.0
+const DMG_SAIL_HULL := 6.0
+const DMG_SAIL := 22.0
+const RUDDER_TIME := 5.0
+const RESPAWN_TIME := 4.0
+const REPAIR_RADIUS := 62.0
+const REPAIR_HULL_RATE := 7.0
+const REPAIR_SAIL_RATE := 10.0
+const SAIL_ZONE_Y := 4.55
+
+static func ball_splash_range() -> float:
+	# Portee horizontale jusqu'a y = 0.2, origine comprise.
+	var t := (BALL_VY + sqrt(BALL_VY * BALL_VY
+		+ 2.0 * BALL_GRAVITY * (BALL_ORIGIN_Y - 0.2))) / BALL_GRAVITY
+	return BALL_ORIGIN_X + BALL_SPEED * t
+
+static func hit_zone(local_long: float, local_lat: float, height: float) -> String:
+	if height >= SAIL_ZONE_Y:
+		if height <= 13.5 and absf(local_long) <= 5.5 and absf(local_lat) <= 3.8:
+			return "sails"
+		return ""
+	if absf(local_long) > 7.6 or absf(local_lat) > 3.4 or height < 0.0:
+		return ""
+	if local_long < -3.8:
+		return "rudder"
+	return "hull"
+
+static func damage_for_zone(zone: String) -> Dictionary:
+	match zone:
+		"hull":
+			return {"hull": DMG_HULL, "sail": 0.0}
+		"rudder":
+			return {"hull": DMG_RUDDER_HULL, "sail": 0.0}
+		"sails":
+			return {"hull": DMG_SAIL_HULL, "sail": DMG_SAIL}
+	return {"hull": 0.0, "sail": 0.0}
+
+static func sail_speed_factor(sail_hp: float) -> float:
+	# Voiles en lambeaux : 55 % de la vitesse, jamais immobilise.
+	return 0.55 + 0.45 * clampf(sail_hp, 0.0, 100.0) / 100.0
+
+static func rudder_turn_factor(rudder_timer: float) -> float:
+	return 0.4 if rudder_timer > 0.0 else 1.0
+
+static func aim_spread_rad(skill: float) -> float:
+	# Ecart-type d'azimut des bots selon leur adresse (0.7 a 1.1).
+	var t := clampf((skill - 0.7) / 0.4, 0.0, 1.0)
+	return lerpf(0.055, 0.018, t)
+
+static func segment_blocked(a: Vector2, b: Vector2, islands: Array) -> bool:
+	# Vrai si le segment a-b traverse le disque d'une ile (marge 0.92 :
+	# les boulets passent au-dessus des plages basses, pas des sommets).
+	var ab := b - a
+	var len2 := ab.length_squared()
+	if len2 < 0.001:
+		return false
+	for isl in islands:
+		var center: Vector2 = isl.pos
+		var t := clampf((center - a).dot(ab) / len2, 0.0, 1.0)
+		if center.distance_to(a + ab * t) < float(isl.r) * 0.92:
+			return true
+	return false

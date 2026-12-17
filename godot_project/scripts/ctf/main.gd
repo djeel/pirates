@@ -237,56 +237,363 @@ func _make_flag(color: Color, w: float) -> MeshInstance3D:
 	holder.add_child(mi)
 	return holder
 
+# Cache partage entre navires : geometries et materiaux construits une fois,
+# pour limiter les draw calls (cible : moins de 60 MeshInstance par navire).
+var _ship_cache := {}
+
+func _ship_materials(team: int) -> Dictionary:
+	if _ship_cache.has("mats_%d" % team):
+		return _ship_cache["mats_%d" % team]
+	var wood_sh := load("res://shaders/wood.gdshader")
+	var hull_m := ShaderMaterial.new()
+	hull_m.shader = wood_sh
+	hull_m.set_shader_parameter("base_color", Color(0.34, 0.21, 0.12))
+	hull_m.set_shader_parameter("dark_color", Color(0.18, 0.11, 0.06))
+	hull_m.set_shader_parameter("stripe_color", TEAM_COLORS[team])
+	hull_m.set_shader_parameter("plank_scale", Vector2(7.0, 11.0))
+	hull_m.set_shader_parameter("use_bands", true)
+	var deck_m := ShaderMaterial.new()
+	deck_m.shader = wood_sh
+	deck_m.set_shader_parameter("base_color", Color(0.55, 0.41, 0.26))
+	deck_m.set_shader_parameter("dark_color", Color(0.36, 0.26, 0.16))
+	deck_m.set_shader_parameter("plank_scale", Vector2(5.0, 9.0))
+	var cabin_m := ShaderMaterial.new()
+	cabin_m.shader = wood_sh
+	cabin_m.set_shader_parameter("base_color", Color(0.40, 0.27, 0.16))
+	cabin_m.set_shader_parameter("dark_color", Color(0.24, 0.15, 0.09))
+	cabin_m.set_shader_parameter("plank_scale", Vector2(3.0, 6.0))
+	var sail_m := ShaderMaterial.new()
+	sail_m.shader = load("res://shaders/sail.gdshader")
+	sail_m.set_shader_parameter("stripe_color", TEAM_COLORS[team])
+	var window_m := StandardMaterial3D.new()
+	window_m.albedo_color = Color(1.0, 0.72, 0.30)
+	window_m.emission_enabled = true
+	window_m.emission = Color(1.0, 0.62, 0.22)
+	window_m.emission_energy_multiplier = 1.6
+	var lantern_m := StandardMaterial3D.new()
+	lantern_m.albedo_color = Color(1.0, 0.78, 0.38)
+	lantern_m.emission_enabled = true
+	lantern_m.emission = Color(1.0, 0.66, 0.25)
+	lantern_m.emission_energy_multiplier = 2.2
+	var mats := {
+		"hull": hull_m, "deck": deck_m, "cabin": cabin_m, "sail": sail_m,
+		"trim": mat(TEAM_COLORS[team], 0.55),
+		"wood": mat(Color(0.42, 0.30, 0.18), 0.85),
+		"dark": mat(Color(0.10, 0.10, 0.12), 0.45, 0.65),
+		"gold": mat(Color(0.85, 0.62, 0.20), 0.35, 0.8),
+		"rope": mat(Color(0.16, 0.13, 0.10), 0.95),
+		"window": window_m, "lantern": lantern_m,
+	}
+	_ship_cache["mats_%d" % team] = mats
+	return mats
+
+func _add_grid(st: SurfaceTool, rows: Array, uvs: Array, cols: Array) -> void:
+	# rows : grilles de Vector3, uvs et cols de meme forme (Vector2, Color).
+	for i in rows.size() - 1:
+		for j in rows[i].size() - 1:
+			var idx := [[i, j], [i + 1, j + 1], [i + 1, j], [i, j], [i, j + 1], [i + 1, j + 1]]
+			for k in idx:
+				st.set_uv(uvs[k[0]][k[1]])
+				st.set_color(cols[k[0]][k[1]])
+				st.add_vertex(rows[k[0]][k[1]])
+
+func _hull_sections() -> Array:
+	# z, demi-largeur, hauteur du bastingage, hauteur de quille.
+	# Proue vers -z relevee, poupe vers +z, tonture (sheer) marquee.
+	return [
+		[6.2, 1.95, 4.55, 1.15],
+		[5.0, 2.35, 4.05, 0.15],
+		[2.5, 2.55, 3.50, -0.50],
+		[0.0, 2.60, 3.35, -0.70],
+		[-2.5, 2.45, 3.50, -0.50],
+		[-5.0, 1.90, 3.95, 0.35],
+		[-6.8, 1.00, 4.55, 1.70],
+		[-7.8, 0.14, 5.05, 3.30],
+	]
+
+func _hull_mesh() -> ArrayMesh:
+	if _ship_cache.has("hull_mesh"):
+		return _ship_cache["hull_mesh"]
+	var sections := _hull_sections()
+	var rows: Array = []
+	var uvs: Array = []
+	var cols: Array = []
+	for si in sections.size():
+		var s: Array = sections[si]
+		var row: Array = []
+		var urow: Array = []
+		var crow: Array = []
+		for j in 17:
+			var t := -1.0 + j / 8.0
+			var y: float = s[3] + (s[2] - s[3]) * pow(absf(t), 2.1)
+			var x: float = t * s[1] * (1.0 - 0.10 * pow(absf(t), 6.0))
+			row.append(Vector3(x, y, s[0]))
+			urow.append(Vector2(si / float(sections.size() - 1), j / 16.0))
+			crow.append(Color(clampf((y - s[3]) / maxf(0.01, s[2] - s[3]), 0.0, 1.0), 0, 0))
+		rows.append(row)
+		uvs.append(urow)
+		cols.append(crow)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_grid(st, rows, uvs, cols)
+	# Tableau arriere (transom) : eventail sur la premiere section.
+	var center := Vector3(0, 2.9, 6.2)
+	for j in 16:
+		for v in [center, rows[0][j], rows[0][j + 1]]:
+			st.set_uv(Vector2(0.5 + v.x * 0.12, v.y * 0.12))
+			st.set_color(Color(clampf((v.y - 1.15) / 3.4, 0.0, 1.0), 0, 0))
+			st.add_vertex(v)
+	st.generate_normals()
+	var mesh := st.commit()
+	_ship_cache["hull_mesh"] = mesh
+	return mesh
+
+func _deck_mesh() -> ArrayMesh:
+	if _ship_cache.has("deck_mesh"):
+		return _ship_cache["deck_mesh"]
+	var sections := _hull_sections()
+	var rows: Array = []
+	var uvs: Array = []
+	var cols: Array = []
+	for si in sections.size() - 1:
+		var s: Array = sections[si]
+		var row: Array = []
+		var urow: Array = []
+		var crow: Array = []
+		for j in 9:
+			var t := -1.0 + j / 4.0
+			# Pont 0.55 sous le bastingage : le bord forme le pavois.
+			var y: float = s[2] - 0.55 + 0.10 * (1.0 - t * t)
+			row.append(Vector3(t * s[1] * 0.97, y, s[0]))
+			urow.append(Vector2(j / 8.0, si / float(sections.size() - 2)))
+			crow.append(Color(1, 1, 1))
+		rows.append(row)
+		uvs.append(urow)
+		cols.append(crow)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_grid(st, rows, uvs, cols)
+	st.generate_normals()
+	var mesh := st.commit()
+	_ship_cache["deck_mesh"] = mesh
+	return mesh
+
+func _rail_mesh() -> ArrayMesh:
+	if _ship_cache.has("rail_mesh"):
+		return _ship_cache["rail_mesh"]
+	var sections := _hull_sections()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0, 1.0]:
+		var rows: Array = []
+		var uvs: Array = []
+		var cols: Array = []
+		for si in sections.size():
+			var s: Array = sections[si]
+			rows.append([
+				Vector3(side * s[1] * 0.90, s[2] + 0.07, s[0]),
+				Vector3(side * (s[1] * 0.90 - 0.34), s[2] + 0.07, s[0]),
+			])
+			uvs.append([Vector2(si, 0), Vector2(si, 1)])
+			cols.append([Color(1, 1, 1), Color(1, 1, 1)])
+		_add_grid(st, rows, uvs, cols)
+	st.generate_normals()
+	var mesh := st.commit()
+	_ship_cache["rail_mesh"] = mesh
+	return mesh
+
+func _rigging_mesh() -> ArrayMesh:
+	if _ship_cache.has("rigging_mesh"):
+		return _ship_cache["rigging_mesh"]
+	# Tous les cordages en une seule geometrie : haubans, etais, drisses.
+	var fore_top := Vector3(0, 12.9, -3.4)
+	var main_top := Vector3(0, 15.2, 0.1)
+	var miz_top := Vector3(0, 11.4, 3.3)
+	var sprit_tip := Vector3(0, 6.9, -11.0)
+	var segs: Array = [
+		[sprit_tip, fore_top], [fore_top, main_top], [main_top, miz_top],
+		[miz_top, Vector3(0, 5.9, 6.3)],
+		[sprit_tip, Vector3(0, 9.6, -3.4)],
+		[Vector3(-2.9, 12.2, 0.1), Vector3(-2.5, 3.6, 0.9)],
+		[Vector3(2.9, 12.2, 0.1), Vector3(2.5, 3.6, 0.9)],
+	]
+	for cfg in [[fore_top, -3.4], [main_top, 0.1], [miz_top, 3.3]]:
+		var top: Vector3 = cfg[0]
+		var mz: float = cfg[1]
+		for side in [-1.0, 1.0]:
+			segs.append([top, Vector3(side * 2.45, 3.7, mz - 1.15)])
+			segs.append([top, Vector3(side * 2.45, 3.7, mz + 1.15)])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for seg in segs:
+		var a: Vector3 = seg[0]
+		var b: Vector3 = seg[1]
+		var dir := (b - a).normalized()
+		var side_v := dir.cross(Vector3.UP)
+		if side_v.length() < 0.1:
+			side_v = dir.cross(Vector3.RIGHT)
+		side_v = side_v.normalized() * 0.035
+		var up_v := dir.cross(side_v).normalized() * 0.035
+		var ca := [a + side_v, a + up_v, a - side_v, a - up_v]
+		var cb := [b + side_v, b + up_v, b - side_v, b - up_v]
+		for j in 4:
+			var j2 := (j + 1) % 4
+			for v in [ca[j], cb[j], cb[j2], ca[j], cb[j2], ca[j2]]:
+				st.set_uv(Vector2.ZERO)
+				st.set_color(Color(1, 1, 1))
+				st.add_vertex(v)
+	st.generate_normals()
+	var mesh := st.commit()
+	_ship_cache["rigging_mesh"] = mesh
+	return mesh
+
+func _shared_mesh(key: String, make: Callable) -> Mesh:
+	if not _ship_cache.has(key):
+		_ship_cache[key] = make.call()
+	return _ship_cache[key]
+
+func _beam(parent: Node3D, a: Vector3, b: Vector3, r1: float, r2: float, material: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var c := CylinderMesh.new()
+	c.top_radius = r2
+	c.bottom_radius = r1
+	c.height = a.distance_to(b)
+	c.radial_segments = 8
+	c.material = material
+	mi.mesh = c
+	mi.position = (a + b) * 0.5
+	var dir := (b - a).normalized()
+	mi.basis = Basis(Quaternion(Vector3.UP, dir))
+	parent.add_child(mi)
+	return mi
+
+func _part(parent: Node3D, mesh: Mesh, pos: Vector3, material: Material, rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = material
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scl
+	parent.add_child(mi)
+	return mi
+
 func _build_ship_mesh(team: int) -> Node3D:
 	var root := Node3D.new()
-	var hull_m := mat(Color(0.30, 0.19, 0.11), 0.8)
-	var trim := mat(TEAM_COLORS[team], 0.6)
-	var wood := mat(Color(0.45, 0.32, 0.20))
-	var dark := mat(Color(0.10, 0.10, 0.12), 0.5, 0.6)
-	# Hull: tapered boxes + bow wedge
-	box(root, Vector3(4.6, 2.4, 11), Vector3(0, 1.5, 0.5), hull_m)
-	box(root, Vector3(3.9, 1.8, 10), Vector3(0, 0.5, 0.5), mat(Color(0.22, 0.14, 0.08), 0.85))
-	var bow := MeshInstance3D.new()
-	var prism := PrismMesh.new()
-	prism.size = Vector3(4.6, 2.4, 4.4)
-	prism.material = hull_m
-	bow.mesh = prism
-	bow.position = Vector3(0, 1.5, -6.6)
-	bow.rotation.y = PI
-	root.add_child(bow)
-	box(root, Vector3(4.9, 0.5, 11.4), Vector3(0, 2.85, 0.4), trim)
-	box(root, Vector3(4.2, 0.35, 10.6), Vector3(0, 3.05, 0.4), wood)
-	box(root, Vector3(3.6, 1.9, 3.2), Vector3(0, 4.0, 4.2), hull_m)  # stern cabin
-	box(root, Vector3(3.9, 0.4, 3.5), Vector3(0, 5.05, 4.2), trim)
-	# Cannons both sides
+	var m := _ship_materials(team)
+	# Coque courbee par sections, pont en planches, lisse de pavois.
+	_part(root, _hull_mesh(), Vector3.ZERO, m.hull)
+	_part(root, _deck_mesh(), Vector3.ZERO, m.deck)
+	_part(root, _rail_mesh(), Vector3.ZERO, m.trim)
+	# Chateau arriere : cabine, toit aux couleurs, fenetres eclairees.
+	box(root, Vector3(3.5, 2.0, 2.7), Vector3(0, 4.62, 4.75), m.cabin)
+	box(root, Vector3(3.85, 0.32, 3.0), Vector3(0, 5.78, 4.75), m.trim)
+	box(root, Vector3(2.7, 0.85, 0.10), Vector3(0, 4.85, 6.13), m.window)
+	for side in [-1.0, 1.0]:
+		box(root, Vector3(0.10, 0.70, 1.7), Vector3(side * 1.78, 4.85, 4.75), m.window)
+	# Lanternes de poupe (emissives, pas de lumiere dynamique par navire).
+	var lantern_mesh := _shared_mesh("lantern", func() -> Mesh:
+		var s := SphereMesh.new()
+		s.radius = 0.30
+		s.height = 0.72
+		s.radial_segments = 10
+		s.rings = 6
+		return s)
+	for lx in [-1.55, 0.0, 1.55]:
+		_part(root, lantern_mesh, Vector3(lx, 5.55, 6.35), m.lantern)
+		cyl(root, 0.05, 0.05, 0.5, Vector3(lx, 6.05, 6.28), m.dark)
+	# Proue : beaupre, figure de proue doree simple.
+	_beam(root, Vector3(0, 4.45, -7.1), Vector3(0, 6.9, -11.0), 0.17, 0.09, m.wood)
+	var figure_mesh := _shared_mesh("figure", func() -> Mesh:
+		var s := SphereMesh.new()
+		s.radius = 0.42
+		s.height = 0.84
+		s.radial_segments = 10
+		s.rings = 6
+		return s)
+	_part(root, figure_mesh, Vector3(0, 4.55, -7.55), m.gold, Vector3(0.7, 0, 0), Vector3(0.75, 1.5, 0.75))
+	var beak_mesh := _shared_mesh("beak", func() -> Mesh:
+		var c := CylinderMesh.new()
+		c.top_radius = 0.02
+		c.bottom_radius = 0.20
+		c.height = 1.15
+		c.radial_segments = 8
+		return c)
+	_part(root, beak_mesh, Vector3(0, 5.05, -8.15), m.gold, Vector3(-1.15, 0, 0))
+	# Canons sur affuts, sabords sombres, 3 par bord (aligne sur _fire).
+	var barrel_mesh := _shared_mesh("cannon_barrel", func() -> Mesh:
+		var c := CylinderMesh.new()
+		c.top_radius = 0.15
+		c.bottom_radius = 0.23
+		c.height = 2.0
+		c.radial_segments = 10
+		return c)
+	var carriage_mesh := _shared_mesh("cannon_carriage", func() -> Mesh:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.95, 0.48, 0.72)
+		return b)
+	var port_mesh := _shared_mesh("gunport", func() -> Mesh:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.10, 0.66, 0.66)
+		return b)
 	for side in [-1.0, 1.0]:
 		for i in 3:
-			cyl(root, 0.22, 0.3, 2.2, Vector3(side * 2.6, 2.5, -2.6 + i * 2.6), dark, Vector3(0, 0, PI / 2))
-	# Masts + sails
-	var sail_sh := ShaderMaterial.new()
-	sail_sh.shader = load("res://shaders/sail.gdshader")
-	sail_sh.set_shader_parameter("stripe_color", TEAM_COLORS[team])
-	for cfg in [[-2.4, 11.5, 6.4], [2.2, 9.5, 5.2]]:
+			var gz := -2.6 + i * 2.6
+			_part(root, port_mesh, Vector3(side * 2.52, 3.02, gz), m.dark)
+			_part(root, carriage_mesh, Vector3(side * 1.95, 3.02, gz), m.wood)
+			_part(root, barrel_mesh, Vector3(side * 2.45, 3.38, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
+	# Tonneaux, caisses et boulets sur le pont.
+	var cask_mesh := _shared_mesh("cask", func() -> Mesh:
+		var c := CylinderMesh.new()
+		c.top_radius = 0.34
+		c.bottom_radius = 0.34
+		c.height = 0.95
+		c.radial_segments = 12
+		return c)
+	_part(root, cask_mesh, Vector3(-1.35, 3.35, -5.15), m.cabin, Vector3.ZERO, Vector3(1.18, 1.0, 1.18))
+	_part(root, cask_mesh, Vector3(1.45, 3.28, 2.15), m.cabin, Vector3.ZERO, Vector3(1.18, 1.0, 1.18))
+	var crate_mesh := _shared_mesh("crate", func() -> Mesh:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.95, 0.95, 0.95)
+		return b)
+	_part(root, crate_mesh, Vector3(1.35, 3.32, -5.3), m.deck, Vector3(0, 0.4, 0))
+	_part(root, crate_mesh, Vector3(-1.5, 3.25, 1.9), m.deck, Vector3(0, -0.3, 0))
+	_part(root, figure_mesh, Vector3(-1.15, 3.05, -1.25), m.dark, Vector3.ZERO, Vector3(1.5, 0.72, 1.5))
+	# Trois mats, vergues et voiles (shader toile, embleme d'equipe).
+	# mz, base y, sommet y, voiles [largeur, hauteur, centre y]
+	var masts := [
+		[-3.4, 3.1, 13.1, [[5.6, 3.6, 7.55], [4.3, 2.7, 11.35]]],
+		[0.1, 2.85, 15.4, [[6.4, 4.2, 7.95], [5.0, 3.1, 12.35]]],
+		[3.3, 3.5, 11.6, [[4.2, 3.1, 8.35]]],
+	]
+	for cfg in masts:
 		var mz: float = cfg[0]
-		var mh: float = cfg[1]
-		var sw: float = cfg[2]
-		cyl(root, 0.16, 0.26, mh, Vector3(0, 3 + mh / 2, mz), wood)
-		cyl(root, 0.1, 0.1, sw + 1.2, Vector3(0, 3 + mh - 0.7, mz), wood, Vector3(0, 0, PI / 2))
-		var sail := MeshInstance3D.new()
-		var plane := PlaneMesh.new()
-		plane.size = Vector2(sw, mh * 0.62)
-		plane.subdivide_width = 12
-		plane.subdivide_depth = 10
-		plane.orientation = PlaneMesh.FACE_Z
-		plane.material = sail_sh
-		sail.mesh = plane
-		sail.position = Vector3(0, 3 + mh * 0.58, mz + 0.25)
-		root.add_child(sail)
-	# Team pennant
-	var pen := _make_flag(TEAM_COLORS[team], 2.6)
-	pen.position = Vector3(0, 15.2, -2.4)
+		var base_y: float = cfg[1]
+		var top_y: float = cfg[2]
+		cyl(root, 0.13, 0.27, top_y - base_y, Vector3(0, (base_y + top_y) * 0.5, mz), m.wood)
+		for sail_cfg in cfg[3]:
+			var sw: float = sail_cfg[0]
+			var sh_h: float = sail_cfg[1]
+			var cy: float = sail_cfg[2]
+			cyl(root, 0.075, 0.075, sw + 0.9, Vector3(0, cy + sh_h * 0.5, mz), m.wood, Vector3(0, 0, PI / 2))
+			var sail := MeshInstance3D.new()
+			var plane := PlaneMesh.new()
+			plane.size = Vector2(sw, sh_h)
+			plane.subdivide_width = 14
+			plane.subdivide_depth = 10
+			plane.orientation = PlaneMesh.FACE_Z
+			plane.material = m.sail
+			sail.mesh = plane
+			sail.position = Vector3(0, cy, mz + 0.22)
+			root.add_child(sail)
+	# Hune du grand mat.
+	cyl(root, 0.85, 0.65, 0.22, Vector3(0, 10.55, 0.1), m.wood)
+	# Greement complet en une seule geometrie.
+	_part(root, _rigging_mesh(), Vector3.ZERO, m.rope)
+	# Fanion d'equipe au grand mat.
+	var pen := _make_flag(TEAM_COLORS[team], 2.7)
+	pen.position = Vector3(0, 15.75, 0.1)
 	root.add_child(pen)
-	# Wake particles
+	# Sillage.
 	var wake := GPUParticles3D.new()
 	wake.amount = 42
 	wake.lifetime = 1.6
@@ -310,7 +617,7 @@ func _build_ship_mesh(team: int) -> Node3D:
 	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	quad.material = qm
 	wake.draw_pass_1 = quad
-	wake.position = Vector3(0, 0.5, 6.2)
+	wake.position = Vector3(0, 0.5, 6.4)
 	root.add_child(wake)
 	return root
 

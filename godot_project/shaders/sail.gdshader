@@ -1,13 +1,56 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert;
-uniform vec3 cloth_color : source_color = vec3(0.94, 0.89, 0.78);
+
+// Toile procedurale : gonflement courbe, coutures, emblème d'equipe,
+// bordures aux couleurs, usure legere. Aucun asset binaire.
+uniform vec3 cloth_color : source_color = vec3(0.93, 0.87, 0.74);
 uniform vec3 stripe_color : source_color = vec3(0.49, 0.23, 0.93);
-void vertex() {
-	float belly = sin(UV.x * 3.14159) * sin(UV.y * 3.14159);
-	VERTEX.z += belly * (0.55 + sin(TIME * 2.2 + UV.y * 4.0) * 0.08);
+uniform float belly_amount = 0.85;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+
+void vertex() {
+	// UV.y = 0 en haut de la voile sur PlaneMesh FACE_Z, 1 en bas.
+	// Retrecissement vers le haut, comme une vraie voile carree.
+	VERTEX.x *= mix(0.78, 1.0, UV.y);
+	float belly = sin(UV.x * 3.14159) * pow(sin(UV.y * 3.14159), 0.75);
+	float flutter = sin(TIME * 3.1 + UV.x * 9.0) * 0.07 * UV.y * UV.y;
+	// Gonflement vers la proue (-z local), le vent vient de l'arriere.
+	VERTEX.z -= belly * belly_amount + flutter;
+	VERTEX.y -= sin(UV.x * 3.14159) * 0.16 * UV.y;
+}
+
 void fragment() {
-	float stripe = step(0.82, fract(UV.y * 3.0));
-	ALBEDO = mix(cloth_color, stripe_color, stripe * 0.85);
-	ROUGHNESS = 0.9;
+	vec3 col = cloth_color;
+	// Tissage fin et taches d'usure.
+	float weave = noise(UV * vec2(160.0, 120.0));
+	float stain = noise(UV * vec2(5.0, 4.0) + 7.0);
+	col *= 0.94 + weave * 0.09;
+	col = mix(col, vec3(0.72, 0.63, 0.48), smoothstep(0.62, 0.92, stain) * 0.35);
+	// Coutures horizontales des laizes.
+	float seam = smoothstep(0.0, 0.018, fract(UV.y * 6.0)) * smoothstep(1.0, 0.982, fract(UV.y * 6.0));
+	col *= mix(0.78, 1.0, seam);
+	// Bandes d'equipe en haut et en bas, lisibles de loin.
+	float band = step(UV.y, 0.10) + step(0.90, UV.y);
+	col = mix(col, stripe_color, clamp(band, 0.0, 1.0) * 0.92);
+	// Embleme central : disque d'equipe, anneau clair, losange clair.
+	vec2 c = (UV - vec2(0.5, 0.5)) * vec2(1.25, 1.0);
+	float d = length(c);
+	col = mix(col, stripe_color, smoothstep(0.235, 0.225, d) * 0.95);
+	col = mix(col, cloth_color, smoothstep(0.205, 0.195, d) * smoothstep(0.175, 0.185, d));
+	float diamond = abs(c.x) + abs(c.y);
+	col = mix(col, cloth_color, smoothstep(0.115, 0.105, diamond) * 0.95);
+	// Ourlet sombre sur les bords.
+	float edge = min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y));
+	col *= mix(0.72, 1.0, smoothstep(0.0, 0.025, edge));
+	ALBEDO = col;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.12;
 }

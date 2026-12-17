@@ -76,7 +76,7 @@ var wake_mat: ShaderMaterial
 
 # --- Passe 7 : combat ---
 # Bordées independantes, arcs de visee au sol, jauges HUD par bord.
-var reload_bars := {}  # -1 babord, 1 tribord > ProgressBar
+var reload_bars := {}  # -1 bâbord, 1 tribord > ProgressBar
 var reload_labels := {}
 var status_label: Label
 var aim_arcs := {}  # side > MeshInstance3D
@@ -92,6 +92,44 @@ var player_is_bot := false
 # Decalage de phase du vent, randomise par la simulation pour ne pas
 # favoriser une equipe d'une manche a l'autre.
 var wind_phase := 0.0
+
+# --- Passe 9 : menus, HUD, reglages ---
+# Etats : menu, tutoriel, playing, paused, ended. La simulation
+# (player_is_bot) demarre directement en playing, sans menu.
+var game_state := "menu"
+var quality_name := "normale"
+var water_subdiv := WATER_SUBDIV
+var ocean_mi: MeshInstance3D
+var music_vol := 0.8
+var sfx_vol := 0.9
+var tutorial_seen := false
+var tutorial_step := 0
+var settings_from := "menu"
+var hud_layer: CanvasLayer
+var menu_root: Control
+var pause_root: Control
+var settings_root: Control
+var tutorial_root: Control
+var tutorial_label: Label
+var tutorial_title: Label
+var objective_label: Label
+var end_stats_label: Label
+var flag_markers: Array = []
+var difficulty_buttons := {}
+var quality_buttons := {}
+var music_slider: HSlider
+var sfx_slider: HSlider
+var match_time := 0.0
+var stat_shots := 0
+var stat_hits := 0
+var stat_sunk := 0
+const SETTINGS_PATH := "user://pirates_settings.cfg"
+const TUTORIAL_STEPS := [
+	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage a 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
+	["Naviguer", "ZQSD ou flèches pour naviguer, Maj pour la pleine voile.\n\nLe vent compte : de face tu avances mal, au grand largue tu files. La ligne de la minimap montre le vent, l'indicateur en bas a gauche donne ton allure."],
+	["Combattre", "A tire la bordee bâbord, E la bordee tribord. Les secteurs au sol montrent la portee, ils passent dorés quand un ennemi est dedans.\n\nCoque, barre et voiles encaissent séparément. Si tu coules en portant un drapeau, il reste à la mer."],
+	["Reparer et gagner", "Près de ton fort, coque et voiles se réparent toutes seules.\n\nEchap met en pause. Les marqueurs aux bords de l'ecran pointent vers les drapeaux hors champ, avec la distance. Bonne chasse, capitaine."],
+]
 
 func set_difficulty(name: String) -> void:
 	if Logic.DIFFICULTIES.has(name):
@@ -134,6 +172,9 @@ func cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat
 
 func _ready() -> void:
 	rng.seed = 20261217
+	if not player_is_bot:
+		_load_settings()
+	_apply_quality()
 	logic = Logic.new(bases)
 	_build_environment()
 	_build_ocean()
@@ -145,9 +186,16 @@ func _ready() -> void:
 		for i in 3:
 			_spawn_ship(team, team == 0 and i == 0 and not player_is_bot)
 	_build_hud()
+	_build_menus()
 	_build_aim_arcs()
 	_report_mesh_counts()
 	_setup_audio()
+	_apply_audio_volumes()
+	_apply_quality_runtime()
+	if player_is_bot:
+		game_state = "playing"
+	else:
+		_show_menu()
 	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
 
 func _build_environment() -> void:
@@ -293,13 +341,14 @@ func _build_ocean() -> void:
 	var mi := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(WORLD * 2.35, WORLD * 2.35)
-	plane.subdivide_width = WATER_SUBDIV
-	plane.subdivide_depth = WATER_SUBDIV
+	plane.subdivide_width = water_subdiv
+	plane.subdivide_depth = water_subdiv
 	water_mat = ShaderMaterial.new()
 	water_mat.shader = load("res://shaders/water.gdshader")
 	water_mat.set_shader_parameter("sun_dir", sun_dir)
 	plane.material = water_mat
 	mi.mesh = plane
+	ocean_mi = mi
 	add_child(mi)
 
 # Hauteur de houle miroir du vertex shader (memes constantes, meme temps).
@@ -1747,6 +1796,7 @@ func _show_msg(t: String) -> void:
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
+	hud_layer = layer
 	add_child(layer)
 	var top := VBoxContainer.new()
 	top.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -1761,6 +1811,11 @@ func _build_hud() -> void:
 	flag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	flag_label.add_theme_font_size_override("font_size", 16)
 	top.add_child(flag_label)
+	objective_label = Label.new()
+	objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	objective_label.add_theme_font_size_override("font_size", 18)
+	objective_label.add_theme_color_override("font_color", Color(1.0, 0.87, 0.55))
+	top.add_child(objective_label)
 	msg_label = Label.new()
 	msg_label.set_anchors_preset(Control.PRESET_CENTER)
 	msg_label.position = Vector2(-400, -190)
@@ -1774,7 +1829,7 @@ func _build_hud() -> void:
 	help.custom_minimum_size = Vector2(860, 50)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_font_size_override("font_size", 15)
-	help.text = "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
+	help.text = "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · Echap : pause · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
 	layer.add_child(help)
 	hp_bar = ProgressBar.new()
 	hp_bar.min_value = 0
@@ -1831,46 +1886,536 @@ func _build_hud() -> void:
 	layer.add_child(minimap)
 	end_panel = PanelContainer.new()
 	end_panel.set_anchors_preset(Control.PRESET_CENTER)
-	end_panel.position = Vector2(-260, -110)
-	end_panel.custom_minimum_size = Vector2(520, 220)
+	end_panel.position = Vector2(-320, -180)
+	end_panel.custom_minimum_size = Vector2(640, 360)
+	end_panel.add_theme_stylebox_override("panel", _ui_style(Color(0.05, 0.04, 0.10, 0.94)))
 	end_panel.visible = false
 	layer.add_child(end_panel)
 	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 16)
 	end_panel.add_child(vb)
 	end_label = Label.new()
 	end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	end_label.add_theme_font_size_override("font_size", 38)
 	vb.add_child(end_label)
+	end_stats_label = Label.new()
+	end_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	end_stats_label.add_theme_font_size_override("font_size", 18)
+	vb.add_child(end_stats_label)
 	var btn := Button.new()
 	btn.text = "Reprendre la mer"
+	btn.custom_minimum_size = Vector2(0, 54)
+	btn.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
+	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.30, 0.14, 0.55, 0.95), 10))
+	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.44, 0.22, 0.78, 0.98), 10))
 	btn.add_theme_font_size_override("font_size", 22)
 	btn.pressed.connect(_restart)
 	vb.add_child(btn)
+	var btn_menu := Button.new()
+	btn_menu.text = "Menu principal"
+	btn_menu.custom_minimum_size = Vector2(0, 54)
+	btn_menu.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
+	btn_menu.add_theme_stylebox_override("normal", _ui_style(Color(0.30, 0.14, 0.55, 0.95), 10))
+	btn_menu.add_theme_stylebox_override("hover", _ui_style(Color(0.44, 0.22, 0.78, 0.98), 10))
+	btn_menu.add_theme_font_size_override("font_size", 20)
+	btn_menu.pressed.connect(_go_menu)
+	vb.add_child(btn_menu)
+	# Marqueurs de drapeaux hors ecran, un par equipe proprietaire.
+	for team in 2:
+		var mk := Label.new()
+		mk.add_theme_font_size_override("font_size", 16)
+		mk.add_theme_color_override("font_color", Color.WHITE)
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(TEAM_COLORS[team], 0.85)
+		bg.corner_radius_top_left = 8
+		bg.corner_radius_top_right = 8
+		bg.corner_radius_bottom_left = 8
+		bg.corner_radius_bottom_right = 8
+		bg.content_margin_left = 10
+		bg.content_margin_right = 10
+		bg.content_margin_top = 5
+		bg.content_margin_bottom = 5
+		mk.add_theme_stylebox_override("normal", bg)
+		mk.visible = false
+		layer.add_child(mk)
+		flag_markers.append(mk)
+
+# ---------------------------------------------------------------------------
+# Passe 9 : menus, reglages persistants, tutoriel, etats de jeu.
+# Tout est construit en code, comme le reste. Les reglages vivent dans
+# user://pirates_settings.cfg (difficulte, qualite, volumes, tutoriel vu).
+# ---------------------------------------------------------------------------
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	set_difficulty(String(cfg.get_value("jeu", "difficulte", difficulty)))
+	quality_name = String(cfg.get_value("video", "qualite", quality_name))
+	music_vol = clampf(float(cfg.get_value("audio", "musique", music_vol)), 0.0, 1.0)
+	sfx_vol = clampf(float(cfg.get_value("audio", "effets", sfx_vol)), 0.0, 1.0)
+	tutorial_seen = bool(cfg.get_value("jeu", "tutoriel_vu", false))
+
+func _save_settings() -> void:
+	if player_is_bot:
+		return
+	var cfg := ConfigFile.new()
+	cfg.set_value("jeu", "difficulte", difficulty)
+	cfg.set_value("jeu", "tutoriel_vu", tutorial_seen)
+	cfg.set_value("video", "qualite", quality_name)
+	cfg.set_value("audio", "musique", music_vol)
+	cfg.set_value("audio", "effets", sfx_vol)
+	cfg.save(SETTINGS_PATH)
+
+# Presets qualite : ils pilotent les variables quality_* de la passe 5,
+# la subdivision de l'ocean et le MSAA. Appliques a chaud, ocean compris.
+func _apply_quality() -> void:
+	match quality_name:
+		"basse":
+			water_subdiv = 160
+			quality_cloud_coverage = 0.36
+			quality_shadow_distance = 0.0
+			quality_shadow_blur = 1.0
+			quality_glow_intensity = 0.0
+			quality_vignette = 0.18
+			quality_fog_end = 720.0
+		"haute":
+			water_subdiv = 256
+			quality_cloud_coverage = 0.52
+			quality_shadow_distance = 520.0
+			quality_shadow_blur = 2.2
+			quality_glow_intensity = 0.40
+			quality_vignette = 0.38
+			quality_fog_end = 1150.0
+		_:
+			quality_name = "normale"
+			water_subdiv = 256
+			quality_cloud_coverage = 0.46
+			quality_shadow_distance = 380.0
+			quality_shadow_blur = 1.6
+			quality_glow_intensity = 0.28
+			quality_vignette = 0.32
+			quality_fog_end = 980.0
+
+func _apply_quality_runtime() -> void:
+	_apply_quality()
+	if sky_mat:
+		sky_mat.set_shader_parameter("cloud_coverage", quality_cloud_coverage)
+	if env_ref:
+		env_ref.glow_enabled = quality_glow_intensity > 0.01
+		env_ref.glow_intensity = quality_glow_intensity
+		env_ref.fog_depth_end = quality_fog_end
+	if sun_light:
+		sun_light.shadow_enabled = quality_shadow_distance > 1.0
+		if sun_light.shadow_enabled:
+			sun_light.directional_shadow_max_distance = quality_shadow_distance
+		sun_light.shadow_blur = quality_shadow_blur
+	if vignette_mat:
+		vignette_mat.set_shader_parameter("strength", quality_vignette)
+	if ocean_mi and ocean_mi.mesh is PlaneMesh:
+		var plane := ocean_mi.mesh as PlaneMesh
+		if plane.subdivide_width != water_subdiv:
+			plane.subdivide_width = water_subdiv
+			plane.subdivide_depth = water_subdiv
+	var vp := get_viewport()
+	if vp:
+		vp.msaa_3d = Viewport.MSAA_DISABLED if quality_name == "basse" else (
+			Viewport.MSAA_4X if quality_name == "haute" else Viewport.MSAA_2X)
+	_refresh_option_buttons()
+
+func _apply_audio_volumes() -> void:
+	var mi := AudioServer.get_bus_index("Music")
+	var si := AudioServer.get_bus_index("SFX")
+	if mi >= 0:
+		AudioServer.set_bus_volume_db(mi, linear_to_db(maxf(music_vol, 0.001)))
+		AudioServer.set_bus_mute(mi, music_vol <= 0.01)
+	if si >= 0:
+		AudioServer.set_bus_volume_db(si, linear_to_db(maxf(sfx_vol, 0.001)))
+		AudioServer.set_bus_mute(si, sfx_vol <= 0.01)
+
+func _ui_style(bg: Color, radius := 12) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = bg
+	st.corner_radius_top_left = radius
+	st.corner_radius_top_right = radius
+	st.corner_radius_bottom_left = radius
+	st.corner_radius_bottom_right = radius
+	st.border_color = Color(0.79, 0.66, 0.42, 0.9)
+	st.border_width_left = 2
+	st.border_width_right = 2
+	st.border_width_top = 2
+	st.border_width_bottom = 2
+	st.content_margin_left = 28
+	st.content_margin_right = 28
+	st.content_margin_top = 24
+	st.content_margin_bottom = 24
+	return st
+
+func _ui_overlay(layer: CanvasLayer) -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.visible = false
+	layer.add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.02, 0.05, 0.55)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(dim)
+	return root
+
+func _ui_panel(root: Control, size: Vector2) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.position = -size / 2.0
+	panel.custom_minimum_size = size
+	panel.add_theme_stylebox_override("panel", _ui_style(Color(0.05, 0.04, 0.10, 0.94)))
+	root.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	panel.add_child(vb)
+	return vb
+
+func _ui_label(parent: Control, text: String, size: int, col := Color(0.96, 0.92, 0.84)) -> Label:
+	var lab := Label.new()
+	lab.text = text
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lab.add_theme_font_size_override("font_size", size)
+	lab.add_theme_color_override("font_color", col)
+	parent.add_child(lab)
+	return lab
+
+func _ui_button(parent: Control, text: String, action: Callable, size := 24) -> Button:
+	var btn := Button.new()
+	btn.text = text
+	btn.custom_minimum_size = Vector2(0, 54)
+	btn.add_theme_font_size_override("font_size", size)
+	btn.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.30, 0.14, 0.55, 0.95), 10))
+	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.44, 0.22, 0.78, 0.98), 10))
+	btn.add_theme_stylebox_override("pressed", _ui_style(Color(0.20, 0.09, 0.38, 0.98), 10))
+	btn.pressed.connect(action)
+	parent.add_child(btn)
+	return btn
+
+func _option_row(parent: Control, title: String, options: Array, store: Dictionary, action: Callable) -> void:
+	_ui_label(parent, title, 18, Color(0.85, 0.80, 0.70))
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	for opt in options:
+		var btn := _ui_button(row, String(opt).capitalize(), action.bind(String(opt)), 19)
+		btn.custom_minimum_size = Vector2(128, 46)
+		btn.toggle_mode = true
+		store[String(opt)] = btn
+
+func _refresh_option_buttons() -> void:
+	for key in difficulty_buttons:
+		(difficulty_buttons[key] as Button).button_pressed = key == difficulty
+		(difficulty_buttons[key] as Button).modulate = Color(1.25, 1.15, 0.8) if key == difficulty else Color.WHITE
+	for key in quality_buttons:
+		(quality_buttons[key] as Button).button_pressed = key == quality_name
+		(quality_buttons[key] as Button).modulate = Color(1.25, 1.15, 0.8) if key == quality_name else Color.WHITE
+
+func _build_menus() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	# Menu principal
+	menu_root = _ui_overlay(layer)
+	var mv := _ui_panel(menu_root, Vector2(560, 660))
+	_ui_label(mv, "PIRATES", 64, Color(1.0, 0.87, 0.55))
+	_ui_label(mv, "Capture the flag en pleine mer.\nVole le drapeau rouge, ramène-le chez toi.", 20)
+	_ui_button(mv, "Prendre la mer", _start_game)
+	_option_row(mv, "Difficulté des équipages", ["facile", "normal", "difficile"],
+		difficulty_buttons, _on_difficulty_chosen)
+	_ui_button(mv, "Tutoriel", _show_tutorial, 21)
+	_ui_button(mv, "Réglages", func() -> void: _open_settings("menu"), 21)
+	_ui_label(mv, "ZQSD naviguer · Maj pleine voile · A / E bordées · Echap pause", 15, Color(0.75, 0.72, 0.68))
+	# Pause
+	pause_root = _ui_overlay(layer)
+	var pv := _ui_panel(pause_root, Vector2(480, 520))
+	_ui_label(pv, "Pause", 52, Color(1.0, 0.87, 0.55))
+	_ui_button(pv, "Reprendre", _toggle_pause)
+	_ui_button(pv, "Recommencer la bataille", _restart, 21)
+	_ui_button(pv, "Réglages", func() -> void: _open_settings("paused"), 21)
+	_ui_button(pv, "Menu principal", _go_menu, 21)
+	# Reglages
+	settings_root = _ui_overlay(layer)
+	var sv := _ui_panel(settings_root, Vector2(560, 620))
+	_ui_label(sv, "Réglages", 44, Color(1.0, 0.87, 0.55))
+	_option_row(sv, "Qualité graphique", ["basse", "normale", "haute"],
+		quality_buttons, _on_quality_chosen)
+	_ui_label(sv, "Musique", 18, Color(0.85, 0.80, 0.70))
+	music_slider = HSlider.new()
+	music_slider.min_value = 0.0
+	music_slider.max_value = 1.0
+	music_slider.step = 0.01
+	music_slider.value = music_vol
+	music_slider.custom_minimum_size = Vector2(0, 36)
+	music_slider.value_changed.connect(_on_music_volume)
+	sv.add_child(music_slider)
+	_ui_label(sv, "Effets sonores", 18, Color(0.85, 0.80, 0.70))
+	sfx_slider = HSlider.new()
+	sfx_slider.min_value = 0.0
+	sfx_slider.max_value = 1.0
+	sfx_slider.step = 0.01
+	sfx_slider.value = sfx_vol
+	sfx_slider.custom_minimum_size = Vector2(0, 36)
+	sfx_slider.value_changed.connect(_on_sfx_volume)
+	sv.add_child(sfx_slider)
+	_ui_button(sv, "Retour", _close_settings, 21)
+	# Tutoriel
+	tutorial_root = _ui_overlay(layer)
+	var tv := _ui_panel(tutorial_root, Vector2(620, 520))
+	tutorial_title = _ui_label(tv, "", 40, Color(1.0, 0.87, 0.55))
+	tutorial_label = _ui_label(tv, "", 21)
+	tutorial_label.custom_minimum_size = Vector2(0, 220)
+	_ui_button(tv, "Suivant", _tutorial_next)
+	_ui_button(tv, "Passer le tutoriel", _tutorial_done, 19)
+	_refresh_option_buttons()
+
+func _on_difficulty_chosen(name: String) -> void:
+	set_difficulty(name)
+	_refresh_option_buttons()
+	_save_settings()
+	_play_ui("ui_switch")
+
+func _on_quality_chosen(name: String) -> void:
+	quality_name = name
+	_apply_quality_runtime()
+	_save_settings()
+	_play_ui("ui_switch")
+
+func _on_music_volume(v: float) -> void:
+	music_vol = v
+	_apply_audio_volumes()
+	_save_settings()
+
+func _on_sfx_volume(v: float) -> void:
+	sfx_vol = v
+	_apply_audio_volumes()
+	_save_settings()
+
+func _refresh_hud_visibility() -> void:
+	if hud_layer:
+		hud_layer.visible = game_state == "playing" or game_state == "ended"
+
+func _hide_menus() -> void:
+	for r in [menu_root, pause_root, settings_root, tutorial_root]:
+		if r:
+			(r as Control).visible = false
+
+func _show_menu() -> void:
+	game_state = "menu"
+	_hide_menus()
+	end_panel.visible = false
+	menu_root.visible = true
+	_refresh_hud_visibility()
+	_refresh_option_buttons()
+
+func _go_menu() -> void:
+	_restart()
+	_show_menu()
+
+func _start_game() -> void:
+	_play_ui("ui_open")
+	if not tutorial_seen:
+		_show_tutorial()
+		return
+	_hide_menus()
+	game_state = "playing"
+	_refresh_hud_visibility()
+	_refresh_hud_visibility()
+	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
+
+func _toggle_pause() -> void:
+	if game_state == "playing":
+		game_state = "paused"
+		_hide_menus()
+		pause_root.visible = true
+		_refresh_hud_visibility()
+		_play_ui("ui_open")
+	elif game_state == "paused":
+		game_state = "playing"
+		_hide_menus()
+		_refresh_hud_visibility()
+		_play_ui("ui_switch")
+
+func _open_settings(from: String) -> void:
+	settings_from = from
+	_hide_menus()
+	settings_root.visible = true
+	if hud_layer:
+		hud_layer.visible = false
+	music_slider.value = music_vol
+	sfx_slider.value = sfx_vol
+	_refresh_option_buttons()
+	_play_ui("ui_switch")
+
+func _close_settings() -> void:
+	_hide_menus()
+	if settings_from == "paused":
+		game_state = "paused"
+		pause_root.visible = true
+	else:
+		game_state = "menu"
+		menu_root.visible = true
+	_play_ui("ui_switch")
+
+func _show_tutorial() -> void:
+	game_state = "tutorial"
+	tutorial_step = 0
+	_hide_menus()
+	tutorial_root.visible = true
+	_refresh_hud_visibility()
+	_tutorial_refresh()
+	_play_ui("ui_open")
+
+func _tutorial_refresh() -> void:
+	var step: Array = TUTORIAL_STEPS[tutorial_step]
+	tutorial_title.text = "%s  (%d / %d)" % [step[0], tutorial_step + 1, TUTORIAL_STEPS.size()]
+	tutorial_label.text = step[1]
+
+func _tutorial_next() -> void:
+	tutorial_step += 1
+	if tutorial_step >= TUTORIAL_STEPS.size():
+		_tutorial_done()
+		return
+	_tutorial_refresh()
+	_play_ui("ui_switch")
+
+func _tutorial_done() -> void:
+	tutorial_seen = true
+	_save_settings()
+	_hide_menus()
+	game_state = "playing"
+	_refresh_hud_visibility()
+	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
+	_play_ui("ui_open")
+
+# Camera de menu : orbite lente au-dessus de la baie, navires a flot.
+func _menu_camera(dt: float) -> void:
+	time += dt
+	_update_sky(dt)
+	_update_wind()
+	if water_mat:
+		water_mat.set_shader_parameter("wave_time", time)
+	for ship in ships:
+		var node := ship.node as Node3D
+		node.position = Vector3(ship.pos.x,
+			wave_height(ship.pos, time) * 0.85, ship.pos.y)
+		node.rotation = Vector3(0.0, -ship.heading, sin(time * 0.7 + float(ship.id)) * 0.02)
+	var center := Vector3(-40.0, 0.0, 0.0)
+	var a := time * 0.045
+	cam.position = center + Vector3(sin(a) * 175.0, 62.0, cos(a) * 175.0)
+	cam.look_at(Vector3(30.0, 8.0, 0.0), Vector3.UP)
+	if minimap:
+		minimap.queue_redraw()
+
+# Objectif courant, une phrase, toujours à jour.
+func _objective_text(player: Dictionary) -> String:
+	var mine: Dictionary = logic.flags[0]
+	var theirs: Dictionary = logic.flags[1]
+	if theirs.carrier == player.id:
+		if mine.carrier == -1 and not mine.dropped:
+			return "Tu portes le drapeau rouge : cap sur ton fort violet !"
+		return "Tu portes le drapeau rouge, mais le tien n'est pas à la maison."
+	if mine.carrier != -1 and mine.carrier != player.id:
+		return "Ton drapeau est volé : intercepte le porteur rouge !"
+	if mine.dropped:
+		return "Ton drapeau est à la mer : touche-le pour le rendre au fort."
+	if theirs.dropped:
+		return "Le drapeau rouge est à la mer : ramasse-le !"
+	if theirs.carrier != -1:
+		return "Un allie porte le drapeau rouge : escorte-le."
+	return "Objectif : voler le drapeau rouge, à %d m." % int(player.pos.distance_to(theirs.pos))
+
+# Marqueurs ecran pour les drapeaux hors champ, distance incluse.
+func _update_flag_markers(player: Dictionary) -> void:
+	var vp_size := get_viewport().get_visible_rect().size
+	for team in 2:
+		var mk := flag_markers[team] as Label
+		var f: Dictionary = logic.flags[team]
+		var world := Vector3(f.pos.x, 16.0, f.pos.y)
+		var dist := int(player.pos.distance_to(f.pos))
+		var behind := cam.is_position_behind(world)
+		var sp := cam.unproject_position(world)
+		var margin := 86.0
+		var on_screen := not behind and sp.x > margin and sp.x < vp_size.x - margin \
+			and sp.y > margin and sp.y < vp_size.y - margin
+		if on_screen or game_state != "playing":
+			mk.visible = false
+			continue
+		if team == 0 and f.carrier == -1 and not f.dropped:
+			mk.visible = false
+			continue
+		if behind:
+			sp = Vector2(vp_size.x - sp.x, vp_size.y - 40.0)
+		mk.text = "◆ %s · %d m" % [TEAM_NAMES[team].to_upper(), dist]
+		mk.reset_size()
+		mk.position = Vector2(
+			clampf(sp.x - mk.size.x / 2.0, 10.0, vp_size.x - mk.size.x - 10.0),
+			clampf(sp.y - mk.size.y / 2.0, 64.0, vp_size.y - mk.size.y - 70.0))
+		mk.visible = true
 
 func _draw_minimap() -> void:
 	var c := minimap.size / 2
 	var scale_f := minimap.size.x / (WORLD * 1.05)
-	minimap.draw_circle(c, c.x, Color(0.02, 0.13, 0.17, 0.82))
+	minimap.draw_circle(c, c.x, Color(0.02, 0.13, 0.17, 0.86))
+	for ring in [0.33, 0.66, 0.98]:
+		minimap.draw_arc(c, c.x * ring, 0, TAU, 48, Color(0.75, 0.85, 0.90, 0.16), 1.0)
 	minimap.draw_arc(c, c.x - 1, 0, TAU, 48, Color(0.79, 0.66, 0.42), 2.0)
+	minimap.draw_string(ThemeDB.fallback_font, c + Vector2(-4, -c.x + 16), "N",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.9, 0.85, 0.7))
 	for isl in islands:
 		minimap.draw_circle(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), Color(0.76, 0.64, 0.42))
+		minimap.draw_arc(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), 0, TAU, 24,
+			Color(0.45, 0.38, 0.25, 0.8), 1.0)
 	for team in 2:
-		minimap.draw_circle(c + bases[team] * scale_f, 6, TEAM_COLORS[team])
+		var bp: Vector2 = c + bases[team] * scale_f
+		minimap.draw_rect(Rect2(bp - Vector2(6, 6), Vector2(12, 12)), TEAM_COLORS[team])
+		minimap.draw_rect(Rect2(bp - Vector2(6, 6), Vector2(12, 12)), Color.WHITE, false, 1.2)
 	var wv := wind_vector()
 	var w_from := c - wv * (c.x - 14.0)
 	var w_to := c + wv * (c.x - 14.0)
-	minimap.draw_line(w_from, w_to, Color(0.75, 0.88, 0.98, 0.55), 2.0)
+	minimap.draw_line(w_from, w_to, Color(0.75, 0.88, 0.98, 0.45), 2.0)
 	minimap.draw_circle(w_from, 4.0, Color(0.75, 0.88, 0.98, 0.9))
 	for ship in ships:
 		if ship.sinking > 0.0:
 			continue
-		var col: Color = TEAM_COLORS[ship.team]
+		var sp: Vector2 = c + ship.pos * scale_f
+		var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
+		var wedge := PackedVector2Array([
+			sp + fwd * 7.0, sp + fwd.rotated(2.5) * 4.5, sp + fwd.rotated(-2.5) * 4.5])
+		minimap.draw_colored_polygon(wedge, TEAM_COLORS[ship.team])
 		if ship.player:
-			minimap.draw_circle(c + ship.pos * scale_f, 5, Color.WHITE)
-		minimap.draw_circle(c + ship.pos * scale_f, 3.4, col)
+			minimap.draw_arc(sp, 8.0, 0, TAU, 24, Color.WHITE, 1.6)
+	# Drapeaux : losange plein, anneau pulsant si porte, croix si à la mer.
+	for team in 2:
+		var f: Dictionary = logic.flags[team]
+		var fp: Vector2 = c + f.pos * scale_f
+		var diamond := PackedVector2Array([
+			fp + Vector2(0, -7), fp + Vector2(5, 0), fp + Vector2(0, 7), fp + Vector2(-5, 0)])
+		minimap.draw_colored_polygon(diamond, TEAM_COLORS[team])
+		minimap.draw_polyline(PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]]),
+			Color.WHITE, 1.4)
+		if f.carrier != -1:
+			var pulse := 10.0 + sin(time * 5.0) * 2.5
+			minimap.draw_arc(fp, pulse, 0, TAU, 28, Color(TEAM_COLORS[team], 0.85), 2.0)
+		elif f.dropped:
+			minimap.draw_line(fp + Vector2(-6, -6), fp + Vector2(6, 6), Color.WHITE, 2.0)
+			minimap.draw_line(fp + Vector2(6, -6), fp + Vector2(-6, 6), Color.WHITE, 2.0)
 
 func _restart() -> void:
 	logic = Logic.new(bases)
+	match_time = 0.0
+	stat_shots = 0
+	stat_hits = 0
+	stat_sunk = 0
+	_hide_menus()
+	game_state = "playing"
 	for ship in ships:
 		_reset_ship(ship)
 	for b in balls:
@@ -1881,6 +2426,13 @@ func _restart() -> void:
 	_show_msg("Nouvelle bataille !")
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.keycode == KEY_ESCAPE or event.keycode == KEY_P):
+		if game_state == "playing" or game_state == "paused":
+			_toggle_pause()
+		return
+	if game_state != "playing":
+		return
 	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		cam_yaw -= event.relative.x * 0.005
 		cam_pitch = clampf(cam_pitch + event.relative.y * 0.004, 0.12, 1.15)
@@ -2042,6 +2594,8 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	if ship.reload[side] > 0.0 or ship.sinking > 0.0:
 		return
 	ship.reload[side] = Logic.RELOAD_TIME * (1.0 if ship.player else 1.35)
+	if ship.player:
+		stat_shots += 1
 	ship.recoil_t[side] = 0.0
 	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 	var right := Vector2(-fwd.y, fwd.x)
@@ -2125,6 +2679,8 @@ func _damage(ship: Dictionary, zone: String, at: Vector3, owner_id: int) -> void
 	if ship.sinking > 0.0 or zone == "":
 		return
 	var dmg: Dictionary = Logic.damage_for_zone(zone)
+	if owner_id == 0 and not ship.player:
+		stat_hits += 1
 	ship.hp -= float(dmg.hull)
 	ship.sail_hp = maxf(0.0, ship.sail_hp - float(dmg.sail))
 	if zone == "rudder":
@@ -2146,6 +2702,8 @@ func _damage(ship: Dictionary, zone: String, at: Vector3, owner_id: int) -> void
 	_burst(at, col, 16, 8.0)
 	_play("hit", at, -8.0)
 	if ship.hp <= 0.0:
+		if owner_id == 0 and not ship.player:
+			stat_sunk += 1
 		ship.sinking = 0.001
 		ship.respawn = Logic.RESPAWN_TIME
 		if logic.drop_flag(ship.id, ship.pos):
@@ -2332,6 +2890,15 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 	node.mesh = st.commit()
 
 func _process(dt: float) -> void:
+	if game_state == "paused":
+		return
+	if game_state == "menu" or game_state == "ended":
+		_menu_camera(dt)
+		return
+	if game_state == "tutorial":
+		_menu_camera(dt * 0.35)
+		return
+	match_time += dt
 	time += dt
 	if not player_is_bot:
 		_update_sky(dt)
@@ -2466,9 +3033,19 @@ func _process(dt: float) -> void:
 			_show_msg("Capture pour les %s ! %d : %d" % [TEAM_NAMES[ship.team].to_lower(), logic.score[0], logic.score[1]])
 			_play("bell", Vector3(ship.pos.x, 8, ship.pos.y), -2.0)
 			_burst(Vector3(bases[ship.team].x, 14, bases[ship.team].y), TEAM_COLORS[ship.team], 60, 13.0)
-			if logic.winner != -1:
+			if logic.winner != -1 and game_state == "playing":
 				end_label.text = "Victoire des %s !" % TEAM_NAMES[logic.winner].to_lower()
+				var mins := int(match_time) / 60
+				var secs := int(match_time) % 60
+				var acc := 0
+				if stat_shots > 0:
+					acc = int(100.0 * float(stat_hits) / float(maxi(1, stat_shots * 3)))
+				end_stats_label.text = "Score %d : %d · bataille de %d min %02d s · difficulté %s\nTes bordées : %d · impacts : %d (%d %%) · navires coulés par toi : %d" % [
+					logic.score[0], logic.score[1], mins, secs, difficulty,
+					stat_shots, stat_hits, acc, stat_sunk]
 				end_panel.visible = true
+				game_state = "ended"
+				_refresh_hud_visibility()
 				_play_ui("ui_open")
 		# Reparation a la base d'origine : coque et voiles remontent,
 		# barre reparee plus vite. Pas de touche dediee, pas d'abordage.
@@ -2646,4 +3223,6 @@ func _process(dt: float) -> void:
 	wind_label.text = "Vent d'%s, force %d · allure : %s" % [
 		Logic.compass_name(wind_to + PI), beaufort,
 		Logic.allure_name(player.heading, wind_to)]
+	objective_label.text = _objective_text(player)
+	_update_flag_markers(player)
 	minimap.queue_redraw()

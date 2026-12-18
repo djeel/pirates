@@ -120,6 +120,11 @@ var difficulty_buttons := {}
 var quality_buttons := {}
 var music_slider: HSlider
 var sfx_slider: HSlider
+var master_slider: HSlider
+var fov_slider: HSlider
+var sens_slider: HSlider
+var settings_panels := {}
+var join_msg: Label
 var match_time := 0.0
 var minimap_timer := 0.0
 var stat_shots := 0
@@ -150,7 +155,7 @@ var music_cache := {}
 const TUTORIAL_STEPS := [
 	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage a 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
 	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, voiles, ancre, canons. Relève l'ancre, hisse les voiles, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
-	["Combattre", "Sers un canon à la main : F près d'un canon, vise à la souris, clic pour tirer.\n\n1 pistolet, 2 sabre, clic attaquer, R recharger, B manger une banane. Aborde les navires ennemis et bats-toi sur leur pont."],
+	["Combattre", "Sers un canon à la main : F près d'un canon, vise à la souris, clic pour tirer.\n\n1 pistolet, 2 Eye of Reach, 3 sabre, clic droit viser, Tab roue d'objets : longue-vue, boussole, lanterne, carte, seau, banane. B mange une banane, X range l'objet."],
 	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRépare la coque près des caisses du pont. Echap pause. Bonne chasse, capitaine."],
 ]
 
@@ -2436,36 +2441,218 @@ func _refresh_option_buttons() -> void:
 		(quality_buttons[key] as Button).button_pressed = key == quality_name
 		(quality_buttons[key] as Button).modulate = Color(1.25, 1.15, 0.8) if key == quality_name else Color.WHITE
 
+# Menus fidèles à la première version : barre latérale sombre de
+# 400 px, titre PIRATES cyan, navigation JOUER / OPTIONS / QUITTER,
+# panneaux HÉBERGER EXPÉDITION et REJOINDRE ÉQUIPAGE, catégories
+# GAMEPLAY / CONTRÔLES / AUDIO. Textes repris des traductions
+# d'origine. Adaptation solo et web : héberger lance l'expédition
+# solo contre les équipages bots, rejoindre explique honnêtement
+# que le multijoueur ENet d'origine n'est pas encore rebranché.
+func _sidebar_layout(root: Control, title: String) -> Array:
+	var layout := HBoxContainer.new()
+	layout.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(layout)
+	var sidebar := PanelContainer.new()
+	sidebar.custom_minimum_size = Vector2(400, 0)
+	sidebar.add_theme_stylebox_override("panel",
+		_ui_style(Color(0.10, 0.10, 0.15, 0.88), 0))
+	layout.add_child(sidebar)
+	var nav := VBoxContainer.new()
+	nav.add_theme_constant_override("separation", 12)
+	sidebar.add_child(nav)
+	var title_lab := Label.new()
+	title_lab.text = title
+	title_lab.add_theme_font_size_override("font_size", 32)
+	title_lab.add_theme_color_override("font_color", Color(0, 0.8, 0.8, 1))
+	nav.add_child(title_lab)
+	var content := MarginContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("margin_left", 36)
+	content.add_theme_constant_override("margin_right", 36)
+	content.add_theme_constant_override("margin_top", 48)
+	content.add_theme_constant_override("margin_bottom", 48)
+	layout.add_child(content)
+	return [nav, content]
+
+func _nav_button(parent: Control, text: String, action: Callable) -> Button:
+	var btn := Button.new()
+	btn.text = text
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.custom_minimum_size = Vector2(0, 54)
+	btn.add_theme_font_size_override("font_size", 24)
+	btn.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
+	btn.add_theme_color_override("font_hover_color", Color(0, 0.8, 0.8, 1))
+	btn.add_theme_stylebox_override("normal", _ui_style(Color(0, 0, 0, 0), 0))
+	btn.add_theme_stylebox_override("hover",
+		_ui_style(Color(0, 0.8, 0.8, 0.12), 0))
+	btn.add_theme_stylebox_override("pressed",
+		_ui_style(Color(0, 0.8, 0.8, 0.20), 0))
+	btn.pressed.connect(action)
+	parent.add_child(btn)
+	return btn
+
+func _menu_card(parent: Control, title: String, desc: String) -> VBoxContainer:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel",
+		_ui_style(Color(0.10, 0.10, 0.15, 0.75), 8))
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	card.add_child(vb)
+	var t := Label.new()
+	t.text = title
+	t.add_theme_font_size_override("font_size", 24)
+	vb.add_child(t)
+	var d := Label.new()
+	d.text = desc
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	d.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	vb.add_child(d)
+	vb.add_child(HSeparator.new())
+	return vb
+
 func _build_menus() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 5
 	add_child(layer)
-	# Menu principal
+	# Menu principal, structure d'origine.
 	menu_root = _ui_overlay(layer)
-	var mv := _ui_panel(menu_root, Vector2(560, 660))
-	_ui_label(mv, "PIRATES", 64, Color(1.0, 0.87, 0.55))
-	_ui_label(mv, "Première personne, en pleine mer.\nBarre, voiles, canons, abordage : vole le drapeau rouge.", 20)
-	_ui_button(mv, "Prendre la mer", _start_game)
-	_option_row(mv, "Difficulté des équipages", ["facile", "normal", "difficile"],
-		difficulty_buttons, _on_difficulty_chosen)
-	_ui_button(mv, "Tutoriel", _show_tutorial, 21)
-	_ui_button(mv, "Réglages", func() -> void: _open_settings("menu"), 21)
-	_ui_label(mv, "Joystick marcher · glisser regarder · boutons action" if touch_mode else "ZQSD marcher · souris regarder · F interagir · 1/2 armes · Echap pause", 15, Color(0.75, 0.72, 0.68))
-	# Pause
+	var menu_parts := _sidebar_layout(menu_root, "PIRATES")
+	var menu_nav: VBoxContainer = menu_parts[0]
+	var menu_content: MarginContainer = menu_parts[1]
+	_nav_button(menu_nav, "JOUER", func() -> void: _play_ui("ui_switch"))
+	_nav_button(menu_nav, "OPTIONS", func() -> void: _open_settings("menu"))
+	_nav_button(menu_nav, "QUITTER", func() -> void: get_tree().quit())
+	var hint := Label.new()
+	hint.text = "Tab : roue d'objets\n1 pistolet · 2 Eye of Reach · 3 sabre"
+	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	menu_nav.add_child(hint)
+	var play_hbox := HBoxContainer.new()
+	play_hbox.add_theme_constant_override("separation", 24)
+	menu_content.add_child(play_hbox)
+	var host_vb := _menu_card(play_hbox, "HÉBERGER EXPÉDITION",
+		"Créez un nouveau monde pour vos amis.")
+	var seed := LineEdit.new()
+	seed.placeholder_text = "World Seed (Optional)"
+	seed.custom_minimum_size = Vector2(0, 50)
+	host_vb.add_child(seed)
+	_option_row(host_vb, "Difficulté des équipages",
+		["facile", "normal", "difficile"], difficulty_buttons,
+		_on_difficulty_chosen)
+	_ui_button(host_vb, "LANCER LE SERVEUR", _start_game)
+	_ui_button(host_vb, "Tutoriel", _show_tutorial, 19)
+	var solo_note := Label.new()
+	solo_note.text = "Expédition solo : capture le drapeau rouge, premier équipage à 3."
+	solo_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	solo_note.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	host_vb.add_child(solo_note)
+	var join_vb := _menu_card(play_hbox, "REJOINDRE ÉQUIPAGE",
+		"Rejoignez le serveur d'un capitaine.")
+	var addr := LineEdit.new()
+	addr.placeholder_text = "IP Address (e.g. 192.168.1.5)"
+	addr.custom_minimum_size = Vector2(0, 50)
+	join_vb.add_child(addr)
+	_ui_button(join_vb, "CONNEXION", func() -> void:
+		join_msg.text = "Le multijoueur de la première version n'est pas encore rebranché. Lance une expédition solo, les équipages bots t'attendent."
+		_play_ui("ui_switch"))
+	join_msg = Label.new()
+	join_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	join_msg.add_theme_color_override("font_color", Color(0, 0.8, 0.8, 0.9))
+	join_vb.add_child(join_msg)
+	# Pause, structure d'origine.
 	pause_root = _ui_overlay(layer)
-	var pv := _ui_panel(pause_root, Vector2(480, 520))
-	_ui_label(pv, "Pause", 52, Color(1.0, 0.87, 0.55))
-	_ui_button(pv, "Reprendre", _toggle_pause)
-	_ui_button(pv, "Recommencer la bataille", _restart, 21)
-	_ui_button(pv, "Réglages", func() -> void: _open_settings("paused"), 21)
-	_ui_button(pv, "Menu principal", _go_menu, 21)
-	# Reglages
+	var pause_parts := _sidebar_layout(pause_root, "PAUSE")
+	var pause_nav: VBoxContainer = pause_parts[0]
+	var pause_content: MarginContainer = pause_parts[1]
+	_nav_button(pause_nav, "REPRENDRE", _toggle_pause)
+	_nav_button(pause_nav, "OPTIONS", func() -> void: _open_settings("paused"))
+	_nav_button(pause_nav, "DÉCONNEXION", _go_menu)
+	_nav_button(pause_nav, "QUITTER", func() -> void: get_tree().quit())
+	var pause_vb := VBoxContainer.new()
+	pause_vb.add_theme_constant_override("separation", 16)
+	pause_content.add_child(pause_vb)
+	var pause_sub := Label.new()
+	pause_sub.text = "Jeu en pause.\nSélectionnez une option."
+	pause_sub.add_theme_font_size_override("font_size", 24)
+	pause_sub.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	pause_vb.add_child(pause_sub)
+	_ui_button(pause_vb, "Recommencer la bataille", _restart, 21)
+	# Options, catégories d'origine.
 	settings_root = _ui_overlay(layer)
-	var sv := _ui_panel(settings_root, Vector2(560, 620))
-	_ui_label(sv, "Réglages", 44, Color(1.0, 0.87, 0.55))
-	_option_row(sv, "Qualité graphique", ["basse", "normale", "haute"],
-		quality_buttons, _on_quality_chosen)
-	_ui_label(sv, "Musique", 18, Color(0.85, 0.80, 0.70))
+	var opt_parts := _sidebar_layout(settings_root, "OPTIONS")
+	var opt_nav: VBoxContainer = opt_parts[0]
+	var opt_content: MarginContainer = opt_parts[1]
+	_nav_button(opt_nav, "GAMEPLAY",
+		func() -> void: _show_settings_panel("Gameplay"))
+	_nav_button(opt_nav, "CONTRÔLES",
+		func() -> void: _show_settings_panel("Controls"))
+	_nav_button(opt_nav, "AUDIO",
+		func() -> void: _show_settings_panel("Audio"))
+	_nav_button(opt_nav, "RETOUR", _close_settings)
+	var gameplay_vb := VBoxContainer.new()
+	gameplay_vb.add_theme_constant_override("separation", 12)
+	opt_content.add_child(gameplay_vb)
+	settings_panels["Gameplay"] = gameplay_vb
+	_ui_label(gameplay_vb, "Paramètres de Jeu", 28, Color(0, 0.8, 0.8, 1))
+	_ui_label(gameplay_vb, "Champ de vision", 18, Color(0.85, 0.80, 0.70))
+	fov_slider = HSlider.new()
+	fov_slider.min_value = 60.0
+	fov_slider.max_value = 100.0
+	fov_slider.step = 1.0
+	fov_slider.value = SettingsManager.fov
+	fov_slider.custom_minimum_size = Vector2(0, 36)
+	fov_slider.value_changed.connect(func(v: float) -> void:
+		SettingsManager.set_fov(v)
+		SettingsManager.save_settings())
+	gameplay_vb.add_child(fov_slider)
+	_ui_label(gameplay_vb, "Sensibilité souris", 18, Color(0.85, 0.80, 0.70))
+	sens_slider = HSlider.new()
+	sens_slider.min_value = 0.0005
+	sens_slider.max_value = 0.005
+	sens_slider.step = 0.0001
+	sens_slider.value = SettingsManager.mouse_sensitivity
+	sens_slider.custom_minimum_size = Vector2(0, 36)
+	sens_slider.value_changed.connect(func(v: float) -> void:
+		SettingsManager.set_sensitivity(v)
+		SettingsManager.save_settings())
+	gameplay_vb.add_child(sens_slider)
+	_option_row(gameplay_vb, "Qualité graphique",
+		["basse", "normale", "haute"], quality_buttons, _on_quality_chosen)
+	var controls_vb := VBoxContainer.new()
+	controls_vb.add_theme_constant_override("separation", 8)
+	controls_vb.visible = false
+	opt_content.add_child(controls_vb)
+	settings_panels["Controls"] = controls_vb
+	_ui_label(controls_vb, "Configuration des Contrôles", 28, Color(0, 0.8, 0.8, 1))
+	for line in ["Avancer : Z", "Reculer : S", "Gauche : Q", "Droite : D",
+			"Sauter : Espace", "Courir : Maj", "S'accroupir : Ctrl",
+			"Interagir : F", "Roue d'objets : Tab (maintenir)",
+			"Arme 1 : 1 (Pistolet)", "Arme 2 : 2 (Eye of Reach)",
+			"Sabre : 3", "Viser : clic droit", "Recharger : R",
+			"Banane : B", "Ranger l'objet : X", "Pause : Echap"]:
+		var lab := Label.new()
+		lab.text = line
+		lab.add_theme_font_size_override("font_size", 19)
+		controls_vb.add_child(lab)
+	var audio_vb := VBoxContainer.new()
+	audio_vb.add_theme_constant_override("separation", 12)
+	audio_vb.visible = false
+	opt_content.add_child(audio_vb)
+	settings_panels["Audio"] = audio_vb
+	_ui_label(audio_vb, "Paramètres Audio", 28, Color(0, 0.8, 0.8, 1))
+	_ui_label(audio_vb, "Volume Principal", 18, Color(0.85, 0.80, 0.70))
+	master_slider = HSlider.new()
+	master_slider.min_value = 0.0
+	master_slider.max_value = 1.0
+	master_slider.step = 0.01
+	master_slider.value = SettingsManager.master_volume
+	master_slider.custom_minimum_size = Vector2(0, 36)
+	master_slider.value_changed.connect(func(v: float) -> void:
+		SettingsManager.set_volume("Master", v)
+		SettingsManager.save_settings())
+	audio_vb.add_child(master_slider)
+	_ui_label(audio_vb, "Volume Musique", 18, Color(0.85, 0.80, 0.70))
 	music_slider = HSlider.new()
 	music_slider.min_value = 0.0
 	music_slider.max_value = 1.0
@@ -2473,8 +2660,8 @@ func _build_menus() -> void:
 	music_slider.value = music_vol
 	music_slider.custom_minimum_size = Vector2(0, 36)
 	music_slider.value_changed.connect(_on_music_volume)
-	sv.add_child(music_slider)
-	_ui_label(sv, "Effets sonores", 18, Color(0.85, 0.80, 0.70))
+	audio_vb.add_child(music_slider)
+	_ui_label(audio_vb, "Volume Effets", 18, Color(0.85, 0.80, 0.70))
 	sfx_slider = HSlider.new()
 	sfx_slider.min_value = 0.0
 	sfx_slider.max_value = 1.0
@@ -2482,9 +2669,8 @@ func _build_menus() -> void:
 	sfx_slider.value = sfx_vol
 	sfx_slider.custom_minimum_size = Vector2(0, 36)
 	sfx_slider.value_changed.connect(_on_sfx_volume)
-	sv.add_child(sfx_slider)
-	_ui_button(sv, "Retour", _close_settings, 21)
-	# Tutoriel
+	audio_vb.add_child(sfx_slider)
+	# Tutoriel, inchangé.
 	tutorial_root = _ui_overlay(layer)
 	var tv := _ui_panel(tutorial_root, Vector2(620, 520))
 	tutorial_title = _ui_label(tv, "", 40, Color(1.0, 0.87, 0.55))
@@ -2493,6 +2679,12 @@ func _build_menus() -> void:
 	_ui_button(tv, "Suivant", _tutorial_next)
 	_ui_button(tv, "Passer le tutoriel", _tutorial_done, 19)
 	_refresh_option_buttons()
+
+func _show_settings_panel(panel_name: String) -> void:
+	for key in settings_panels:
+		(settings_panels[key] as Control).visible = key == panel_name
+	_play_ui("ui_switch")
+
 
 func _on_difficulty_chosen(name: String) -> void:
 	set_difficulty(name)
@@ -2508,11 +2700,15 @@ func _on_quality_chosen(name: String) -> void:
 
 func _on_music_volume(v: float) -> void:
 	music_vol = v
+	SettingsManager.set_volume("Music", v)
+	SettingsManager.save_settings()
 	_apply_audio_volumes()
 	_save_settings()
 
 func _on_sfx_volume(v: float) -> void:
 	sfx_vol = v
+	SettingsManager.set_volume("SFX", v)
+	SettingsManager.save_settings()
 	_apply_audio_volumes()
 	_save_settings()
 

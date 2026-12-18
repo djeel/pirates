@@ -265,38 +265,51 @@ func _add_ladders(ship: Dictionary) -> void:
 			rung2.rotation.x = PI / 2.0
 			rung2.position = Vector3(side * 3.78, 0.1 + i * 0.42, HULL_LADDER_Z)
 			root.add_child(rung2)
+var _ladder_mesh: ArrayMesh
+var _wheel_mesh: ArrayMesh
+var _humanoid_meshes := {}
+var _wood_mat: Material
+var _crew_mat: Material
+
+func _shared_wood_mat() -> Material:
+	if _wood_mat == null:
+		_wood_mat = m.mat(Color(0.42, 0.29, 0.16), 0.85)
+	return _wood_mat
+
+func _append_primitive(st: SurfaceTool, mesh: Mesh,
+		pos: Vector3, rot := Vector3.ZERO) -> void:
+	st.append_from(mesh, 0, Transform3D(Basis.from_euler(rot), pos))
 
 func _add_wheel(ship: Dictionary) -> void:
-	# Barre visible devant le château arrière, tourne avec le gouvernail.
+	# Barre visible devant le château arrière, tourne avec le
+	# gouvernail. Jante, rayons et pied fusionnes en un mesh partage.
+	if _wheel_mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.52
+		torus.outer_radius = 0.62
+		torus.rings = 18
+		torus.ring_segments = 8
+		_append_primitive(st, torus, Vector3.ZERO)
+		for i in 4:
+			var spoke := CylinderMesh.new()
+			spoke.top_radius = 0.035
+			spoke.bottom_radius = 0.035
+			spoke.height = 1.5
+			spoke.radial_segments = 6
+			_append_primitive(st, spoke, Vector3.ZERO,
+				Vector3(0, 0, float(i) * PI / 4.0))
+		var post := BoxMesh.new()
+		post.size = Vector3(0.22, 1.1, 0.22)
+		_append_primitive(st, post, Vector3(0, -0.75, 0.12))
+		_wheel_mesh = st.commit()
 	var root := Node3D.new()
 	root.position = Vector3(0, deck_y(ST_HELM.y) + 1.05, ST_HELM.y)
-	var wood: Material = m.mat(Color(0.36, 0.23, 0.12), 0.8)
-	var rim := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.52
-	torus.outer_radius = 0.62
-	torus.rings = 18
-	torus.ring_segments = 8
-	torus.material = wood
-	rim.mesh = torus
-	root.add_child(rim)
-	for i in 4:
-		var spoke := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.035
-		cyl.bottom_radius = 0.035
-		cyl.height = 1.5
-		cyl.material = wood
-		spoke.mesh = cyl
-		spoke.rotation.z = float(i) * PI / 4.0
-		root.add_child(spoke)
-	var post := MeshInstance3D.new()
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.22, 1.1, 0.22)
-	post_mesh.material = wood
-	post.mesh = post_mesh
-	post.position = Vector3(0, -0.75, 0.12)
-	root.add_child(post)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _wheel_mesh
+	mi.material_override = _shared_wood_mat()
+	root.add_child(mi)
 	(ship.node as Node3D).add_child(root)
 	ship["wheel"] = root
 
@@ -609,6 +622,11 @@ func equip(item_name: String) -> void:
 			reload_wait[item_name] = 0.4
 	swap_t = WeaponStats.SWAP_TIME
 
+func cycle_weapon() -> void:
+	var order := ["pistol", "sniper", "saber"]
+	var idx := order.find(equipped)
+	equip(order[(idx + 1) % order.size()] if idx >= 0 else "pistol")
+
 func _build_pickups() -> void:
 	# Bananes et caisses de munitions d'origine, scripts tels quels,
 	# posées sur chaque pont et dans chaque fort.
@@ -802,50 +820,172 @@ func stop_loop_audio() -> void:
 		m.set_underwater_audio(false)
 
 # --- Équipages bots ---------------------------------------------------
+# Deux matelots par navire, trois gardes par fort. Les matelots ont des
+# postes coherents avec le pont agrandi : canons du bord menace,
+# reparation pres des caisses, vigie a la proue quand le navire porte
+# le drapeau, patrouille entre les mats sinon. Les gardes suivent le
+# navmesh Recast du fort, qui exclut murs, tours et batiments, puis
+# interceptent un intrus sans se superposer. Acquisition, ligne de
+# vue et precision dependent de la difficulte.
+
+const DECK_OBSTACLES := [
+	{"pos": Vector2(0.0, -4.5), "r": 0.38},
+	{"pos": Vector2(0.0, 0.15), "r": 0.42},
+	{"pos": Vector2(0.0, 4.4), "r": 0.38},
+	{"pos": Vector2(0.0, 3.55), "r": 0.72},
+	{"pos": Vector2(-2.75, -3.5), "r": 0.68},
+	{"pos": Vector2(2.75, -3.5), "r": 0.68},
+	{"pos": Vector2(-2.75, 0.0), "r": 0.68},
+	{"pos": Vector2(2.75, 0.0), "r": 0.68},
+	{"pos": Vector2(-2.75, 3.5), "r": 0.68},
+	{"pos": Vector2(2.75, 3.5), "r": 0.68},
+	{"pos": Vector2(-2.2, -6.8), "r": 0.62},
+	{"pos": Vector2(2.35, 2.9), "r": 0.62},
+	{"pos": Vector2(2.2, -7.0), "r": 0.68},
+	{"pos": Vector2(-2.4, 2.6), "r": 0.68},
+	{"pos": Vector2(-2.0, -1.7), "r": 0.85},
+]
+const DECK_PATROL := [
+	Vector3(1.85, 0, -6.1), Vector3(1.9, 0, -1.6),
+	Vector3(-1.9, 0, 1.7), Vector3(-1.85, 0, -5.2),
+	Vector3(0.9, 0, -7.7), Vector3(-1.25, 0, 3.25),
+]
+const FORT_POSTS := [
+	Vector2(7.4, 0.0), Vector2(8.3, -5.5), Vector2(0.5, 0.5),
+	Vector2(-0.5, -7.2), Vector2(-0.2, 4.2), Vector2(7.4, 3.8),
+]
+
+var fort_obstacles: Array = [[], []]
+var last_player_pos := Vector3.ZERO
+var player_speed_est := 0.0
+
+func _append_colored_box(st: SurfaceTool, size: Vector3,
+		pos: Vector3, col: Color) -> void:
+	var bm := BoxMesh.new()
+	bm.size = size
+	var arrays := bm.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	if indices.is_empty():
+		for i in verts.size():
+			st.set_normal(normals[i])
+			st.set_color(col)
+			st.add_vertex(verts[i] + pos)
+	else:
+		for idx in indices:
+			st.set_normal(normals[idx])
+			st.set_color(col)
+			st.add_vertex(verts[idx] + pos)
 
 func _humanoid(team: int) -> Node3D:
+	# Un seul MeshInstance par bot, couleurs de sommets, mesh partage
+	# par equipe : 18 draw calls au lieu de 162 pieces separees.
+	if not _humanoid_meshes.has(team):
+		var coat: Color = m.TEAM_COLORS[team]
+		var skin := Color(0.82, 0.62, 0.45)
+		var hat := Color(0.12, 0.10, 0.10)
+		var pants := Color(0.24, 0.20, 0.18)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_colored_box(st, Vector3(0.42, 0.72, 0.24),
+			Vector3(0, 1.05, 0), coat)
+		_append_colored_box(st, Vector3(0.34, 0.34, 0.34),
+			Vector3(0, 1.62, 0), skin)
+		_append_colored_box(st, Vector3(0.52, 0.08, 0.52),
+			Vector3(0, 1.82, 0), hat)
+		_append_colored_box(st, Vector3(0.36, 0.16, 0.36),
+			Vector3(0, 1.92, 0), hat)
+		for side in [-1.0, 1.0]:
+			_append_colored_box(st, Vector3(0.15, 0.62, 0.15),
+				Vector3(side * 0.30, 1.08, 0), coat)
+			_append_colored_box(st, Vector3(0.17, 0.72, 0.17),
+				Vector3(side * 0.12, 0.36, 0), pants)
+		_append_colored_box(st, Vector3(0.05, 0.06, 0.42),
+			Vector3(0.30, 0.82, -0.22), Color(0.16, 0.16, 0.18))
+		_humanoid_meshes[team] = st.commit()
+	if _crew_mat == null:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.roughness = 0.8
+		_crew_mat = mat
 	var root := Node3D.new()
-	var coat: Color = m.TEAM_COLORS[team]
-	_box(root, Vector3(0.42, 0.72, 0.24), Vector3(0, 1.05, 0), coat)
-	_box(root, Vector3(0.34, 0.34, 0.34), Vector3(0, 1.62, 0),
-		Color(0.82, 0.62, 0.45))
-	_box(root, Vector3(0.52, 0.08, 0.52), Vector3(0, 1.82, 0),
-		Color(0.12, 0.10, 0.10))
-	_box(root, Vector3(0.36, 0.16, 0.36), Vector3(0, 1.92, 0),
-		Color(0.12, 0.10, 0.10))
-	for s in [-1.0, 1.0]:
-		_box(root, Vector3(0.15, 0.62, 0.15), Vector3(s * 0.30, 1.08, 0), coat)
-		_box(root, Vector3(0.17, 0.72, 0.17), Vector3(s * 0.12, 0.36, 0),
-			Color(0.24, 0.20, 0.18))
-	_box(root, Vector3(0.05, 0.06, 0.42), Vector3(0.30, 0.82, -0.22),
-		Color(0.16, 0.16, 0.18))
+	var mi := MeshInstance3D.new()
+	mi.mesh = _humanoid_meshes[team]
+	mi.material_override = _crew_mat
+	root.add_child(mi)
 	return root
 
+func fort_local_to_world(team: int, uv: Vector2) -> Vector3:
+	var bp: Vector2 = m.bases[team]
+	var dir_c := 1.0 if team == 0 else -1.0
+	var p := Vector2(bp.x + dir_c * uv.x, bp.y + uv.y)
+	return Vector3(p.x, ground_height(p), p.y)
+
+func fort_world_to_local(team: int, world: Vector3) -> Vector2:
+	var bp: Vector2 = m.bases[team]
+	var dir_c := 1.0 if team == 0 else -1.0
+	return Vector2(dir_c * (world.x - bp.x), world.z - bp.y)
+
+func _new_crew(team: int, ship_id: int, fort: int, slot: int,
+		node: Node3D) -> Dictionary:
+	return {"team": team, "ship": ship_id, "fort": fort, "slot": slot,
+		"node": node, "local": Vector3.ZERO, "home_local": Vector3.ZERO,
+		"world": Vector3.ZERO, "home_world": Vector3.ZERO,
+		"hp": 60.0, "shoot_t": rng.randf_range(1.2, 3.2),
+		"think_t": rng.randf() * 0.22, "patrol_i": slot,
+		"patrol_t": rng.randf_range(2.0, 5.0), "target": Vector3.ZERO,
+		"path": PackedVector3Array(), "path_i": 0,
+		"path_target": Vector3(9999, 0, 9999), "alert": 0.0,
+		"target_kind": "", "target_crew": {}, "target_pos": Vector3.ZERO,
+		"target_speed": 0.0, "last_pos": Vector3.ZERO, "vel": Vector3.ZERO,
+		"enemy_side": 1.0, "enemy_dist": 999.0, "respawn": 0.0}
+
 func _build_crew() -> void:
-	# 2 matelots par navire, 3 gardes par fort.
 	for ship in m.ships:
 		for i in 2:
 			var node := _humanoid(ship.team)
 			add_child(node)
-			crew.append({"team": ship.team, "ship": ship.id, "fort": -1,
-				"node": node, "local": Vector3(1.1 if i == 0 else -1.1,
-				3.2, -2.6 + i * 5.2), "world": Vector3.ZERO,
-				"hp": 60.0, "shoot_t": rng.randf_range(1.0, 3.0),
-				"patrol_t": rng.randf() * 4.0, "target": Vector3.ZERO,
-				"respawn": 0.0, "role": "patrouille", "slot": i})
+			var c := _new_crew(ship.team, ship.id, -1, i, node)
+			c.local = Vector3(1.85 if i == 0 else -1.85, 0,
+				-2.0 + i * 3.8)
+			c.local.y = deck_y(c.local.z)
+			c.home_local = c.local
+			c.target = c.local
+			crew.append(c)
 	for team in 2:
 		for i in 3:
 			var node := _humanoid(team)
 			add_child(node)
-			var bp: Vector2 = m.bases[team]
-			var dir_c := 1.0 if team == 0 else -1.0
-			var start := Vector3(bp.x + dir_c * 6.0,
-				6.0, bp.y + (i - 1) * 3.2)
-			crew.append({"team": team, "ship": -1, "fort": team,
-				"node": node, "local": Vector3.ZERO, "world": start,
-				"hp": 60.0, "shoot_t": rng.randf_range(1.0, 3.0),
-				"patrol_t": rng.randf() * 4.0, "target": start,
-				"respawn": 0.0, "role": "garde", "slot": i})
+			var c := _new_crew(team, -1, team, i, node)
+			c.world = fort_local_to_world(team, FORT_POSTS[i])
+			c.home_world = c.world
+			c.target = c.world
+			c.patrol_i = i
+			crew.append(c)
+	reset_crew()
+
+func reset_crew() -> void:
+	for c in crew:
+		c.hp = 60.0
+		c.respawn = 0.0
+		c.alert = 0.0
+		c.target_kind = ""
+		c.target_crew = {}
+		c.path = PackedVector3Array()
+		c.path_i = 0
+		c.shoot_t = rng.randf_range(1.2, 3.2)
+		c.patrol_i = int(c.slot)
+		if c.ship >= 0:
+			c.local = c.home_local
+			c.target = c.local
+		else:
+			c.world = c.home_world
+			c.target = c.world
+		var node := c.node as Node3D
+		node.visible = true
+		node.position = crew_world_pos(c)
+		c.last_pos = node.position
 
 func crew_world_pos(c: Dictionary) -> Vector3:
 	if c.ship >= 0:
@@ -857,114 +997,327 @@ func damage_crew(c: Dictionary, dmg: float) -> void:
 	if c.hp <= 0.0:
 		return
 	c.hp -= dmg
+	c.alert = 1.0
 	m._burst(crew_world_pos(c) + Vector3(0, 1.2, 0), Color(0.75, 0.15, 0.12), 10, 4.0)
 	if c.hp <= 0.0:
-		c.respawn = 8.0
+		c.respawn = 9.0
+		c.target_kind = ""
 		(c.node as Node3D).visible = false
 		m._show_msg("Matelot %s à terre !" % m.TEAM_NAMES[c.team].to_lower())
 
+func _crew_los(from: Vector3, to: Vector3) -> bool:
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var obstacles: Array = []
+	for col in m.colliders_near(a, b, 9.0):
+		if float(col.top) <= minf(from.y, to.y) + 1.05:
+			continue
+		obstacles.append(col)
+	if m.Logic.line_blocked(a, b, obstacles):
+		return false
+	# Terrain : un garde sur le plateau ne tire pas a travers la
+	# pente du fort, et un matelot ne tire pas a travers une ile.
+	for i in range(1, 12):
+		var t := float(i) / 12.0
+		var p := from.lerp(to, t)
+		if ground_height(Vector2(p.x, p.z)) > p.y + 0.35:
+			return false
+	return true
+
+func _crew_think(c: Dictionary, dt: float) -> void:
+	var pos := crew_world_pos(c)
+	var diff: Dictionary = m.difficulty_params()
+	var best_kind := ""
+	var best_crew: Dictionary = {}
+	var best_pos := Vector3.ZERO
+	var best_speed := 0.0
+	var best_score := 1.0e9
+	var max_range := 46.0 if c.ship >= 0 else 40.0
+	if c.team == 1 and dead_t <= 0.0 and m.game_state == "playing":
+		var ppos := player_world_pos()
+		var dist := pos.distance_to(ppos)
+		if dist < max_range and _crew_los(pos + Vector3(0, 1.45, 0),
+				ppos + Vector3(0, 1.25, 0)):
+			best_kind = "player"
+			best_pos = ppos
+			best_speed = player_speed_est
+			best_score = dist - (10.0 if carrying else 0.0)
+	for other in crew:
+		if other.team == c.team or float(other.hp) <= 0.0:
+			continue
+		var opos := crew_world_pos(other)
+		var dist2 := pos.distance_to(opos)
+		if dist2 >= max_range or dist2 >= best_score:
+			continue
+		if _crew_los(pos + Vector3(0, 1.45, 0), opos + Vector3(0, 1.25, 0)):
+			best_kind = "crew"
+			best_crew = other
+			best_pos = opos
+			best_speed = (other.vel as Vector3).length()
+			best_score = dist2
+	c.target_kind = best_kind
+	c.target_crew = best_crew
+	c.target_pos = best_pos
+	c.target_speed = best_speed
+	if best_kind != "":
+		c.alert = clampf(c.alert + dt * float(diff.reaction) / 0.55, 0.0, 1.0)
+	else:
+		c.alert = clampf(c.alert - dt * 0.35, 0.0, 1.0)
+	if c.ship >= 0:
+		var ship: Dictionary = m.ships[c.ship]
+		c.enemy_dist = 999.0
+		for other_ship in m.ships:
+			if other_ship.team == c.team or other_ship.sinking > 0.0:
+				continue
+			var d: float = ship.pos.distance_to(other_ship.pos)
+			if d < c.enemy_dist:
+				c.enemy_dist = d
+				var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
+				var right := Vector2(-fwd.y, fwd.x)
+				c.enemy_side = signf(right.dot(
+					(other_ship.pos - ship.pos).normalized()))
+				if c.enemy_side == 0.0:
+					c.enemy_side = 1.0
+
+func _deck_post(c: Dictionary) -> Vector3:
+	var ship: Dictionary = m.ships[c.ship]
+	var slot := int(c.slot)
+	# Intrus sur le meme pont : garder une distance de tir, pas de melee.
+	if c.target_kind != "" and c.alert > 0.35:
+		var ship_node := ship.node as Node3D
+		var tlocal := ship_node.to_local(c.target_pos)
+		if absf(tlocal.x) < 5.0 and tlocal.z > -11.0 and tlocal.z < 9.0:
+			var away := Vector2(c.local.x - tlocal.x, c.local.z - tlocal.z)
+			if away.length() < 0.1:
+				away = Vector2(1.0 if slot == 0 else -1.0, 0.0)
+			var goal := Vector2(tlocal.x, tlocal.z) + away.normalized() * 5.2
+			goal.x = clampf(goal.x, -2.35, 2.35)
+			goal.y = clampf(goal.y, -8.4, 3.9)
+			return Vector3(goal.x, 0, goal.y)
+	if float(ship.hp) < 68.0 and slot == 0:
+		return Vector3(-1.35, 0, 2.55)
+	if float(c.enemy_dist) < 82.0:
+		var gz := -3.5 if slot == 0 else 0.0
+		if float(ship.hp) < 68.0:
+			gz = 0.0
+		return Vector3(float(c.enemy_side) * 1.82, 0, gz)
+	match String(ship.role):
+		"porteur":
+			return Vector3(0.9, 0, -7.65) if slot == 0 \
+				else Vector3(1.25, 0, 3.25)
+		"reparation":
+			return Vector3(-1.35, 0, 2.55) if slot == 0 \
+				else Vector3(1.3, 0, 1.55)
+		"defenseur", "intercepteur":
+			return Vector3(1.82 if slot == 0 else -1.82, 0,
+				-3.5 if slot == 0 else 0.0)
+	return DECK_PATROL[(int(c.patrol_i) + slot * 3) % DECK_PATROL.size()]
+
+func _fort_goal(c: Dictionary) -> Vector3:
+	var team := int(c.fort)
+	var ppos := player_world_pos()
+	var bp: Vector2 = m.bases[team]
+	var intruder := team == 1 and dead_t <= 0.0 \
+		and (Vector2(ppos.x, ppos.z).distance_to(bp) < 36.0 or carrying)
+	if intruder and c.alert > 0.2:
+		var offset := Vector3(float(int(c.slot) - 1) * 3.2, 0,
+			2.6 if int(c.slot) == 1 else -1.8)
+		var goal := ppos + offset
+		var uv := fort_world_to_local(team, goal)
+		uv.x = clampf(uv.x, -8.8, 11.8)
+		uv.y = clampf(uv.y, -8.0, 8.0)
+		return fort_local_to_world(team, uv)
+	if c.target_kind == "crew" and c.alert > 0.35:
+		var away: Vector3 = c.world - c.target_pos
+		away.y = 0.0
+		if away.length() < 0.1:
+			away = Vector3(1, 0, 0)
+		var goal2: Vector3 = c.target_pos + away.normalized() * 7.0
+		var uv2 := fort_world_to_local(team, goal2)
+		uv2.x = clampf(uv2.x, -8.8, 10.0)
+		uv2.y = clampf(uv2.y, -8.0, 8.0)
+		return fort_local_to_world(team, uv2)
+	return fort_local_to_world(team,
+		FORT_POSTS[int(c.patrol_i) % FORT_POSTS.size()])
+
+func _separation(c: Dictionary, pos2: Vector2, same_ship: bool) -> Vector2:
+	var push := Vector2.ZERO
+	for other in crew:
+		if other == c or float(other.hp) <= 0.0:
+			continue
+		if same_ship and int(other.ship) != int(c.ship):
+			continue
+		if not same_ship and int(other.fort) != int(c.fort):
+			continue
+		var o2: Vector2
+		if same_ship:
+			o2 = Vector2(other.local.x, other.local.z)
+		else:
+			o2 = Vector2(other.world.x, other.world.z)
+		var d := pos2 - o2
+		var dist := d.length()
+		if dist > 0.01 and dist < 1.25:
+			push += d.normalized() * (1.25 - dist) * 1.6
+	return push
+
 func _update_crew(dt: float) -> void:
 	var ppos := player_world_pos()
+	if dt > 0.0 and last_player_pos != Vector3.ZERO:
+		player_speed_est = lerpf(player_speed_est,
+			clampf(ppos.distance_to(last_player_pos) / dt, 0.0, 12.0), 0.25)
+	last_player_pos = ppos
 	for c in crew:
+		var node := c.node as Node3D
+		if c.ship >= 0 and float(m.ships[c.ship].sinking) > 0.0:
+			node.visible = false
+			c.alert = 0.0
+			c.target_kind = ""
+			continue
 		if c.hp <= 0.0:
 			c.respawn -= dt
 			if c.respawn <= 0.0:
 				c.hp = 60.0
-				(c.node as Node3D).visible = true
+				c.alert = 0.0
+				c.path = PackedVector3Array()
+				if c.ship >= 0:
+					c.local = c.home_local
+				else:
+					c.world = c.home_world
+				node.visible = true
 			continue
-		var node := c.node as Node3D
-		var pos := crew_world_pos(c)
-		# Equipage coherent : reparation et seau si la coque prend
-		# l'eau, canon du bord engage, sinon patrouille par couloir.
+		node.visible = true
+		c.think_t -= dt
+		if c.think_t <= 0.0:
+			var think_dt := 0.22
+			c.think_t = think_dt + rng.randf() * 0.05
+			_crew_think(c, think_dt)
 		c.patrol_t -= dt
+		var speed := 2.15
+		if c.alert > 0.35:
+			speed = 3.15
 		if c.ship >= 0:
-			var ship0: Dictionary = m.ships[c.ship]
-			if float(ship0.get("water", 0.0)) > 18.0 and int(c.slot) == 0:
-				c.role = "seau"
-				c.target = Vector3(ST_REPAIR.x - 0.9, 0, ST_REPAIR.y)
-				if Vector2(c.local.x, c.local.z).distance_to(
-						Vector2(c.target.x, c.target.z)) < 1.1:
-					ship0["water"] = maxf(0.0, float(ship0.water) - 9.0 * dt)
-			elif ship0.hp < 82.0 and int(c.slot) == 1:
-				c.role = "reparation"
-				c.target = Vector3(ST_REPAIR.x - 0.9, 0, ST_REPAIR.y + 0.9)
-				if Vector2(c.local.x, c.local.z).distance_to(
-						Vector2(c.target.x, c.target.z)) < 1.1:
-					ship0.hp = minf(100.0, ship0.hp + 1.6 * dt)
-					ship0.sail_hp = minf(100.0, ship0.sail_hp + 1.0 * dt)
-			elif c.patrol_t <= 0.0:
-				c.patrol_t = rng.randf_range(3.5, 6.5)
-				c.role = "patrouille"
-				var posts := [Vector3(1.1, 0, -5.6), Vector3(-1.1, 0, -2.6),
-					Vector3(1.1, 0, 0.9), Vector3(-1.1, 0, 2.6),
-					Vector3(0.9, 0, -7.6), Vector3(-0.9, 0, 1.2)]
-				c.target = posts[rng.randi() % posts.size()]
-		elif c.patrol_t <= 0.0:
-			c.patrol_t = rng.randf_range(3.0, 6.0)
-			if c.ship >= 0:
-				c.target = Vector3(rng.randf_range(-2.2, 2.2), 0,
-					rng.randf_range(-6.2, 3.0))
-			else:
-				var bp: Vector2 = m.bases[c.fort]
-				var dir_c := 1.0 if c.fort == 0 else -1.0
-				c.target = Vector3(bp.x + dir_c * rng.randf_range(1.0, 8.0), 5.95,
-					bp.y + rng.randf_range(-6.5, 6.5))
-				c.target = m.resolve_colliders(c.target, 0.42)
-		var speed := 1.9 if c.role in ["seau", "reparation"] else 1.55
-		if c.ship >= 0:
-			var d: Vector3 = c.target - c.local
-			d.y = 0
-			if d.length() > 0.35:
-				c.local += d.normalized() * speed * dt
-				c.local = resolve_deck_obstacles(c.local, 0.34)
-				c.local.x = clampf(c.local.x,
-					-deck_half_width(c.local.z) + 0.42,
-					deck_half_width(c.local.z) - 0.42)
-				c.local.z = clampf(c.local.z, -8.6, 4.1)
-			c.local.y = deck_y(c.local.z)
-			pos = crew_world_pos(c)
-			node.position = pos
-			var ship: Dictionary = m.ships[c.ship]
-			if d.length() > 0.35:
-				node.rotation.y = -ship.heading + atan2(d.x, d.z)
+			var goal := _deck_post(c)
+			if String(m.ships[c.ship].role) not in ["porteur", "reparation"] \
+					and float(c.enemy_dist) >= 82.0 \
+					and c.target_kind == "" and c.patrol_t <= 0.0:
+				c.patrol_t = rng.randf_range(4.0, 7.0)
+				c.patrol_i = (int(c.patrol_i) + 1) % DECK_PATROL.size()
+				goal = _deck_post(c)
+			var here := Vector2(c.local.x, c.local.z)
+			var to := Vector2(goal.x, goal.z) - here
+			if to.length() > 0.38:
+				var dir: Vector2 = m.Logic.avoid_obstacles(here, to, DECK_OBSTACLES)
+				dir = (dir + _separation(c, here, true)).normalized()
+				here += dir * speed * dt
+				here.x = clampf(here.x,
+					-deck_half_width(here.y) + 0.42,
+					deck_half_width(here.y) - 0.42)
+				here.y = clampf(here.y, -8.9, 4.3)
+				# Resolution dure apres evitement : aucun matelot ne
+				# traverse un mat, un canon ou la barre.
+				for pass_i in 2:
+					for o in DECK_OBSTACLES:
+						var away2: Vector2 = here - o.pos
+						var clear2 := float(o.r) + 0.42
+						if away2.length() < clear2 and away2.length() > 0.001:
+							here = o.pos + away2.normalized() * clear2
+				c.local.x = here.x
+				c.local.z = here.y
+			c.local.y = deck_ground(c.local)
+			node.position = crew_world_pos(c)
+			var face := node.position
+			if to.length() > 0.38:
+				face = (m.ships[c.ship].node as Node3D).to_global(
+					Vector3(goal.x, c.local.y, goal.z))
+			elif c.target_kind != "":
+				face = c.target_pos
+			if face.distance_to(node.position) > 0.2:
+				node.rotation.y = atan2(-(face.x - node.position.x),
+					-(face.z - node.position.z))
 		else:
-			var path := nav_path(c.world, c.target)
-			var goal: Vector3 = path[1] if path.size() > 1 else c.target
-			var d2: Vector3 = goal - c.world
-			d2.y = 0
-			if d2.length() > 0.5:
-				c.world += d2.normalized() * speed * dt
+			var goal2 := _fort_goal(c)
+			if c.target_kind == "" and c.patrol_t <= 0.0:
+				c.patrol_t = rng.randf_range(5.0, 9.0)
+				c.patrol_i = (int(c.patrol_i) + 1) % FORT_POSTS.size()
+				goal2 = _fort_goal(c)
+			if (c.path as PackedVector3Array).is_empty() \
+					or (c.path_target as Vector3).distance_to(goal2) > 2.0:
+				c.path = nav_path(c.world, goal2)
+				c.path_i = 1 if (c.path as PackedVector3Array).size() > 1 else 0
+				c.path_target = goal2
+			var waypoint := goal2
+			var path: PackedVector3Array = c.path
+			while int(c.path_i) < path.size() \
+					and Vector2(c.world.x, c.world.z).distance_to(
+						Vector2(path[int(c.path_i)].x,
+							path[int(c.path_i)].z)) < 0.65:
+				c.path_i = int(c.path_i) + 1
+			if int(c.path_i) < path.size():
+				waypoint = path[int(c.path_i)]
+			var here2 := Vector2(c.world.x, c.world.z)
+			var to2 := Vector2(waypoint.x, waypoint.z) - here2
+			if to2.length() > 0.42:
+				var dir2 := to2.normalized()
+				dir2 = (dir2 + _separation(c, here2, false)).normalized()
+				c.world.x += dir2.x * speed * dt
+				c.world.z += dir2.y * speed * dt
 				c.world = m.resolve_colliders(c.world, 0.42)
-				node.rotation.y = atan2(-d2.x, -d2.z)
+				node.rotation.y = atan2(-dir2.x, -dir2.y)
+			elif c.target_kind != "":
+				node.rotation.y = atan2(-(c.target_pos.x - c.world.x),
+					-(c.target_pos.z - c.world.z))
 			c.world.y = ground_height(Vector2(c.world.x, c.world.z))
 			# Gardes solides : donjon, batiments et murs les arretent,
 			# le navmesh disque seul les laissait traverser.
 			c.world = m.resolve_colliders(c.world, 0.42)
 			node.position = c.world
-			pos = c.world
-		# Tir sur le joueur si ennemi, à portée, pas dans le menu.
+		var pos := node.position
+		if dt > 0.0:
+			c.vel = (pos - (c.last_pos as Vector3)) / dt
+		c.last_pos = pos
 		c.shoot_t -= dt
-		if c.team == 1 and m.game_state == "playing" and dead_t <= 0.0:
-			var dist := pos.distance_to(ppos)
-			# Ligne de vue reelle : murs, arbres, iles, pas sur plongeur.
-			var eye_under: bool = eye_pos().y < m.wave_height(
-				Vector2(ppos.x, ppos.z), m.time) - 0.1
-			var blocked: bool = m.Logic.segment_blocked(
-				Vector2(pos.x, pos.z), Vector2(ppos.x, ppos.z), m.islands) \
-				or m.segment_blocked_colliders(
-					pos + Vector3(0, 1.4, 0), ppos + Vector3(0, 1.2, 0))
-			if dist < 42.0 and dist > 2.0 and c.shoot_t <= 0.0 \
-					and not eye_under and not blocked:
-				var diff: Dictionary = m.difficulty_params()
-				c.shoot_t = rng.randf_range(2.2, 3.6) / float(diff.reaction)
-				m._play("cannon", pos + Vector3(0, 1.4, 0), -13.0)
-				m._burst(pos + Vector3(0, 1.4, 0) +
-					(ppos - pos).normalized() * 0.8, Color(1, 0.75, 0.4), 6, 3.0)
-				node.rotation.y = atan2(-(ppos.x - pos.x), -(ppos.z - pos.z))
-				var hit_chance := clampf(0.55 - dist * 0.008, 0.08, 0.5) \
-					* float(diff.aggression)
-				if rng.randf() < hit_chance:
-					damage_player(rng.randf_range(7.0, 13.0))
+		if m.game_state != "playing" or c.alert < 1.0 \
+				or c.target_kind == "" or c.shoot_t > 0.0:
+			continue
+		var target_pos: Vector3 = c.target_pos
+		if c.target_kind == "player":
+			if dead_t > 0.0:
+				continue
+			target_pos = ppos
+		elif not (c.target_crew as Dictionary).is_empty():
+			if float(c.target_crew.hp) <= 0.0:
+				continue
+			target_pos = crew_world_pos(c.target_crew)
+		var dist := pos.distance_to(target_pos)
+		var max_range := 46.0 if c.ship >= 0 else 40.0
+		if dist > max_range or not _crew_los(pos + Vector3(0, 1.45, 0),
+				target_pos + Vector3(0, 1.25, 0)):
+			continue
+		var diff: Dictionary = m.difficulty_params()
+		c.shoot_t = m.Logic.crew_fire_interval(
+			float(diff.reaction), rng.randf())
+		node.rotation.y = atan2(-(target_pos.x - pos.x),
+			-(target_pos.z - pos.z))
+		var muzzle := pos + Vector3(0, 1.42, 0)
+		var chest := target_pos + Vector3(0, 1.2, 0)
+		var chance: float = m.Logic.crew_hit_chance(dist,
+			float(c.target_speed), float(diff.aggression),
+			float(diff.spread))
+		var hit := rng.randf() < chance
+		var end := chest
+		if not hit:
+			end += Vector3(rng.randf_range(-1.4, 1.4),
+				rng.randf_range(-0.5, 0.9), rng.randf_range(-1.4, 1.4))
+		_spawn_tracer(muzzle, end)
+		if dist < 75.0:
+			m._play("shoot", muzzle, -15.0)
+			m._burst(muzzle + (chest - muzzle).normalized() * 0.7,
+				Color(1, 0.75, 0.4), 5, 2.6)
+		if hit:
+			if c.target_kind == "player":
+				damage_player(rng.randf_range(6.0, 11.0))
+			elif not (c.target_crew as Dictionary).is_empty():
+				damage_crew(c.target_crew, rng.randf_range(9.0, 15.0))
 
 func damage_player(dmg: float) -> void:
 	if dead_t > 0.0:
@@ -2037,7 +2390,11 @@ func _update_hud() -> void:
 # Jolt est le moteur physique intégré à Godot 4.4, activé dans
 # project.godot. Il simule les tonneaux libres sur chaque pont.
 # NavigationServer3D, basé sur Recast et Detour dans le moteur,
-# guide les gardes des forts sur le plateau.
+# guide les gardes des forts. Le navmesh est une grille de cellules
+# partageant leurs sommets, donc connectees pour Detour, avec des
+# trous la ou les colliders du fort interdisent le passage : murs,
+# tours, donjon, batiments, mat du drapeau et cargaison. Le couloir
+# de porte vers le centre est inclus, le reste de l'ile ne l'est pas.
 
 var nav_map: RID
 var physics_barrels: Array = []
@@ -2052,6 +2409,94 @@ func _physics_process(_delta: float) -> void:
 			* Basis(Vector3.BACK, cos(m.time * 1.1 + float(entry.phase)) * 0.03)
 		node.global_transform = (ship.node as Node3D).global_transform \
 			* Transform3D(sway, entry.local)
+var nav_regions: Array = []
+var nav_polygon_count := 0
+
+func _exit_tree() -> void:
+	for region in nav_regions:
+		if (region as RID).is_valid():
+			NavigationServer3D.free_rid(region)
+	nav_regions.clear()
+	if nav_map.is_valid():
+		NavigationServer3D.free_rid(nav_map)
+		nav_map = RID()
+
+func _fort_obstacles_local(team: int) -> Array:
+	var out: Array = []
+	var bp: Vector2 = m.bases[team]
+	for col in m.colliders:
+		if float(col.top) < 6.4:
+			continue
+		if col.has("a"):
+			var a := fort_world_to_local(team, Vector3(col.a.x, 0, col.a.y))
+			var b := fort_world_to_local(team, Vector3(col.b.x, 0, col.b.y))
+			if a.length() < 20.0 or b.length() < 20.0:
+				out.append({"a": a, "b": b, "r": float(col.r)})
+		else:
+			var center: Vector2 = col.pos
+			if center.distance_to(bp) < 20.0:
+				out.append({"pos": fort_world_to_local(team,
+					Vector3(center.x, 0, center.y)), "r": float(col.r)})
+	return out
+
+func _nav_cell_free(uv: Vector2, obstacles: Array) -> bool:
+	var inside := uv.x >= -10.2 and uv.x <= 10.2 \
+		and uv.y >= -9.2 and uv.y <= 9.2
+	var gate := uv.x > 10.2 and uv.x <= 13.4 \
+		and uv.y >= -7.5 and uv.y <= -3.5
+	if not inside and not gate:
+		return false
+	for o in obstacles:
+		if o.has("a"):
+			if m.Logic.segment_circle_distance(o.a, o.b, uv) \
+					< float(o.r) + 0.42:
+				return false
+		elif uv.distance_to(o.pos) < float(o.r) + 0.42:
+			return false
+	return true
+
+func _build_fort_navmesh(team: int) -> NavigationMesh:
+	var obstacles := _fort_obstacles_local(team)
+	fort_obstacles[team] = obstacles
+	var step := 1.0
+	# Grille decalee pour centrer une colonne de cellules sur la
+	# porte (v = -5.5), entre les deux tours de porte.
+	var u_min := -10.0
+	var u_max := 14.0
+	var v_min := -9.0
+	var v_max := 9.0
+	var verts := PackedVector3Array()
+	var vert_index := {}
+	var nav_mesh := NavigationMesh.new()
+	nav_mesh.agent_radius = 0.42
+	nav_mesh.agent_height = 1.8
+	nav_mesh.cell_size = 0.5
+	nav_mesh.cell_height = 0.25
+	var iu := 0
+	while u_min + float(iu) * step < u_max:
+		var iv := 0
+		while v_min + float(iv) * step < v_max:
+			var center := Vector2(
+				u_min + (float(iu) + 0.5) * step,
+				v_min + (float(iv) + 0.5) * step)
+			if _nav_cell_free(center, obstacles):
+				var poly := PackedInt32Array()
+				for corner in [[iu, iv], [iu + 1, iv],
+						[iu + 1, iv + 1], [iu, iv + 1]]:
+					var key := "%d,%d" % [corner[0], corner[1]]
+					if not vert_index.has(key):
+						var uv := Vector2(
+							u_min + float(corner[0]) * step,
+							v_min + float(corner[1]) * step)
+						vert_index[key] = verts.size()
+						verts.append(fort_local_to_world(team, uv))
+					poly.append(int(vert_index[key]))
+				nav_mesh.add_polygon(poly)
+				nav_polygon_count += 1
+			iv += 1
+		iu += 1
+	nav_mesh.vertices = verts
+	return nav_mesh
 
 func _setup_physics_and_nav() -> void:
 	for ship in m.ships:
@@ -2108,20 +2553,17 @@ func _setup_physics_and_nav() -> void:
 	# Navmesh des plateaux de fort, polygones plats bakes en code.
 	nav_map = NavigationServer3D.map_create()
 	NavigationServer3D.map_set_active(nav_map, true)
+	NavigationServer3D.map_set_cell_size(nav_map, 0.5)
+	NavigationServer3D.map_set_cell_height(nav_map, 0.25)
+	nav_polygon_count = 0
 	for team in 2:
-		var bp: Vector2 = m.bases[team]
 		var region := NavigationServer3D.region_create()
 		NavigationServer3D.region_set_map(region, nav_map)
-		var nav_mesh := NavigationMesh.new()
-		var verts := PackedVector3Array()
-		var poly := PackedInt32Array()
-		for i in 12:
-			var a := TAU * float(i) / 12.0
-			verts.append(Vector3(bp.x + cos(a) * 11.0, 5.95, bp.y + sin(a) * 11.0))
-			poly.append(i)
-		nav_mesh.vertices = verts
-		nav_mesh.add_polygon(poly)
-		NavigationServer3D.region_set_navigation_mesh(region, nav_mesh)
+		NavigationServer3D.region_set_navigation_mesh(region,
+			_build_fort_navmesh(team))
+		nav_regions.append(region)
+	# Les regions doivent etre synchronisees avant la premiere requete.
+	NavigationServer3D.map_force_update(nav_map)
 
 func nav_path(from: Vector3, to: Vector3) -> PackedVector3Array:
 	if not nav_map.is_valid():

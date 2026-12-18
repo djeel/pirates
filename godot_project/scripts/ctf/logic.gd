@@ -7,6 +7,8 @@ const WIN_SCORE := 3
 # et la collision garde les navires a 35 du centre : un rayon de 17
 # rendait la prise impossible (decouvert en simulation passe 8).
 const FLAG_TOUCH_RADIUS := 40.0
+const SCORE_RADIUS := 52.0
+const BOT_RELOAD_FACTOR := 1.55
 var score := [0, 0]
 var winner := -1
 # flags[home] = {carrier:int(-1 none), pos:Vector2, dropped:bool}
@@ -293,6 +295,157 @@ static func segment_blocked(a: Vector2, b: Vector2, islands: Array) -> bool:
 			return true
 	return false
 
+
+# ---------------------------------------------------------------------------
+# Equipages a pied : evitement local, ligne de vue et precision.
+# Fonctions pures partagees par le pont, les forts et les tests.
+# obstacles : [{pos:Vector2, r:float}] ou segments [{a:Vector2, b:Vector2, r:float}]
+# ---------------------------------------------------------------------------
+
+static func segment_circle_distance(a: Vector2, b: Vector2, center: Vector2) -> float:
+	var ab := b - a
+	var len2 := ab.length_squared()
+	if len2 < 0.001:
+		return a.distance_to(center)
+	var t := clampf((center - a).dot(ab) / len2, 0.0, 1.0)
+	return center.distance_to(a + ab * t)
+
+static func segments_cross(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool:
+	var ab := b - a
+	var cd := d - c
+	var den := ab.x * cd.y - ab.y * cd.x
+	if absf(den) < 0.0001:
+		return false
+	var ac := c - a
+	var t := (ac.x * cd.y - ac.y * cd.x) / den
+	var u := (ac.x * ab.y - ac.y * ab.x) / den
+	return t > 0.02 and t < 0.98 and u > 0.0 and u < 1.0
+
+static func line_blocked(a: Vector2, b: Vector2, obstacles: Array) -> bool:
+	for o in obstacles:
+		if o.has("a") and o.has("b"):
+			var r := float(o.get("r", 0.5))
+			if segment_circle_distance(o.a, o.b, a) <= r \
+					or segment_circle_distance(o.a, o.b, b) <= r:
+				continue
+			if segments_cross(a, b, o.a, o.b):
+				return true
+			var d := minf(
+				minf(segment_circle_distance(a, b, o.a),
+					segment_circle_distance(a, b, o.b)),
+				minf(segment_circle_distance(o.a, o.b, a),
+					segment_circle_distance(o.a, o.b, b)))
+			if d < r:
+				return true
+		elif o.has("pos"):
+			var center: Vector2 = o.pos
+			var rr := float(o.get("r", 0.5))
+			# Un obstacle qui contient le tireur ou la cible est ignore :
+			# un garde poste contre un batiment peut tirer vers l'exterieur.
+			if a.distance_to(center) > rr and b.distance_to(center) > rr \
+					and segment_circle_distance(a, b, center) < rr:
+				return true
+	return false
+
+static func avoid_obstacles(pos: Vector2, desired: Vector2,
+		obstacles: Array, agent_radius := 0.42) -> Vector2:
+	if desired.length_squared() < 0.001:
+		return Vector2.ZERO
+	var dir := desired.normalized()
+	var steer := dir
+	for o in obstacles:
+		var center: Vector2
+		var rr: float
+		if o.has("a") and o.has("b"):
+			var ab: Vector2 = o.b - o.a
+			var t := clampf((pos - o.a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
+			center = o.a + ab * t
+			rr = float(o.get("r", 0.5))
+		elif o.has("pos"):
+			center = o.pos
+			rr = float(o.get("r", 0.5))
+		else:
+			continue
+		var away := pos - center
+		var dist := away.length()
+		var clear := rr + agent_radius
+		if dist < clear + 1.15 and dist > 0.001:
+			var ahead := dir.dot(-away.normalized())
+			if ahead > -0.25:
+				var strength := (clear + 1.15 - dist) / 1.15
+				var tangent := Vector2(-away.y, away.x).normalized()
+				if tangent.dot(dir) < 0.0:
+					tangent = -tangent
+				steer += away.normalized() * strength * 1.35 \
+					+ tangent * strength * 0.9
+	return steer.normalized() if steer.length_squared() > 0.001 else dir
+
+static func crew_hit_chance(dist: float, target_speed: float,
+		aggression: float, spread: float) -> float:
+	var base := clampf(0.58 - dist * 0.009, 0.07, 0.52)
+	base -= clampf(target_speed, 0.0, 10.0) * 0.012
+	base *= clampf(aggression, 0.55, 1.45)
+	base /= clampf(spread, 0.45, 2.2)
+	return clampf(base, 0.03, 0.62)
+
+static func crew_fire_interval(reaction: float, roll: float) -> float:
+	return lerpf(3.4, 4.6, clampf(roll, 0.0, 1.0)) \
+		/ clampf(reaction, 0.4, 1.8)
+
+
+# ---------------------------------------------------------------------------
+# Qualite adaptative : presets purs et resolution dynamique.
+# La resolution baisse vite quand le jeu rame, remonte seulement
+# apres deux fenetres confortables pour eviter les oscillations.
+# ---------------------------------------------------------------------------
+
+const QUALITY_PRESETS := {
+	"basse": {"water_subdiv": 128, "particle_ratio": 0.45,
+		"wake_interval": 0.20, "cloud_coverage": 0.36,
+		"shadow_distance": 0.0, "shadow_blur": 1.0,
+		"glow": 0.0, "vignette": 0.18, "fog_end": 720.0,
+		"msaa": 0, "dyn_floor": 0.45, "detail_range": 260.0},
+	"normale": {"water_subdiv": 192, "particle_ratio": 0.75,
+		"wake_interval": 0.11, "cloud_coverage": 0.46,
+		"shadow_distance": 380.0, "shadow_blur": 1.6,
+		"glow": 0.28, "vignette": 0.32, "fog_end": 980.0,
+		"msaa": 2, "dyn_floor": 0.55, "detail_range": 430.0},
+	"haute": {"water_subdiv": 256, "particle_ratio": 1.0,
+		"wake_interval": 0.07, "cloud_coverage": 0.52,
+		"shadow_distance": 520.0, "shadow_blur": 2.2,
+		"glow": 0.40, "vignette": 0.38, "fog_end": 1150.0,
+		"msaa": 4, "dyn_floor": 0.70, "detail_range": 0.0},
+}
+const DYN_STEPS := [1.0, 0.85, 0.70, 0.55, 0.45]
+
+static func quality_preset(name: String) -> Dictionary:
+	return QUALITY_PRESETS.get(name, QUALITY_PRESETS["normale"])
+
+static func dynamic_scale_next(current: float, fps: float,
+		good_windows: int, floor_scale: float) -> Dictionary:
+	var idx := DYN_STEPS.find(current)
+	if idx < 0:
+		idx = 0
+		for i in DYN_STEPS.size():
+			if current <= float(DYN_STEPS[i]) + 0.001:
+				idx = i
+	var floor_idx := DYN_STEPS.size() - 1
+	for i in DYN_STEPS.size():
+		if float(DYN_STEPS[i]) <= floor_scale + 0.001:
+			floor_idx = i
+			break
+	var good := 0
+	if fps < 28.0:
+		idx = mini(idx + 2, floor_idx)
+	elif fps < 45.0:
+		idx = mini(idx + 1, floor_idx)
+	elif fps > 58.0:
+		good = good_windows + 1
+		if good >= 2:
+			idx = maxi(idx - 1, 0)
+			good = 0
+	return {"scale": float(DYN_STEPS[idx]), "good_windows": good}
+
 # ---------------------------------------------------------------------------
 # Passe 8 : bots coordonnes et difficulte.
 # assign_roles est pure : elle recoit l'etat simplifie des navires et
@@ -335,8 +488,12 @@ static func assign_roles(ships_info: Array, flags_info: Array,
 			var id := int(s.id)
 			if int(enemy_flag.carrier) == id:
 				roles[id] = "porteur"
+			elif bool(s.get("human", false)):
+				# Le joueur choisit son poste : il ne consomme ni le
+				# role d'escorte, ni celui d'intercepteur ou de retour.
+				roles[id] = "joueur"
 			elif float(s.hp) < flee_hp or (bool(s.get("repairing", false))
-					and (float(s.hp) < 85.0 or float(s.sail_hp) < 80.0)):
+					and (float(s.hp) < 72.0 or float(s.sail_hp) < 68.0)):
 				# Fuite et reparation, sauf porteur qui rentre deja.
 				roles[id] = "reparation"
 			else:

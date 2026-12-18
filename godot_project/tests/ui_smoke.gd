@@ -39,9 +39,9 @@ func _run() -> void:
 	scene._open_settings("paused")
 	check(scene.settings_root.visible, "reglages affiches")
 	scene._on_quality_chosen("basse")
-	check(scene.quality_name == "basse" and scene.water_subdiv == 160, "qualite basse appliquee")
+	check(scene.quality_name == "basse" and scene.water_subdiv == 128, "qualite basse appliquee")
 	scene._on_quality_chosen("normale")
-	check(scene.water_subdiv == 256, "qualite normale restauree")
+	check(scene.water_subdiv == 192, "qualite normale restauree")
 	scene._on_difficulty_chosen("difficile")
 	check(scene.difficulty == "difficile", "difficulte appliquee")
 	scene._on_difficulty_chosen("normal")
@@ -131,9 +131,16 @@ func _run() -> void:
 	scene.dyn_scale = 1.0
 	scene.dyn_timer = 0.0
 	scene.dyn_frames = 0
-	for i in 61:
+	scene.dyn_good_windows = 0
+	for i in 38:
 		scene._update_dynamic_resolution(1.0 / 30.0)
-	check(scene.dyn_scale < 1.0, "resolution dynamique baisse a 30 fps")
+	check(scene.dyn_scale == 0.85, "resolution dynamique baisse a 30 fps")
+	scene.fps.equip("pistol")
+	scene.fps.cycle_weapon()
+	check(scene.fps.equipped == "sniper", "bouton ARME tactile cycle les armes")
+	scene.fps.cycle_weapon()
+	check(scene.fps.equipped == "saber", "bouton ARME tactile atteint le sabre")
+	scene.fps.equip("pistol")
 	# Playtest 23h31 : collisions, audio spatial, echelle, canon, nage.
 	check(scene.colliders.size() > 200, "colliders arbres rochers forts presents")
 	var c0: Dictionary = scene.colliders[0]
@@ -165,6 +172,39 @@ func _run() -> void:
 	scene.fps.breath = 12.0
 	scene.fps._move_player(0.1)
 	check(scene.fps.mode == "swim", "nage active en pleine mer")
+	# Equipages, navmesh de fort et drapeau symetrique.
+	check(scene.fps.crew.size() == 18, "18 bots a pied, pont et forts")
+	check(scene.fps.nav_polygon_count >= 150,
+		"navmesh Recast de fort en cellules avec trous")
+	for team in 2:
+		var gate_from: Vector3 = scene.fps.fort_local_to_world(
+			team, Vector2(7.4, 0))
+		var gate_to: Vector3 = scene.fps.fort_local_to_world(
+			team, Vector2(12.5, -5.5))
+		var gate_path: PackedVector3Array = scene.fps.nav_path(
+			gate_from, gate_to)
+		check(gate_path.size() > 4
+			and gate_path[gate_path.size() - 1].distance_to(gate_to) < 1.0,
+			"chemin Recast drapeau vers porte, equipe %d" % team)
+		var flag_node := scene.flag_nodes[team] as Node3D
+		var expected_x: float = scene.bases[team].x \
+			+ (10.0 if team == 0 else -10.0)
+		check(absf(flag_node.position.x - expected_x) < 0.1,
+			"mat de drapeau symetrique, equipe %d" % team)
+	var min_clear := 999.0
+	for step in 360:
+		scene.fps._update_crew(1.0 / 30.0)
+		for c in scene.fps.crew:
+			if c.ship >= 0:
+				var here := Vector2(c.local.x, c.local.z)
+				for o in scene.fps.DECK_OBSTACLES:
+					min_clear = minf(min_clear,
+						here.distance_to(o.pos) - float(o.r))
+	check(min_clear >= 0.40,
+		"equipage de pont hors des mats et canons, marge %.2f" % min_clear)
+	scene.fps.reset_crew()
+	check(scene.fps.crew.all(func(c: Dictionary) -> bool:
+		return float(c.hp) == 60.0), "equipage reinitialise au restart")
 	scene.fps.reset_player()
 	scene._go_menu()
 	check(not scene.touch_root.visible, "controles tactiles masques au menu")

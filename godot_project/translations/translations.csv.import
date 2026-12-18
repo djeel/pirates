@@ -15,5 +15,3 @@ dest_files=["res://translations/translations.fr.translation", "res://translation
 
 compress=true
 delimiter=0
-unescape_keys=false
-unescape_translations=true

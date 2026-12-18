@@ -9,6 +9,8 @@ func count_nodes(node: Node, acc: Dictionary) -> void:
 	acc.nodes += 1
 	if node is MeshInstance3D:
 		acc.mesh_instances += 1
+		if (node as MeshInstance3D).is_visible_in_tree():
+			acc.visible_mesh_instances += 1
 		var mesh := (node as MeshInstance3D).mesh
 		if mesh:
 			for s in mesh.get_surface_count():
@@ -53,16 +55,21 @@ func _run() -> void:
 		primitives += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 		objects += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
 	var elapsed := float(Time.get_ticks_msec() - t0) / 1000.0
-	var acc := {"nodes": 0, "mesh_instances": 0, "surfaces": 0,
+	var acc := {"nodes": 0, "mesh_instances": 0,
+		"visible_mesh_instances": 0, "surfaces": 0,
 		"triangles": 0, "particle_emitters": 0, "particles_max": 0}
 	count_nodes(scene, acc)
 	print("PERF qualite=%s frames=%d temps=%.2fs ms_par_frame=%.1f (rendu logiciel Xvfb si applicable)" % [
 		quality, frames, elapsed, elapsed * 1000.0 / frames])
 	print("PERF draw_calls_moy=%.0f primitives_moy=%.0f objets_moy=%.0f" % [
 		draw_calls / frames, primitives / frames, objects / frames])
-	print("PERF statique noeuds=%d mesh_instances=%d surfaces=%d triangles=%d emetteurs_particules=%d particules_max=%d" % [
-		acc.nodes, acc.mesh_instances, acc.surfaces, acc.triangles,
+	print("PERF statique noeuds=%d mesh_instances=%d visibles=%d surfaces=%d triangles=%d emetteurs_particules=%d particules_max=%d" % [
+		acc.nodes, acc.mesh_instances, acc.visible_mesh_instances,
+		acc.surfaces, acc.triangles,
 		acc.particle_emitters, acc.particles_max])
+	print("PERF preset eau_subdiv=%d particules=%.2f sillage=%.2fs plancher_dyn=%.2f" % [
+		scene.water_subdiv, scene.quality_particle_ratio,
+		scene.quality_wake_interval, scene.quality_dyn_floor])
 	print("PERF memoire_statique_mo=%.1f" % [
 		float(Performance.get_monitor(Performance.MEMORY_STATIC)) / 1048576.0])
 	quit(0)

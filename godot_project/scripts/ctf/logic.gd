@@ -191,7 +191,7 @@ const BALL_SPEED := 52.0
 const BALL_VY := 9.0
 const BALL_GRAVITY := 22.0
 const BALL_ORIGIN_X := 4.0
-const BALL_ORIGIN_Y := 3.1
+const BALL_ORIGIN_Y := 3.4
 const CANNON_RANGE := 56.0
 const RELOAD_TIME := 2.4
 const DMG_HULL := 14.0
@@ -213,12 +213,12 @@ static func ball_splash_range() -> float:
 
 static func hit_zone(local_long: float, local_lat: float, height: float) -> String:
 	if height >= SAIL_ZONE_Y:
-		if height <= 13.5 and absf(local_long) <= 5.5 and absf(local_lat) <= 3.8:
+		if height <= 15.5 and absf(local_long) <= 7.0 and absf(local_lat) <= 4.6:
 			return "sails"
 		return ""
-	if absf(local_long) > 7.6 or absf(local_lat) > 3.4 or height < 0.0:
+	if absf(local_long) > 10.0 or absf(local_lat) > 4.4 or height < 0.0:
 		return ""
-	if local_long < -3.8:
+	if local_long < -5.0:
 		return "rudder"
 	return "hull"
 

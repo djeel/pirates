@@ -1253,15 +1253,18 @@ func _add_grid(st: SurfaceTool, rows: Array, uvs: Array, cols: Array) -> void:
 func _hull_sections() -> Array:
 	# z, demi-largeur, hauteur du bastingage, hauteur de quille.
 	# Proue vers -z relevee, poupe vers +z, tonture (sheer) marquee.
+	# Navire agrandi retour playtest : 18,5 m de long, 7,4 m de large
+	# au lieu de 14 x 5,2. Pont lisible, circulation premiere personne,
+	# stations espacees, esprit sloop Sea of Thieves sans copier.
 	return [
-		[6.2, 1.95, 4.55, 1.15],
-		[5.0, 2.35, 4.05, 0.15],
-		[2.5, 2.55, 3.50, -0.50],
-		[0.0, 2.60, 3.35, -0.70],
-		[-2.5, 2.45, 3.50, -0.50],
-		[-5.0, 1.90, 3.95, 0.35],
-		[-6.8, 1.00, 4.55, 1.70],
-		[-7.8, 0.14, 5.05, 3.30],
+		[8.2, 2.77, 4.75, 1.35],
+		[6.6, 3.34, 4.25, 0.35],
+		[3.3, 3.62, 3.70, -0.30],
+		[0.0, 3.69, 3.55, -0.50],
+		[-3.3, 3.48, 3.70, -0.30],
+		[-6.6, 2.70, 4.15, 0.55],
+		[-9.0, 1.42, 4.75, 1.90],
+		[-10.3, 0.20, 5.25, 3.50],
 	]
 
 func _hull_mesh() -> ArrayMesh:
@@ -1290,7 +1293,7 @@ func _hull_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_add_grid(st, rows, uvs, cols)
 	# Tableau arriere (transom) : eventail sur la premiere section.
-	var center := Vector3(0, 2.9, 6.2)
+	var center := Vector3(0, 3.1, 8.2)
 	for j in 16:
 		for v in [center, rows[0][j], rows[0][j + 1]]:
 			st.set_uv(Vector2(0.5 + v.x * 0.12, v.y * 0.12))
@@ -1359,23 +1362,23 @@ func _rigging_mesh() -> ArrayMesh:
 	if _ship_cache.has("rigging_mesh"):
 		return _ship_cache["rigging_mesh"]
 	# Tous les cordages en une seule geometrie : haubans, etais, drisses.
-	var fore_top := Vector3(0, 12.9, -3.4)
-	var main_top := Vector3(0, 15.2, 0.1)
-	var miz_top := Vector3(0, 11.4, 3.3)
-	var sprit_tip := Vector3(0, 6.9, -11.0)
+	var fore_top := Vector3(0, 13.9, -4.5)
+	var main_top := Vector3(0, 16.2, 0.15)
+	var miz_top := Vector3(0, 12.4, 4.4)
+	var sprit_tip := Vector3(0, 7.2, -14.2)
 	var segs: Array = [
 		[sprit_tip, fore_top], [fore_top, main_top], [main_top, miz_top],
-		[miz_top, Vector3(0, 5.9, 6.3)],
-		[sprit_tip, Vector3(0, 9.6, -3.4)],
-		[Vector3(-2.9, 12.2, 0.1), Vector3(-2.5, 3.6, 0.9)],
-		[Vector3(2.9, 12.2, 0.1), Vector3(2.5, 3.6, 0.9)],
+		[miz_top, Vector3(0, 6.2, 8.3)],
+		[sprit_tip, Vector3(0, 10.6, -4.5)],
+		[Vector3(-3.8, 13.0, 0.15), Vector3(-3.5, 3.8, 1.2)],
+		[Vector3(3.8, 13.0, 0.15), Vector3(3.5, 3.8, 1.2)],
 	]
-	for cfg in [[fore_top, -3.4], [main_top, 0.1], [miz_top, 3.3]]:
+	for cfg in [[fore_top, -4.5], [main_top, 0.15], [miz_top, 4.4]]:
 		var top: Vector3 = cfg[0]
 		var mz: float = cfg[1]
 		for side in [-1.0, 1.0]:
-			segs.append([top, Vector3(side * 2.45, 3.7, mz - 1.15)])
-			segs.append([top, Vector3(side * 2.45, 3.7, mz + 1.15)])
+			segs.append([top, Vector3(side * 3.5, 3.9, mz - 1.5)])
+			segs.append([top, Vector3(side * 3.5, 3.9, mz + 1.5)])
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for seg in segs:
@@ -1574,11 +1577,11 @@ func _build_ship_mesh(team: int) -> Node3D:
 	_part(root, _deck_mesh(), Vector3.ZERO, m.deck)
 	_part(root, _rail_mesh(), Vector3.ZERO, m.trim)
 	# Chateau arriere : cabine, toit aux couleurs, fenetres eclairees.
-	box(root, Vector3(3.5, 2.0, 2.7), Vector3(0, 4.62, 4.75), m.cabin)
-	box(root, Vector3(3.85, 0.32, 3.0), Vector3(0, 5.78, 4.75), m.trim)
-	box(root, Vector3(2.7, 0.85, 0.10), Vector3(0, 4.85, 6.13), m.window)
+	box(root, Vector3(4.8, 2.2, 3.6), Vector3(0, 4.85, 6.35), m.cabin)
+	box(root, Vector3(5.2, 0.32, 4.0), Vector3(0, 6.10, 6.35), m.trim)
+	box(root, Vector3(3.6, 0.9, 0.10), Vector3(0, 5.05, 8.18), m.window)
 	for side in [-1.0, 1.0]:
-		box(root, Vector3(0.10, 0.70, 1.7), Vector3(side * 1.78, 4.85, 4.75), m.window)
+		box(root, Vector3(0.10, 0.75, 2.4), Vector3(side * 2.43, 5.05, 6.35), m.window)
 	# Lanternes de poupe (emissives, pas de lumiere dynamique par navire).
 	var lantern_mesh := _shared_mesh("lantern", func() -> Mesh:
 		var s := SphereMesh.new()
@@ -1587,11 +1590,11 @@ func _build_ship_mesh(team: int) -> Node3D:
 		s.radial_segments = 10
 		s.rings = 6
 		return s)
-	for lx in [-1.55, 0.0, 1.55]:
-		_part(root, lantern_mesh, Vector3(lx, 5.55, 6.35), m.lantern)
-		cyl(root, 0.05, 0.05, 0.5, Vector3(lx, 6.05, 6.28), m.dark)
+	for lx in [-2.1, 0.0, 2.1]:
+		_part(root, lantern_mesh, Vector3(lx, 5.80, 8.35), m.lantern)
+		cyl(root, 0.05, 0.05, 0.5, Vector3(lx, 6.30, 8.28), m.dark)
 	# Proue : beaupre, figure de proue doree simple.
-	_beam(root, Vector3(0, 4.45, -7.1), Vector3(0, 6.9, -11.0), 0.17, 0.09, m.wood)
+	_beam(root, Vector3(0, 4.65, -9.4), Vector3(0, 7.2, -14.2), 0.18, 0.09, m.wood)
 	var figure_mesh := _shared_mesh("figure", func() -> Mesh:
 		var s := SphereMesh.new()
 		s.radius = 0.42
@@ -1599,7 +1602,7 @@ func _build_ship_mesh(team: int) -> Node3D:
 		s.radial_segments = 10
 		s.rings = 6
 		return s)
-	_part(root, figure_mesh, Vector3(0, 4.55, -7.55), m.gold, Vector3(0.7, 0, 0), Vector3(0.75, 1.5, 0.75))
+	_part(root, figure_mesh, Vector3(0, 4.75, -10.0), m.gold, Vector3(0.7, 0, 0), Vector3(0.75, 1.5, 0.75))
 	var beak_mesh := _shared_mesh("beak", func() -> Mesh:
 		var c := CylinderMesh.new()
 		c.top_radius = 0.02
@@ -1607,7 +1610,7 @@ func _build_ship_mesh(team: int) -> Node3D:
 		c.height = 1.15
 		c.radial_segments = 8
 		return c)
-	_part(root, beak_mesh, Vector3(0, 5.05, -8.15), m.gold, Vector3(-1.15, 0, 0))
+	_part(root, beak_mesh, Vector3(0, 5.25, -10.8), m.gold, Vector3(-1.15, 0, 0))
 	# Canons sur affuts, sabords sombres, 3 par bord (aligne sur _fire).
 	var barrel_mesh := _shared_mesh("cannon_barrel", func() -> Mesh:
 		var c := CylinderMesh.new()
@@ -1629,10 +1632,10 @@ func _build_ship_mesh(team: int) -> Node3D:
 	var cannons := {-1.0: [], 1.0: []}
 	for side in [-1.0, 1.0]:
 		for i in 3:
-			var gz := -2.6 + i * 2.6
-			_part(root, port_mesh, Vector3(side * 2.52, 3.02, gz), m.dark)
-			var carriage := _part(root, carriage_mesh, Vector3(side * 1.95, 3.02, gz), m.wood)
-			var barrel := _part(root, barrel_mesh, Vector3(side * 2.45, 3.38, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
+			var gz := -3.5 + i * 3.5
+			_part(root, port_mesh, Vector3(side * 3.58, 3.22, gz), m.dark)
+			var carriage := _part(root, carriage_mesh, Vector3(side * 2.75, 3.22, gz), m.wood)
+			var barrel := _part(root, barrel_mesh, Vector3(side * 3.45, 3.58, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
 			cannons[side].append({"barrel": barrel, "carriage": carriage, "gz": gz})
 	root.set_meta("cannons", cannons)
 	# Tonneaux, caisses et boulets sur le pont.
@@ -1643,21 +1646,21 @@ func _build_ship_mesh(team: int) -> Node3D:
 		c.height = 0.95
 		c.radial_segments = 12
 		return c)
-	_part(root, cask_mesh, Vector3(-1.35, 3.35, -5.15), m.cabin, Vector3.ZERO, Vector3(1.18, 1.0, 1.18))
-	_part(root, cask_mesh, Vector3(1.45, 3.28, 2.15), m.cabin, Vector3.ZERO, Vector3(1.18, 1.0, 1.18))
+	_part(root, cask_mesh, Vector3(-2.2, 3.55, -6.8), m.cabin, Vector3.ZERO, Vector3(1.18, 1.0, 1.18))
+	_part(root, cask_mesh, Vector3(2.35, 3.45, 2.9), m.cabin, Vector3.ZERO, Vector3(1.18, 1.0, 1.18))
 	var crate_mesh := _shared_mesh("crate", func() -> Mesh:
 		var b := BoxMesh.new()
 		b.size = Vector3(0.95, 0.95, 0.95)
 		return b)
-	_part(root, crate_mesh, Vector3(1.35, 3.32, -5.3), m.deck, Vector3(0, 0.4, 0))
-	_part(root, crate_mesh, Vector3(-1.5, 3.25, 1.9), m.deck, Vector3(0, -0.3, 0))
-	_part(root, figure_mesh, Vector3(-1.15, 3.05, -1.25), m.dark, Vector3.ZERO, Vector3(1.5, 0.72, 1.5))
+	_part(root, crate_mesh, Vector3(2.2, 3.52, -7.0), m.deck, Vector3(0, 0.4, 0))
+	_part(root, crate_mesh, Vector3(-2.4, 3.42, 2.6), m.deck, Vector3(0, -0.3, 0))
+	_part(root, figure_mesh, Vector3(-2.0, 3.25, -1.7), m.dark, Vector3.ZERO, Vector3(1.5, 0.72, 1.5))
 	# Trois mats, vergues et voiles (shader toile, embleme d'equipe).
 	# mz, base y, sommet y, voiles [largeur, hauteur, centre y]
 	var masts := [
-		[-3.4, 3.1, 13.1, [[5.6, 3.6, 7.55], [4.3, 2.7, 11.35]]],
-		[0.1, 2.85, 15.4, [[6.4, 4.2, 7.95], [5.0, 3.1, 12.35]]],
-		[3.3, 3.5, 11.6, [[4.2, 3.1, 8.35]]],
+		[-4.5, 3.3, 14.1, [[7.2, 3.8, 8.05], [5.6, 2.9, 12.15]]],
+		[0.15, 3.05, 16.4, [[8.2, 4.4, 8.45], [6.4, 3.3, 13.15]]],
+		[4.4, 3.7, 12.6, [[5.4, 3.3, 8.85]]],
 	]
 	for cfg in masts:
 		var mz: float = cfg[0]
@@ -1680,23 +1683,23 @@ func _build_ship_mesh(team: int) -> Node3D:
 			sail.position = Vector3(0, cy, mz + 0.22)
 			root.add_child(sail)
 	# Hune du grand mat.
-	cyl(root, 0.85, 0.65, 0.22, Vector3(0, 10.55, 0.1), m.wood)
+	cyl(root, 1.05, 0.80, 0.22, Vector3(0, 11.35, 0.15), m.wood)
 	# Greement complet en une seule geometrie.
 	_part(root, _rigging_mesh(), Vector3.ZERO, m.rope)
 	# Fanion d'equipe au grand mat.
 	var pen := _make_flag(TEAM_COLORS[team], 2.7)
-	pen.position = Vector3(0, 15.75, 0.1)
+	pen.position = Vector3(0, 16.75, 0.15)
 	root.add_child(pen)
 	# Embruns de proue et ecume de poupe : particules douces a texture
 	# ronde fondue, debit pilote par la vitesse et la houle (passe 6).
 	# La trainee principale est un ruban d'ecume en espace monde,
 	# construit par _update_wake, pas des particules.
 	var bow_spray := _spray_emitter(90, 0.85, 2.2, 5.2, 46.0, 1.9)
-	bow_spray.position = Vector3(0, 0.7, -7.0)
+	bow_spray.position = Vector3(0, 0.7, -9.3)
 	root.add_child(bow_spray)
 	root.set_meta("bow_spray", bow_spray)
 	var stern_spray := _spray_emitter(60, 1.15, 0.7, 2.0, 38.0, 2.4)
-	stern_spray.position = Vector3(0, 0.45, 6.3)
+	stern_spray.position = Vector3(0, 0.45, 8.3)
 	root.add_child(stern_spray)
 	root.set_meta("stern_spray", stern_spray)
 	# Passe 7 : fumee de degats et feu critique, debit pilote par la
@@ -2097,7 +2100,7 @@ func _touch_btn(parent: Control, text: String, pos: Vector2, size: Vector2,
 	st.content_margin_right = 6
 	st.content_margin_top = 6
 	st.content_margin_bottom = 6
-	var stp := _ui_style(Color(0.44, 0.22, 0.78, 0.75), 18)
+	var stp := _ui_style(Color(0.08, 0.35, 0.45, 0.82), 18)
 	stp.content_margin_left = 6
 	stp.content_margin_right = 6
 	stp.content_margin_top = 6
@@ -2220,7 +2223,7 @@ func _build_hud() -> void:
 	objective_label = Label.new()
 	objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	objective_label.add_theme_font_size_override("font_size", 18)
-	objective_label.add_theme_color_override("font_color", Color(1.0, 0.87, 0.55))
+	objective_label.add_theme_color_override("font_color", Color(0.98, 0.90, 0.72))
 	top.add_child(objective_label)
 	msg_label = Label.new()
 	msg_label.set_anchors_preset(Control.PRESET_CENTER)
@@ -2295,7 +2298,7 @@ func _build_hud() -> void:
 	end_panel.set_anchors_preset(Control.PRESET_CENTER)
 	end_panel.position = Vector2(-320, -180)
 	end_panel.custom_minimum_size = Vector2(640, 360)
-	end_panel.add_theme_stylebox_override("panel", _ui_style(Color(0.05, 0.04, 0.10, 0.94)))
+	end_panel.add_theme_stylebox_override("panel", _ui_style(UI_INK, 10))
 	end_panel.visible = false
 	layer.add_child(end_panel)
 	var vb := VBoxContainer.new()
@@ -2312,9 +2315,9 @@ func _build_hud() -> void:
 	var btn := Button.new()
 	btn.text = "Reprendre la mer"
 	btn.custom_minimum_size = Vector2(0, 54)
-	btn.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
-	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.30, 0.14, 0.55, 0.95), 10))
-	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.44, 0.22, 0.78, 0.98), 10))
+	btn.add_theme_color_override("font_color", UI_CREAM)
+	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.08, 0.35, 0.45, 0.96), 6))
+	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.12, 0.48, 0.58, 0.98), 6))
 	btn.add_theme_font_size_override("font_size", 22)
 	btn.pressed.connect(_restart)
 	vb.add_child(btn)
@@ -2322,8 +2325,8 @@ func _build_hud() -> void:
 	btn_menu.text = "Menu principal"
 	btn_menu.custom_minimum_size = Vector2(0, 54)
 	btn_menu.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
-	btn_menu.add_theme_stylebox_override("normal", _ui_style(Color(0.30, 0.14, 0.55, 0.95), 10))
-	btn_menu.add_theme_stylebox_override("hover", _ui_style(Color(0.44, 0.22, 0.78, 0.98), 10))
+	btn_menu.add_theme_stylebox_override("normal", _ui_style(Color(0.08, 0.35, 0.45, 0.96), 10))
+	btn_menu.add_theme_stylebox_override("hover", _ui_style(Color(0.12, 0.48, 0.58, 0.98), 10))
 	btn_menu.add_theme_font_size_override("font_size", 20)
 	btn_menu.pressed.connect(_go_menu)
 	vb.add_child(btn_menu)
@@ -2441,22 +2444,36 @@ func _apply_audio_volumes() -> void:
 		AudioServer.set_bus_volume_db(si, linear_to_db(maxf(sfx_vol, 0.001)))
 		AudioServer.set_bus_mute(si, sfx_vol <= 0.01)
 
-func _ui_style(bg: Color, radius := 12) -> StyleBoxFlat:
+# Design system sobre, identité d'origine rafraîchie : encre marine
+# profonde, cyan d'origine adouci, crème, or discret en filet.
+# Grille 4 px, rayons 6 a 10, bordures 1 px, aucun violet criard.
+const UI_INK := Color(0.035, 0.07, 0.11, 0.92)
+const UI_PANEL := Color(0.05, 0.10, 0.16, 0.88)
+const UI_CARD := Color(0.07, 0.13, 0.20, 0.82)
+const UI_CYAN := Color(0.25, 0.85, 0.88)
+const UI_CREAM := Color(0.96, 0.94, 0.88)
+const UI_MUTED := Color(0.72, 0.80, 0.86)
+const UI_GOLD := Color(0.82, 0.68, 0.42)
+
+func _ui_style(bg: Color, radius := 8) -> StyleBoxFlat:
 	var st := StyleBoxFlat.new()
 	st.bg_color = bg
 	st.corner_radius_top_left = radius
 	st.corner_radius_top_right = radius
 	st.corner_radius_bottom_left = radius
 	st.corner_radius_bottom_right = radius
-	st.border_color = Color(0.79, 0.66, 0.42, 0.9)
-	st.border_width_left = 2
-	st.border_width_right = 2
-	st.border_width_top = 2
-	st.border_width_bottom = 2
-	st.content_margin_left = 28
-	st.content_margin_right = 28
-	st.content_margin_top = 24
-	st.content_margin_bottom = 24
+	st.border_color = Color(0.55, 0.75, 0.85, 0.28)
+	st.border_width_left = 1
+	st.border_width_right = 1
+	st.border_width_top = 1
+	st.border_width_bottom = 1
+	st.content_margin_left = 20
+	st.content_margin_right = 20
+	st.content_margin_top = 16
+	st.content_margin_bottom = 16
+	st.shadow_color = Color(0, 0, 0, 0.35)
+	st.shadow_size = 6
+	st.shadow_offset = Vector2(0, 2)
 	return st
 
 func _ui_overlay(layer: CanvasLayer) -> Control:
@@ -2465,7 +2482,7 @@ func _ui_overlay(layer: CanvasLayer) -> Control:
 	root.visible = false
 	layer.add_child(root)
 	var dim := ColorRect.new()
-	dim.color = Color(0.01, 0.02, 0.05, 0.55)
+	dim.color = Color(0.01, 0.04, 0.08, 0.42)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(dim)
 	return root
@@ -2475,14 +2492,14 @@ func _ui_panel(root: Control, size: Vector2) -> VBoxContainer:
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.position = -size / 2.0
 	panel.custom_minimum_size = size
-	panel.add_theme_stylebox_override("panel", _ui_style(Color(0.05, 0.04, 0.10, 0.94)))
+	panel.add_theme_stylebox_override("panel", _ui_style(UI_INK, 10))
 	root.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
 	panel.add_child(vb)
 	return vb
 
-func _ui_label(parent: Control, text: String, size: int, col := Color(0.96, 0.92, 0.84)) -> Label:
+func _ui_label(parent: Control, text: String, size: int, col := UI_CREAM) -> Label:
 	var lab := Label.new()
 	lab.text = text
 	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2497,11 +2514,11 @@ func _ui_button(parent: Control, text: String, action: Callable, size := 24) -> 
 	btn.text = text
 	btn.custom_minimum_size = Vector2(0, 54)
 	btn.add_theme_font_size_override("font_size", size)
-	btn.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
+	btn.add_theme_color_override("font_color", UI_CREAM)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.30, 0.14, 0.55, 0.95), 10))
-	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.44, 0.22, 0.78, 0.98), 10))
-	btn.add_theme_stylebox_override("pressed", _ui_style(Color(0.20, 0.09, 0.38, 0.98), 10))
+	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.08, 0.35, 0.45, 0.96), 6))
+	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.12, 0.48, 0.58, 0.98), 6))
+	btn.add_theme_stylebox_override("pressed", _ui_style(Color(0.05, 0.26, 0.34, 0.98), 6))
 	btn.pressed.connect(action)
 	parent.add_child(btn)
 	return btn
@@ -2538,23 +2555,23 @@ func _sidebar_layout(root: Control, title: String) -> Array:
 	layout.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(layout)
 	var sidebar := PanelContainer.new()
-	sidebar.custom_minimum_size = Vector2(400, 0)
+	sidebar.custom_minimum_size = Vector2(340, 0)
 	sidebar.add_theme_stylebox_override("panel",
-		_ui_style(Color(0.10, 0.10, 0.15, 0.88), 0))
+		_ui_style(Color(0.03, 0.07, 0.11, 0.90), 0))
 	layout.add_child(sidebar)
 	var nav := VBoxContainer.new()
-	nav.add_theme_constant_override("separation", 12)
+	nav.add_theme_constant_override("separation", 8)
 	sidebar.add_child(nav)
 	var title_lab := Label.new()
 	title_lab.text = title
-	title_lab.add_theme_font_size_override("font_size", 32)
-	title_lab.add_theme_color_override("font_color", Color(0, 0.8, 0.8, 1))
+	title_lab.add_theme_font_size_override("font_size", 38)
+	title_lab.add_theme_color_override("font_color", UI_CYAN)
 	nav.add_child(title_lab)
 	var content := MarginContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("margin_left", 36)
-	content.add_theme_constant_override("margin_right", 36)
-	content.add_theme_constant_override("margin_top", 48)
+	content.add_theme_constant_override("margin_left", 32)
+	content.add_theme_constant_override("margin_right", 32)
+	content.add_theme_constant_override("margin_top", 40)
 	content.add_theme_constant_override("margin_bottom", 48)
 	layout.add_child(content)
 	return [nav, content]
@@ -2566,12 +2583,12 @@ func _nav_button(parent: Control, text: String, action: Callable) -> Button:
 	btn.custom_minimum_size = Vector2(0, 54)
 	btn.add_theme_font_size_override("font_size", 24)
 	btn.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	btn.add_theme_color_override("font_hover_color", Color(0, 0.8, 0.8, 1))
+	btn.add_theme_color_override("font_hover_color", UI_CYAN)
 	btn.add_theme_stylebox_override("normal", _ui_style(Color(0, 0, 0, 0), 0))
 	btn.add_theme_stylebox_override("hover",
-		_ui_style(Color(0, 0.8, 0.8, 0.12), 0))
+		_ui_style(Color(0.25, 0.85, 0.88, 0.14), 6))
 	btn.add_theme_stylebox_override("pressed",
-		_ui_style(Color(0, 0.8, 0.8, 0.20), 0))
+		_ui_style(Color(0.25, 0.85, 0.88, 0.24), 6))
 	btn.pressed.connect(action)
 	parent.add_child(btn)
 	return btn
@@ -2580,7 +2597,7 @@ func _menu_card(parent: Control, title: String, desc: String) -> VBoxContainer:
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel",
-		_ui_style(Color(0.10, 0.10, 0.15, 0.75), 8))
+		_ui_style(UI_CARD, 8))
 	parent.add_child(card)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
@@ -2643,7 +2660,7 @@ func _build_menus() -> void:
 		_play_ui("ui_switch"))
 	join_msg = Label.new()
 	join_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	join_msg.add_theme_color_override("font_color", Color(0, 0.8, 0.8, 0.9))
+	join_msg.add_theme_color_override("font_color", UI_CYAN)
 	join_vb.add_child(join_msg)
 	# Pause, structure d'origine.
 	pause_root = _ui_overlay(layer)
@@ -2679,7 +2696,7 @@ func _build_menus() -> void:
 	gameplay_vb.add_theme_constant_override("separation", 12)
 	opt_content.add_child(gameplay_vb)
 	settings_panels["Gameplay"] = gameplay_vb
-	_ui_label(gameplay_vb, "Paramètres de Jeu", 28, Color(0, 0.8, 0.8, 1))
+	_ui_label(gameplay_vb, "Paramètres de Jeu", 28, UI_CYAN)
 	_ui_label(gameplay_vb, "Champ de vision", 18, Color(0.85, 0.80, 0.70))
 	fov_slider = HSlider.new()
 	fov_slider.min_value = 60.0
@@ -2709,7 +2726,7 @@ func _build_menus() -> void:
 	controls_vb.visible = false
 	opt_content.add_child(controls_vb)
 	settings_panels["Controls"] = controls_vb
-	_ui_label(controls_vb, "Configuration des Contrôles", 28, Color(0, 0.8, 0.8, 1))
+	_ui_label(controls_vb, "Configuration des Contrôles", 28, UI_CYAN)
 	for line in ["Avancer : Z", "Reculer : S", "Gauche : Q", "Droite : D",
 			"Sauter : Espace", "Courir : Maj", "S'accroupir : Ctrl",
 			"Interagir : F", "Roue d'objets : Tab (maintenir)",
@@ -2725,7 +2742,7 @@ func _build_menus() -> void:
 	audio_vb.visible = false
 	opt_content.add_child(audio_vb)
 	settings_panels["Audio"] = audio_vb
-	_ui_label(audio_vb, "Paramètres Audio", 28, Color(0, 0.8, 0.8, 1))
+	_ui_label(audio_vb, "Paramètres Audio", 28, UI_CYAN)
 	_ui_label(audio_vb, "Volume Principal", 18, Color(0.85, 0.80, 0.70))
 	master_slider = HSlider.new()
 	master_slider.min_value = 0.0
@@ -3281,7 +3298,7 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	var spread: float = (0.010 if ship.player else Logic.aim_spread_rad(ship.skill)) * diff_spread
 	var vy_spread: float = (0.8 if ship.player else 1.1) * diff_spread
 	for i in 3:
-		var origin: Vector2 = ship.pos + beam * Logic.BALL_ORIGIN_X + fwd * (-2.6 + i * 2.6)
+		var origin: Vector2 = ship.pos + beam * Logic.BALL_ORIGIN_X + fwd * (-3.5 + i * 3.5)
 		var node := MeshInstance3D.new()
 		var sph := SphereMesh.new()
 		sph.radius = 0.42
@@ -3745,7 +3762,7 @@ func _process(dt: float) -> void:
 		sail_m.set_shader_parameter("fullness", fullness)
 		sail_m.set_shader_parameter("luff", clampf(1.0 - fullness * 1.6, 0.0, 1.0) * clampf(absf(ship.speed) / 8.0 + 0.35, 0.0, 1.0))
 		sail_m.set_shader_parameter("phase_offset", float(ship.id) * 2.39)
-		var bow_pos: Vector2 = ship.pos + fwd2 * 7.0
+		var bow_pos: Vector2 = ship.pos + fwd2 * 9.3
 		var crest := clampf(wave_height(bow_pos, time) * 1.4 + 0.35, 0.0, 1.0)
 		if not player_is_bot:
 			(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest)
@@ -3794,7 +3811,7 @@ func _process(dt: float) -> void:
 				if ship.team == b.team or ship.sinking > 0.0:
 					continue
 				var rel: Vector2 = sp - ship.pos
-				if rel.length() > 9.0:
+				if rel.length() > 11.0:
 					continue
 				var sfwd := Vector2(sin(ship.heading), -cos(ship.heading))
 				var sright := Vector2(-sfwd.y, sfwd.x)

@@ -48,6 +48,8 @@ var cannon_reload := 0.0
 var prompt := ""
 var dead_t := 0.0
 var carrying := false
+var fly_vel := Vector3.ZERO
+var breath := 12.0
 var walk_player: AudioStreamPlayer
 var under_player: AudioStreamPlayer
 var hand_anchor: Node3D
@@ -92,6 +94,7 @@ func setup(main_node: Node3D) -> void:
 		ship["sail_amount"] = 0.0 if ship.player else 1.0
 		ship["anchored"] = bool(ship.player)
 		_add_wheel(ship)
+		_add_ladders(ship)
 	_build_viewmodel()
 	_build_hud()
 	_build_wheel()
@@ -120,8 +123,8 @@ func reset_player() -> void:
 
 func deck_y(z: float) -> float:
 	# Pont 0.55 sous le bastingage, sections de _hull_sections.
-	var secs := [[6.2, 4.55], [5.0, 4.05], [2.5, 3.50], [0.0, 3.35],
-		[-2.5, 3.50], [-5.0, 3.95], [-6.8, 4.55], [-7.8, 5.05]]
+	var secs := [[8.2, 4.75], [6.6, 4.25], [3.3, 3.70], [0.0, 3.55],
+		[-3.3, 3.70], [-6.6, 4.15], [-9.0, 4.75], [-10.3, 5.25]]
 	for i in secs.size() - 1:
 		var a: Array = secs[i]
 		var b: Array = secs[i + 1]
@@ -131,8 +134,8 @@ func deck_y(z: float) -> float:
 	return 3.0
 
 func deck_half_width(z: float) -> float:
-	var secs := [[6.2, 1.95], [5.0, 2.35], [2.5, 2.55], [0.0, 2.60],
-		[-2.5, 2.45], [-5.0, 1.90], [-6.8, 1.00], [-7.8, 0.14]]
+	var secs := [[8.2, 2.77], [6.6, 3.34], [3.3, 3.62], [0.0, 3.69],
+		[-3.3, 3.48], [-6.6, 2.70], [-9.0, 1.42], [-10.3, 0.20]]
 	for i in secs.size() - 1:
 		var a: Array = secs[i]
 		var b: Array = secs[i + 1]
@@ -141,10 +144,64 @@ func deck_half_width(z: float) -> float:
 			return lerpf(a[1], b[1], t) * 0.97
 	return 0.2
 
+func deck_ground(pos: Vector3) -> float:
+	# Toit de cabine accessible, escaliers lateraux en rampe.
+	if pos.z > 4.55 and pos.z < 8.15 and absf(pos.x) < 2.45:
+		return 6.28
+	if pos.z > 3.4 and pos.z <= 4.55 and absf(pos.x) > 2.45:
+		return lerpf(deck_y(pos.z), 6.28, (pos.z - 3.4) / 1.15)
+	return deck_y(pos.z)
+
+func _add_ladders(ship: Dictionary) -> void:
+	# Echelles visibles : grand mat vers la hune, coque des deux bords
+	# pour remonter de l'eau, comme Sea of Thieves.
+	var wood: Material = m.mat(Color(0.42, 0.29, 0.16), 0.85)
+	var root := Node3D.new()
+	(ship.node as Node3D).add_child(root)
+	for side in [-0.32, 0.32]:
+		var rail := MeshInstance3D.new()
+		var rm := BoxMesh.new()
+		rm.size = Vector3(0.09, 8.4, 0.09)
+		rm.material = wood
+		rail.mesh = rm
+		rail.position = Vector3(side, 7.2, 0.85)
+		root.add_child(rail)
+	for i in 18:
+		var rung := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.045
+		cm.bottom_radius = 0.045
+		cm.height = 0.64
+		cm.material = wood
+		rung.mesh = cm
+		rung.rotation.z = PI / 2.0
+		rung.position = Vector3(0, 3.4 + i * 0.44, 0.85)
+		root.add_child(rung)
+	for side in [-1.0, 1.0]:
+		for dz in [-0.35, 0.35]:
+			var rail2 := MeshInstance3D.new()
+			var rm2 := BoxMesh.new()
+			rm2.size = Vector3(0.09, 4.6, 0.09)
+			rm2.material = wood
+			rail2.mesh = rm2
+			rail2.position = Vector3(side * 3.72, 1.8, 4.8 + dz)
+			root.add_child(rail2)
+		for i in 10:
+			var rung2 := MeshInstance3D.new()
+			var cm2 := CylinderMesh.new()
+			cm2.top_radius = 0.04
+			cm2.bottom_radius = 0.04
+			cm2.height = 0.7
+			cm2.material = wood
+			rung2.mesh = cm2
+			rung2.rotation.x = PI / 2.0
+			rung2.position = Vector3(side * 3.72, 0.1 + i * 0.42, 4.8)
+			root.add_child(rung2)
+
 func _add_wheel(ship: Dictionary) -> void:
 	# Barre visible devant le château arrière, tourne avec le gouvernail.
 	var root := Node3D.new()
-	root.position = Vector3(0, deck_y(2.55) + 1.05, 2.55)
+	root.position = Vector3(0, deck_y(3.55) + 1.05, 3.55)
 	var wood: Material = m.mat(Color(0.36, 0.23, 0.12), 0.8)
 	var rim := MeshInstance3D.new()
 	var torus := TorusMesh.new()
@@ -385,9 +442,9 @@ func _build_pickups() -> void:
 	# posées sur chaque pont et dans chaque fort.
 	for ship in m.ships:
 		_add_pickup("res://scripts/world/AmmoBox.gd", ship.node,
-			Vector3(-1.7, deck_y(1.9) + 0.25, 1.9), "ammo")
+			Vector3(-2.4, deck_y(2.5) + 0.25, 2.5), "ammo")
 		_add_pickup("res://scripts/world/Banana.gd", ship.node,
-			Vector3(1.7, deck_y(-3.4) + 0.35, -3.4), "food")
+			Vector3(2.4, deck_y(-4.5) + 0.35, -4.5), "food")
 	for team in 2:
 		var bp: Vector2 = m.bases[team]
 		_add_pickup("res://scripts/world/AmmoBox.gd", self,
@@ -453,8 +510,22 @@ func _build_hud() -> void:
 	if m.hp_bar:
 		m.hp_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		m.hp_bar.position = Vector2(20, 20)
-		m.hp_bar.custom_minimum_size = Vector2(280, 22)
-		m.hp_bar.size = Vector2(280, 22)
+		m.hp_bar.custom_minimum_size = Vector2(260, 14)
+		m.hp_bar.size = Vector2(260, 14)
+		var hp_bg := StyleBoxFlat.new()
+		hp_bg.bg_color = Color(0.03, 0.07, 0.11, 0.72)
+		hp_bg.corner_radius_top_left = 7
+		hp_bg.corner_radius_top_right = 7
+		hp_bg.corner_radius_bottom_left = 7
+		hp_bg.corner_radius_bottom_right = 7
+		m.hp_bar.add_theme_stylebox_override("background", hp_bg)
+		var hp_fill := StyleBoxFlat.new()
+		hp_fill.bg_color = Color(0.35, 0.85, 0.62)
+		hp_fill.corner_radius_top_left = 7
+		hp_fill.corner_radius_top_right = 7
+		hp_fill.corner_radius_bottom_left = 7
+		hp_fill.corner_radius_bottom_right = 7
+		m.hp_bar.add_theme_stylebox_override("fill", hp_fill)
 	ammo_label = Label.new()
 	ammo_label.add_theme_font_size_override("font_size", 24)
 	ammo_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
@@ -485,10 +556,27 @@ func _build_hud() -> void:
 	layer.add_child(crosshair)
 	prompt_label = Label.new()
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	prompt_label.add_theme_font_size_override("font_size", 18)
+	prompt_label.add_theme_font_size_override("font_size", 17)
+	prompt_label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.88))
+	var pill := StyleBoxFlat.new()
+	pill.bg_color = Color(0.03, 0.07, 0.11, 0.78)
+	pill.corner_radius_top_left = 16
+	pill.corner_radius_top_right = 16
+	pill.corner_radius_bottom_left = 16
+	pill.corner_radius_bottom_right = 16
+	pill.border_color = Color(0.55, 0.75, 0.85, 0.35)
+	pill.border_width_left = 1
+	pill.border_width_right = 1
+	pill.border_width_top = 1
+	pill.border_width_bottom = 1
+	pill.content_margin_left = 18
+	pill.content_margin_right = 18
+	pill.content_margin_top = 7
+	pill.content_margin_bottom = 7
+	prompt_label.add_theme_stylebox_override("normal", pill)
 	prompt_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	prompt_label.position = Vector2(-320, -100)
-	prompt_label.custom_minimum_size = Vector2(640, 30)
+	prompt_label.position = Vector2(-280, -104)
+	prompt_label.custom_minimum_size = Vector2(560, 34)
 	layer.add_child(prompt_label)
 	weapon_label = Label.new()
 	weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -553,8 +641,8 @@ func _build_crew() -> void:
 			var node := _humanoid(ship.team)
 			add_child(node)
 			crew.append({"team": ship.team, "ship": ship.id, "fort": -1,
-				"node": node, "local": Vector3(1.2 if i == 0 else -1.2,
-				3.0, -1.5 + i * 3.0), "world": Vector3.ZERO,
+				"node": node, "local": Vector3(1.7 if i == 0 else -1.7,
+				3.2, -2.2 + i * 4.4), "world": Vector3.ZERO,
 				"hp": 60.0, "shoot_t": rng.randf_range(1.0, 3.0),
 				"patrol_t": rng.randf() * 4.0, "target": Vector3.ZERO,
 				"respawn": 0.0})
@@ -603,8 +691,8 @@ func _update_crew(dt: float) -> void:
 		if c.patrol_t <= 0.0:
 			c.patrol_t = rng.randf_range(3.0, 6.0)
 			if c.ship >= 0:
-				c.target = Vector3(rng.randf_range(-1.4, 1.4), 0,
-					rng.randf_range(-4.5, 2.2))
+				c.target = Vector3(rng.randf_range(-2.2, 2.2), 0,
+					rng.randf_range(-6.2, 3.0))
 			else:
 				var bp: Vector2 = m.bases[c.fort]
 				c.target = Vector3(bp.x + rng.randf_range(-7, 7), 0,
@@ -679,7 +767,44 @@ func ground_height(p: Vector2) -> float:
 	return best
 
 func player_world_pos() -> Vector3:
-	if mode == "deck":
+	if mode == "climb":
+		var climb_v := 0.0
+		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W):
+			climb_v += 1.0
+		if Input.is_key_pressed(KEY_S):
+			climb_v -= 1.0
+		if m.touch_mode:
+			climb_v += -m.joy_value.y
+		local_pos.y = clampf(local_pos.y + climb_v * 3.2 * dt,
+			deck_y(0.85), 11.45)
+		local_pos.x = 0.0
+		local_pos.z = 0.85
+		if jump:
+			mode = "deck"
+			vel_y = 4.5
+			local_pos.x = 1.1
+		return climb_v != 0.0
+	if mode == "fly":
+		fly_vel.y -= GRAVITY * 0.72 * dt
+		world_pos += fly_vel * dt
+		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
+		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
+		if world_pos.y <= wy + 0.2 and gy < wy:
+			mode = "swim"
+			world_pos.y = wy - 0.4
+			m._play("splash", world_pos, -6.0)
+			m._burst(world_pos + Vector3(0, 0.6, 0), Color(0.82, 0.94, 0.98), 26, 9.0)
+			m._show_msg("Plouf. Approche une échelle de coque, F pour monter.")
+		elif world_pos.y <= gy:
+			world_pos.y = gy
+			if fly_vel.y < -16.0:
+				damage_player((-fly_vel.y - 16.0) * 1.6)
+			mode = "world"
+			vel_y = 0.0
+		else:
+			_try_board()
+		return true
+	if mode == "deck" or mode == "climb":
 		var ship: Dictionary = m.ships[deck_ship]
 		return (ship.node as Node3D).to_global(local_pos)
 	return world_pos
@@ -741,6 +866,10 @@ func handle_input(event: InputEvent) -> bool:
 				return true
 			KEY_3:
 				equip("saber")
+				return true
+			KEY_G:
+				if station == "cannon":
+					launch_from_cannon()
 				return true
 			KEY_R:
 				start_reload()
@@ -934,7 +1063,7 @@ func fire_cannon() -> void:
 	ship.reload[cannon_side] = 3.2
 	ship.recoil_t[cannon_side] = 0.0
 	m.stat_shots += 1
-	var origin_local := Vector3(cannon_side * 2.9, 3.45, cannon_gz)
+	var origin_local := Vector3(cannon_side * 3.9, 3.65, cannon_gz)
 	var origin: Vector3 = (ship.node as Node3D).to_global(origin_local)
 	var dir := look_dir()
 	# Le boulet part dans la direction visée, vitesse du navire incluse.
@@ -957,6 +1086,22 @@ func fire_cannon() -> void:
 	m.add_cam_shake(0.5)
 	pitch = clampf(pitch + 0.05, -1.35, 1.35)
 
+func launch_from_cannon() -> void:
+	# Canon humain, signature Sea of Thieves : on entre, on vise, on
+	# vole. Atterrissage eau sans degats, pont ou sol avec degats de
+	# chute selon la vitesse verticale.
+	var ship: Dictionary = m.ships[station_ship]
+	world_pos = (ship.node as Node3D).to_global(
+		Vector3(cannon_side * 3.9, 3.9, cannon_gz))
+	fly_vel = look_dir() * 40.0 + Vector3(0, 7.0, 0) \
+		+ Vector3(ship.vel.x, 0, ship.vel.y) * 0.5
+	station = ""
+	mode = "fly"
+	m._play("cannon", world_pos, -2.0)
+	m._burst(world_pos, Color(1, 0.72, 0.35), 18, 7.0)
+	m.add_cam_shake(0.8)
+	m._show_msg("Canon humain !")
+
 # --- Stations ----------------------------------------------------------
 
 func nearest_station() -> Array:
@@ -965,23 +1110,29 @@ func nearest_station() -> Array:
 		return []
 	var ship: Dictionary = m.ships[deck_ship]
 	var p := local_pos
-	if p.distance_to(Vector3(0, p.y, 2.55)) < 1.7:
+	if p.distance_to(Vector3(0, p.y, 3.55)) < 1.9:
 		return ["helm", deck_ship, 0.0, 0.0, "F > prendre la barre"]
-	if p.distance_to(Vector3(1.15, p.y, 0.1)) < 1.7:
+	if p.distance_to(Vector3(1.7, p.y, 0.15)) < 1.9:
 		return ["sail", deck_ship, 0.0, 0.0,
 			"F > régler les voiles (%d %%)" % int(ship.sail_amount * 100)]
-	if p.distance_to(Vector3(0, p.y, -5.6)) < 1.9:
+	if p.distance_to(Vector3(0, p.y, -7.4)) < 2.1:
 		return ["anchor", deck_ship, 0.0, 0.0,
 			"F > relever l'ancre" if ship.anchored else "F > jeter l'ancre"]
+	if p.distance_to(Vector3(0, p.y, 0.85)) < 1.5:
+		return ["climb", deck_ship, 0.0, 0.0, "F > grimper au grand mât"]
 	for side in [-1.0, 1.0]:
-		for gz in [-2.6, 0.0, 2.6]:
-			if p.distance_to(Vector3(side * 1.55, p.y, gz)) < 1.45:
+		for gz in [-3.5, 0.0, 3.5]:
+			if p.distance_to(Vector3(side * 2.25, p.y, gz)) < 1.6:
 				return ["cannon", deck_ship, side, gz, "F > servir ce canon"]
-	if p.distance_to(Vector3(-1.5, p.y, 1.9)) < 1.6 and ship.hp < 100.0:
+	if p.distance_to(Vector3(-2.2, p.y, 2.6)) < 1.8 and ship.hp < 100.0:
 		return ["repair", deck_ship, 0.0, 0.0, "F > réparer la coque"]
 	return []
 
 func interact() -> void:
+	if mode == "climb":
+		mode = "deck"
+		local_pos = Vector3(0.9, deck_y(0.85), 0.85)
+		return
 	if station != "":
 		station = ""
 		return
@@ -1005,15 +1156,23 @@ func interact() -> void:
 			ship.sail_hp = minf(100.0, ship.sail_hp + 12.0)
 			m._show_msg("Coque réparée : %d %%" % int(ship.hp))
 			m._play("hit", eye_pos(), -10.0)
+		"climb":
+			mode = "climb"
+			local_pos = Vector3(0, deck_y(0.85), 0.85)
+			m._show_msg("Échelle du grand mât : Z monter, S descendre, F lâcher.")
 		_:
 			station = String(st[0])
 			station_ship = int(st[1])
 			cannon_side = float(st[2])
 			cannon_gz = float(st[3])
-			if station == "helm":
-				local_pos = Vector3(0, deck_y(3.15), 3.15)
+			if mode == "climb":
+		prompt = "Mât : Z monter · S descendre · F lâcher · Espace sauter"
+	elif mode == "fly":
+		prompt = "Canon humain !"
+	elif station == "helm":
+				local_pos = Vector3(0, deck_y(4.25), 4.25)
 			if station == "cannon":
-				local_pos = Vector3(cannon_side * 1.15, deck_y(cannon_gz), cannon_gz)
+				local_pos = Vector3(cannon_side * 1.85, deck_y(cannon_gz), cannon_gz)
 
 # --- Contrôle du navire joueur (appelé par main) -----------------------
 
@@ -1151,28 +1310,67 @@ func _move_player(dt: float) -> bool:
 		wish = wish.normalized()
 	var jump := Input.is_key_pressed(KEY_SPACE) or touch_jump
 	touch_jump = false
+	if mode == "climb":
+		var climb_v := 0.0
+		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W):
+			climb_v += 1.0
+		if Input.is_key_pressed(KEY_S):
+			climb_v -= 1.0
+		if m.touch_mode:
+			climb_v += -m.joy_value.y
+		local_pos.y = clampf(local_pos.y + climb_v * 3.2 * dt,
+			deck_y(0.85), 11.45)
+		local_pos.x = 0.0
+		local_pos.z = 0.85
+		if jump:
+			mode = "deck"
+			vel_y = 4.5
+			local_pos.x = 1.1
+		return climb_v != 0.0
+	if mode == "fly":
+		fly_vel.y -= GRAVITY * 0.72 * dt
+		world_pos += fly_vel * dt
+		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
+		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
+		if world_pos.y <= wy + 0.2 and gy < wy:
+			mode = "swim"
+			world_pos.y = wy - 0.4
+			m._play("splash", world_pos, -6.0)
+			m._burst(world_pos + Vector3(0, 0.6, 0), Color(0.82, 0.94, 0.98), 26, 9.0)
+			m._show_msg("Plouf. Approche une échelle de coque, F pour monter.")
+		elif world_pos.y <= gy:
+			world_pos.y = gy
+			if fly_vel.y < -16.0:
+				damage_player((-fly_vel.y - 16.0) * 1.6)
+			mode = "world"
+			vel_y = 0.0
+		else:
+			_try_board()
+		return true
 	if mode == "deck":
 		var ship: Dictionary = m.ships[deck_ship]
 		# Direction monde > locale du navire (lacet seul).
 		var basis_y := Basis(Vector3.UP, ship.heading)
 		var local_wish := basis_y * wish
 		local_pos += local_wish * speed * dt
-		var ground := deck_y(local_pos.z)
+		var ground := deck_ground(local_pos)
 		if jump and local_pos.y <= ground + 0.05:
 			vel_y = JUMP_VELOCITY
 		vel_y -= GRAVITY * dt
 		local_pos.y += vel_y * dt
 		var hw := deck_half_width(local_pos.z) - 0.32
-		var over_edge := absf(local_pos.x) > hw or local_pos.z < -7.0 \
-			or local_pos.z > 6.0
+		var over_edge := absf(local_pos.x) > hw or local_pos.z < -9.4 \
+			or local_pos.z > 8.0
 		if local_pos.y <= ground and not over_edge:
 			local_pos.y = ground
 			vel_y = 0.0
-			# Château arrière : on ne traverse pas la cabine.
-			if local_pos.z > 3.35 and absf(local_pos.x) < 1.85:
-				local_pos.z = 3.35
+			# Cabine : passages lateraux libres, toit accessible par
+			# les escaliers lateraux (voir deck_ground).
+			if local_pos.z > 4.55 and local_pos.z < 8.15 \
+					and absf(local_pos.x) < 2.45 and local_pos.y < 5.6:
+				local_pos.z = 4.55
 			local_pos.x = clampf(local_pos.x, -hw, hw)
-			local_pos.z = clampf(local_pos.z, -6.9, 5.9)
+			local_pos.z = clampf(local_pos.z, -9.3, 7.9)
 		elif over_edge and local_pos.y < ground - 0.4:
 			# Par-dessus bord : on passe en espace monde.
 			world_pos = player_world_pos()
@@ -1185,10 +1383,23 @@ func _move_player(dt: float) -> bool:
 	if mode == "swim":
 		world_pos += wish * speed * dt
 		world_pos = m.resolve_colliders(world_pos, 0.5)
+		# Nage complete : surface, plongee Ctrl, remontee Espace,
+		# souffle limite sous l'eau, camera qui suit la houle.
+		var dive := Input.is_key_pressed(KEY_CTRL)
 		var target_y := water_y - 0.55
 		if jump:
-			target_y = water_y + 0.4
-		world_pos.y = lerpf(world_pos.y, target_y, dt * 3.0)
+			target_y = water_y + 0.35
+		elif dive:
+			target_y = water_y - 3.2
+		world_pos.y = lerpf(world_pos.y, target_y, dt * 2.6)
+		if eye_pos().y < water_y - 0.15:
+			breath -= dt
+			if breath <= 0.0:
+				breath = 1.5
+				damage_player(4.0)
+				m._show_msg("Tu manques d'air, remonte !")
+		else:
+			breath = minf(12.0, breath + dt * 6.0)
 		if ground_w > water_y - 0.4 and world_pos.y < ground_w + 0.6:
 			mode = "world"
 			world_pos.y = ground_w
@@ -1219,14 +1430,14 @@ func _try_board() -> void:
 			continue
 		var local: Vector3 = (ship.node as Node3D).to_local(world_pos)
 		if absf(local.x) < deck_half_width(local.z) + 0.6 \
-				and local.z > -7.2 and local.z < 6.2 \
+				and local.z > -9.6 and local.z < 8.2 \
 				and local.y > deck_y(local.z) - 2.6 \
 				and local.y < deck_y(local.z) + 1.2:
 			if Input.is_key_pressed(KEY_F) or mode == "swim":
 				mode = "deck"
 				deck_ship = ship.id
-				local_pos = Vector3(clampf(local.x, -1.8, 1.8),
-					deck_y(local.z), clampf(local.z, -6.5, 3.2))
+				local_pos = Vector3(clampf(local.x, -2.6, 2.6),
+					deck_y(local.z), clampf(local.z, -8.8, 4.2))
 				vel_y = 0.0
 				m._show_msg("À bord !" if ship.team == 0 else "Abordage !")
 				return
@@ -1285,7 +1496,44 @@ func _update_camera(dt: float) -> void:
 	eye.y += sin(bob_t) * 0.04
 	m.cam.position = eye
 	m.cam.rotation = Vector3(pitch, yaw, 0)
-	if mode == "deck":
+	if mode == "climb":
+		var climb_v := 0.0
+		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W):
+			climb_v += 1.0
+		if Input.is_key_pressed(KEY_S):
+			climb_v -= 1.0
+		if m.touch_mode:
+			climb_v += -m.joy_value.y
+		local_pos.y = clampf(local_pos.y + climb_v * 3.2 * dt,
+			deck_y(0.85), 11.45)
+		local_pos.x = 0.0
+		local_pos.z = 0.85
+		if jump:
+			mode = "deck"
+			vel_y = 4.5
+			local_pos.x = 1.1
+		return climb_v != 0.0
+	if mode == "fly":
+		fly_vel.y -= GRAVITY * 0.72 * dt
+		world_pos += fly_vel * dt
+		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
+		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
+		if world_pos.y <= wy + 0.2 and gy < wy:
+			mode = "swim"
+			world_pos.y = wy - 0.4
+			m._play("splash", world_pos, -6.0)
+			m._burst(world_pos + Vector3(0, 0.6, 0), Color(0.82, 0.94, 0.98), 26, 9.0)
+			m._show_msg("Plouf. Approche une échelle de coque, F pour monter.")
+		elif world_pos.y <= gy:
+			world_pos.y = gy
+			if fly_vel.y < -16.0:
+				damage_player((-fly_vel.y - 16.0) * 1.6)
+			mode = "world"
+			vel_y = 0.0
+		else:
+			_try_board()
+		return true
+	if mode == "deck" or mode == "climb":
 		var ship: Dictionary = m.ships[deck_ship]
 		m.cam.rotation.z = -float(ship.heel) * 0.55
 	# FOV d'origine : base réglable 75, sprint +10, longue-vue 20,
@@ -1351,12 +1599,16 @@ func _update_hud() -> void:
 		return
 	var st := nearest_station()
 	prompt = ""
-	if station == "helm":
+	if mode == "climb":
+		prompt = "Mât : Z monter · S descendre · F lâcher · Espace sauter"
+	elif mode == "fly":
+		prompt = "Canon humain !"
+	elif station == "helm":
 		prompt = "Barre : Q/D gouverner · Z/S voiles · F lâcher"
 	elif station == "sail":
 		prompt = "Voiles : Z hisser · S carguer · F lâcher"
 	elif station == "cannon":
-		prompt = "Canon : viser à la souris · clic tirer · F lâcher" \
+		prompt = "Canon : viser · clic tirer · G se propulser · F lâcher" \
 			if cannon_reload <= 0.0 else "Canon en rechargement..."
 	elif not st.is_empty():
 		prompt = String(st[4])
@@ -1366,7 +1618,7 @@ func _update_hud() -> void:
 			prompt = "[F] " + ("PICK UP BANANA" if pk.kind == "food"
 				else "REPLENISH AMMO")
 		elif mode == "swim":
-			prompt = "Nage : Espace remonter · approche une coque pour monter à bord"
+			prompt = "Nage : Espace surface · Ctrl plonger · échelle de coque puis F monter"
 	prompt_label.text = prompt
 	# Munitions d'origine : "1 / ∞" sous la barre de santé.
 	if equipped in weapon_slots:
@@ -1412,15 +1664,15 @@ func _setup_physics_and_nav() -> void:
 		var body := StaticBody3D.new()
 		var shape := CollisionShape3D.new()
 		var box_shape := BoxShape3D.new()
-		box_shape.size = Vector3(4.6, 0.4, 13.5)
+		box_shape.size = Vector3(6.6, 0.4, 17.5)
 		shape.shape = box_shape
-		shape.position = Vector3(0, 2.75, -0.2)
+		shape.position = Vector3(0, 2.95, -0.6)
 		body.add_child(shape)
 		(ship.node as Node3D).add_child(body)
 		for i in 2:
 			var barrel := RigidBody3D.new()
 			barrel.mass = 18.0
-			barrel.position = Vector3(-1.55 + i * 0.75, 3.6, -4.4)
+			barrel.position = Vector3(-2.3 + i * 0.8, 3.8, -5.9)
 			var bshape := CollisionShape3D.new()
 			var cyl_shape := CylinderShape3D.new()
 			cyl_shape.radius = 0.34

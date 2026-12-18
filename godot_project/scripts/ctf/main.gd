@@ -1019,11 +1019,11 @@ func _build_bases() -> void:
 		_add_pennants(b, corner_tops[3], keep + Vector3(0, keep_top + 1.6, 0), team)
 		# Mat du drapeau capturable : position historique (base + 10 en x),
 		# drapeau agrandi, tres visible de loin.
-		_add_cyl(b, "stone", Vector3(10, g + 0.9, 0), 1.7, 2.1, 1.8, Color.WHITE, 12)
-		_add_tube(b, "wood", Vector3(10, g + 1.2, 0), Vector3(10, 21.5, 0), 0.20, 0.13, Color.WHITE, 8)
-		_add_sphere(b, "gold", Vector3(10, 21.85, 0), Vector3.ONE * 0.38, Color.WHITE, 9, 6)
-		_add_lantern_post(b, Vector3(10, g + 0.3, 2.6), 3.0)
-		_add_lantern_post(b, Vector3(10, g + 0.3, -2.6), 3.0)
+		_add_cyl(b, "stone", P.call(10.0, 0.0, g + 0.9), 1.7, 2.1, 1.8, Color.WHITE, 12)
+		_add_tube(b, "wood", P.call(10.0, 0.0, g + 1.2), P.call(10.0, 0.0, 21.5), 0.20, 0.13, Color.WHITE, 8)
+		_add_sphere(b, "gold", P.call(10.0, 0.0, 21.85), Vector3.ONE * 0.38, Color.WHITE, 9, 6)
+		_add_lantern_post(b, P.call(10.0, 2.6, g + 0.3), 3.0)
+		_add_lantern_post(b, P.call(10.0, -2.6, g + 0.3), 3.0)
 		# Phare repere de navigation, sur la pointe cote centre.
 		var lh: Vector3 = P.call(19.0, -14.0, 0)
 		var lh_ground := _island_height(cfg, Vector2(lh.x, lh.z))
@@ -1078,6 +1078,13 @@ func _build_bases() -> void:
 			var lp: Vector3 = P.call(cc[0], cc[1], 0)
 			colliders.append({"pos": bp + Vector2(lp.x, lp.z),
 				"r": float(cc[2]), "top": wy + 12.0, "kind": "fort"})
+		for cc2 in [[10.0, 0.0, 1.85], [7.6, 3.4, 0.75], [8.5, 4.4, 0.75],
+				[7.8, 5.2, 0.75], [1.2, -3.2, 0.75], [-3.4, -8.0, 0.75],
+				[8.8, -0.6, 0.75], [6.4, 4.2, 0.85], [0.2, 3.4, 0.85],
+				[-4.6, 2.8, 0.85]]:
+			var lp2: Vector3 = P.call(cc2[0], cc2[1], 0)
+			colliders.append({"pos": bp + Vector2(lp2.x, lp2.z),
+				"r": float(cc2[2]), "top": wy + 2.2, "kind": "fort"})
 		for seg in [[-10.5, -9.5, 10.5, -9.5], [-10.5, 9.5, 10.5, 9.5],
 				[-10.5, -9.5, -10.5, 9.5], [10.5, -9.5, 10.5, -7.6],
 				[10.5, -3.4, 10.5, 9.5]]:
@@ -1089,7 +1096,7 @@ func _build_bases() -> void:
 		_bld_finish(b, root, mats)
 		# Drapeau capturable agrandi et bannieres sur les tours cote centre.
 		var flag := _make_flag(TEAM_COLORS[team], 7.2)
-		flag.position = Vector3(bp.x + 10, 16.2, bp.y)
+		flag.position = Vector3(bp.x + dir_c * 10.0, 16.2, bp.y)
 		add_child(flag)
 		flag_nodes.append(flag)
 		for cv in [-9.5, 9.5]:
@@ -3044,6 +3051,7 @@ func _restart() -> void:
 		ship.anchored = bool(ship.player)
 	if fps:
 		fps.reset_player()
+		fps.reset_crew()
 	if not touch_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	for b in balls:
@@ -3287,7 +3295,7 @@ func _ball_trail() -> GPUParticles3D:
 func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	if ship.reload[side] > 0.0 or ship.sinking > 0.0:
 		return
-	ship.reload[side] = Logic.RELOAD_TIME * (1.0 if ship.player else 1.35)
+	ship.reload[side] = Logic.RELOAD_TIME * (1.0 if ship.player else Logic.BOT_RELOAD_FACTOR)
 	if ship.player:
 		stat_shots += 1
 	ship.recoil_t[side] = 0.0
@@ -3410,7 +3418,9 @@ func _refresh_roles() -> void:
 	var info: Array = []
 	for s in ships:
 		info.append({"id": s.id, "team": s.team, "pos": s.pos, "hp": s.hp,
-			"sail_hp": s.sail_hp, "repairing": s.repairing, "sinking": s.sinking})
+			"sail_hp": s.sail_hp, "repairing": s.repairing,
+			"sinking": s.sinking,
+			"human": bool(s.player) and not player_is_bot})
 	var roles: Dictionary = Logic.assign_roles(info, logic.flags, bases,
 		float(difficulty_params().flee_hp), float(difficulty_params().aggression))
 	for s in ships:
@@ -3454,7 +3464,7 @@ func _bot_target(ship: Dictionary) -> Vector2:
 			if enemy_flag.carrier != -1:
 				var carrier: Dictionary = ships[enemy_flag.carrier]
 				# Menace proche du porteur : s'interposer.
-				var threat := _nearest_enemy(carrier, 78.0)
+				var threat := _nearest_enemy(carrier, 66.0)
 				if not threat.is_empty():
 					return threat.pos
 				# Sinon station derriere-laterale du porteur.
@@ -3462,9 +3472,9 @@ func _bot_target(ship: Dictionary) -> Vector2:
 			return bases[team] + Vector2(dir_home * 55.0, slot * 30.0)
 		"defenseur":
 			# Ennemi proche du fort ou du drapeau : le charger.
-			var threat := _nearest_enemy(ship, 112.0)
+			var threat := _nearest_enemy(ship, 104.0)
 			if not threat.is_empty() \
-					and threat.pos.distance_to(bases[team]) < 118.0:
+					and threat.pos.distance_to(bases[team]) < 102.0:
 				return threat.pos
 			return bases[team] + Vector2(dir_home * 58.0,
 				sin(time * 0.22 + float(ship.id) * 2.1) * 52.0)
@@ -3634,10 +3644,10 @@ func _process(dt: float) -> void:
 			if ship.role_timer <= 0.0:
 				ship.role_timer = float(difficulty_params().decision)
 				_refresh_roles()
-			var bot_speed: float = 22.0 * ship.skill * float(difficulty_params().speed) \
+			var bot_speed: float = 22.5 * ship.skill * float(difficulty_params().speed) \
 				* Logic.sail_speed_factor(ship.sail_hp)
 			if String(ship.role) == "porteur":
-				bot_speed *= 1.14
+				bot_speed *= 1.10
 			_steer(ship, _bot_target(ship), dt, bot_speed)
 			# Tir : cible prioritaire au travers, a portee, sans ile
 			# entre les deux. Porteur ennemi d'abord, puis coque basse,
@@ -3667,7 +3677,7 @@ func _process(dt: float) -> void:
 					best_score = score
 					best = other
 					best_side = signf(side_dot)
-			if not best.is_empty() and rng.randf() < dt * 1.6 * ship.skill \
+			if not best.is_empty() and rng.randf() < dt * 1.25 * ship.skill \
 					* float(difficulty_params().reaction) \
 					* float(difficulty_params().aggression):
 				var rel2: Vector2 = best.pos - ship.pos
@@ -3702,7 +3712,7 @@ func _process(dt: float) -> void:
 						_play_ui("ui_switch")
 				elif ev == "return":
 					_show_msg("Drapeau %s rendu à sa base." % TEAM_NAMES[home].to_lower())
-		if not (ship.player and fps) and ship.pos.distance_to(bases[ship.team]) < 46.0 and logic.try_score(ship.id, ship.team):
+		if not (ship.player and fps) and ship.pos.distance_to(bases[ship.team]) < Logic.SCORE_RADIUS and logic.try_score(ship.id, ship.team):
 			_show_msg("Capture pour les %s ! %d : %d" % [TEAM_NAMES[ship.team].to_lower(), logic.score[0], logic.score[1]])
 			_play("bell", Vector3(ship.pos.x, 8, ship.pos.y), -2.0)
 			_burst(Vector3(bases[ship.team].x, 14, bases[ship.team].y), TEAM_COLORS[ship.team], 60, 13.0)
@@ -3844,7 +3854,8 @@ func _process(dt: float) -> void:
 				node.position = Vector3(c.pos.x, 15.6, c.pos.y)
 				f.pos = c.pos
 		else:
-			node.position = Vector3(f.pos.x + (10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
+			var flag_dir := 1.0 if home == 0 else -1.0
+			node.position = Vector3(f.pos.x + (flag_dir * 10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
 	if fps and not player_is_bot:
 		fps.update(dt)
 	if player_is_bot:

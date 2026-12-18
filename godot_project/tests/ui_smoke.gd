@@ -165,6 +165,39 @@ func _run() -> void:
 	scene.fps.breath = 12.0
 	scene.fps._move_player(0.1)
 	check(scene.fps.mode == "swim", "nage active en pleine mer")
+	# Equipages, navmesh de fort et drapeau symetrique.
+	check(scene.fps.crew.size() == 18, "18 bots a pied, pont et forts")
+	check(scene.fps.nav_polygon_count >= 150,
+		"navmesh Recast de fort en cellules avec trous")
+	for team in 2:
+		var gate_from: Vector3 = scene.fps.fort_local_to_world(
+			team, Vector2(7.4, 0))
+		var gate_to: Vector3 = scene.fps.fort_local_to_world(
+			team, Vector2(12.5, -5.5))
+		var gate_path: PackedVector3Array = scene.fps.nav_path(
+			gate_from, gate_to)
+		check(gate_path.size() > 4
+			and gate_path[gate_path.size() - 1].distance_to(gate_to) < 1.0,
+			"chemin Recast drapeau vers porte, equipe %d" % team)
+		var flag_node := scene.flag_nodes[team] as Node3D
+		var expected_x: float = scene.bases[team].x \
+			+ (10.0 if team == 0 else -10.0)
+		check(absf(flag_node.position.x - expected_x) < 0.1,
+			"mat de drapeau symetrique, equipe %d" % team)
+	var min_clear := 999.0
+	for step in 360:
+		scene.fps._update_crew(1.0 / 30.0)
+		for c in scene.fps.crew:
+			if c.ship >= 0:
+				var here := Vector2(c.local.x, c.local.z)
+				for o in scene.fps.DECK_OBSTACLES:
+					min_clear = minf(min_clear,
+						here.distance_to(o.pos) - float(o.r))
+	check(min_clear >= 0.40,
+		"equipage de pont hors des mats et canons, marge %.2f" % min_clear)
+	scene.fps.reset_crew()
+	check(scene.fps.crew.all(func(c: Dictionary) -> bool:
+		return float(c.hp) == 60.0), "equipage reinitialise au restart")
 	scene.fps.reset_player()
 	scene._go_menu()
 	check(not scene.touch_root.visible, "controles tactiles masques au menu")

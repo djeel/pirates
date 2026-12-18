@@ -48,11 +48,35 @@ corrigé et marchable, CTF à pied, équipages bots, Godot 4.4.1
 et Jolt, navigation Recast native, tactile mobile, qualité
 adaptative, musique originale en streaming sur le web.
 
+Passe bots et performance du 18 décembre 2026 au soir : le joueur
+ne consomme plus un poste de bot dans les rôles de navires, les
+deux matelots de chaque pont prennent des postes de canon,
+réparation, vigie ou patrouille sans traverser mâts, canons ni
+barre, et les trois gardes de chaque fort patrouillent sur un
+navmesh Recast en grille avec trous pour murs, tours, donjon,
+bâtiments, mât du drapeau et cargaison. Le couloir de porte est
+inclus. Acquisition, ligne de vue à travers murs et terrain, et
+précision dépendent de la difficulté. Le mât de drapeau rouge est
+maintenant symétrique du violet, côté centre de la carte, comme le
+reste du fort. Échelles, barres et corps des bots sont fusionnés
+en meshes partagés pour le web.
+
 ## Contrôles
 
-ZQSD marcher, souris regarder, Maj courir, Ctrl s'accroupir,
-Espace sauter, F interagir, 1 pistolet, 2 Eye of Reach, 3 sabre,
-clic attaquer ou utiliser, clic droit viser, R recharger,
-Tab roue d'objets maintenu, B banane, X ranger l'objet,
-Echap pause. À la barre, Q et D gouvernent, Z et S règlent
-les voiles.
+ZQSD ou flèches marcher, souris regarder, Maj courir, Ctrl
+s'accroupir, Espace sauter, F ou E interagir, 1 pistolet,
+2 Eye of Reach, 3 sabre, molette pistolet et Eye of Reach, clic
+attaquer ou utiliser l'objet en main, clic droit viser, R
+recharger, Tab roue d'objets maintenu, B banane, X ranger
+l'objet, Echap ou P pause. À la barre, Q et D gouvernent, Z et S
+règlent les voiles. Au canon, clic tirer et G se propulser en
+canon humain. À l'échelle du mât, Z et S grimper ou descendre,
+F lâcher, Espace sauter. À la nage, Maj nager plus vite, Ctrl
+plonger, Espace remonter à la surface, F près d'une échelle de
+coque monter à bord.
+
+Tactile : joystick marcher et naviguer, ACTION interagir, TIRER
+attaquer ou tirer au canon, SAUT sauter, ARME cycler pistolet,
+Eye of Reach et sabre, glisser regarder, bouton II pause. Pas de
+roue d'objets, visée, accroupissement ni canon humain au tactile
+pour l'instant.

@@ -1,23 +1,31 @@
 # Pirates dans le navigateur, passe web du 2026-12-18
 
 Le jeu tourne dans le navigateur, desktop et mobile, depuis le même
-code Godot 4.3 en GL Compatibility. Export sans threads : aucun
+code Godot 4.4.1 en GL Compatibility, Jolt Physics activé.
+Export sans threads : aucun
 en-tête COOP/COEP requis, hébergement statique simple accepté,
 GitHub Pages compris.
 
 ## Ce qui a changé
 
-- Contrôles tactiles : joystick virtuel à gauche (barre et voiles,
-  pousser vers le bas pour reculer), boutons BÂBORD et TRIBORD,
-  bouton PLEINE VOILE, bouton pause, caméra en glissant sur l'écran,
-  zoom en pinçant. Activés automatiquement sur pointeur grossier
-  (mobile, tablette), ou au premier contact tactile, ou avec
-  `?touch=1` dans l'URL pour tester.
+- Contrôles tactiles première personne : joystick virtuel à gauche
+  pour marcher et naviguer, boutons ACTION, TIRER, SAUT et ARME,
+  bouton pause, regard en glissant sur l'écran. Activés
+  automatiquement sur pointeur grossier (mobile, tablette), ou au
+  premier contact tactile, ou avec `?touch=1` dans l'URL pour
+  tester. Pas de roue d'objets, visée, accroupissement ni canon
+  humain au tactile pour l'instant.
 - Qualité adaptative : qualité basse par défaut sur mobile sauf
-  réglage déjà choisi par le joueur, et résolution dynamique en
-  partie. Si le FPS moyen passe sous 45 pendant 2 secondes, l'échelle
-  de rendu 3D baisse par paliers (1, 0.85, 0.7, 0.55), elle remonte
-  si le jeu tient 58 FPS. Le HUD reste net.
+  réglage déjà choisi par le joueur, échelle 3D de départ à 0,85
+  dans ce cas, et résolution dynamique en partie par fenêtres de
+  1,25 s. Sous 28 FPS l'échelle baisse de deux paliers, sous 45
+  d'un palier, paliers 1, 0,85, 0,70, 0,55 et 0,45 selon le
+  plancher du preset. Elle remonte seulement après deux fenêtres
+  au-dessus de 58 FPS. Le HUD reste net. Les presets pilotent
+  aussi subdivision de l'océan (128, 192, 256), particules
+  (0,45, 0,75, 1), intervalle de reconstruction du sillage,
+  distance de détail de la végétation et des bots, ombres, glow,
+  brouillard et MSAA.
 - Musique en streaming : les 4 pistes originales sont servies en
   fichiers séparés dans `music/`, téléchargées en arrière-plan une
   par une pendant le jeu. Aucune recompression, ce sont les fichiers
@@ -95,4 +103,41 @@ aucun en-tête COOP/COEP requis. Mesures de l'export : index.wasm
 42 Mo, 9,46 Mo gzip ; index.pck 1,5 Mo, 1,39 Mo gzip. Le moteur
 grossit avec Jolt, le téléchargement initial reste sous 11 Mo gzip.
 Contrôles tactiles première personne : joystick marcher, boutons
-ACTION, TIRER, SAUT / ARME, glisser pour regarder.
+ACTION, TIRER, SAUT, ARME, glisser pour regarder.
+
+## Passe bots et performance, 2026-12-18 au soir
+
+Mesures locales hors commit, export web régénéré dans `/tmp` avec
+le preset du repo, jamais dans `docs/` sur cette branche. Le site
+publié ne change donc qu'après intégration et régénération de
+l'export.
+
+| Mesure | Avant | Après |
+| --- | ---: | ---: |
+| index.pck | 1 522 224 o | 1 329 200 o |
+| index.pck gzip | 1 443 056 o | 1 291 891 o |
+| index.wasm gzip | 9 458 627 o | 9 458 627 o |
+| Téléchargement initial estimé gzip | environ 11,0 Mo | environ 10,9 Mo |
+| MeshInstance scène | 712 | 278 |
+| MeshInstance par navire | 74 | 26 |
+| Noeuds scène | 1 082 | 643 |
+| Surfaces | 706 | 272 |
+| Triangles statiques, basse | 528 571 | 334 563 |
+| Triangles statiques, normale | 608 827 | 375 779 |
+| Mémoire statique headless, basse | 135,0 Mo | 123,8 Mo |
+| Mémoire statique headless, normale | 138,3 Mo | 124,8 Mo |
+
+Le pack exclut maintenant musique, tests, anciennes scènes,
+scripts legacy inutilisés, shaders bush et toon, traductions non
+branchées et thème legacy. Les archives restent dans le repo.
+Échelles, barres de navire et corps des 18 bots sont des meshes
+fusionnés partagés. Le sillage réutilise son ArrayMesh et se
+reconstruit selon le preset au lieu de chaque frame. Le ciel se
+met à jour à 10 Hz, les colliders passent par une grille spatiale,
+et les arcs de visée obsolètes de l'ancienne caméra externe ont
+été retirés.
+
+Limite honnête : aucun FPS navigateur ni GPU réel n'a été mesuré
+dans cette passe. Les compteurs statiques et tailles d'export
+sont mesurés, les draw calls headless valent zéro et ne prouvent
+rien. Le gain GPU réel reste à confirmer sur téléphone et desktop.

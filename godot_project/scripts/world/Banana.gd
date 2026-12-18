@@ -23,7 +23,7 @@ func _ready():
 	add_child(collision)
 	
 	set_meta("interact_type", "food")
-	set_meta("interact_text", "PICK UP BANANA")
+	set_meta("interact_text", "Ramasser la banane")
 
 func interact(player: CharacterBody3D):
 	if player.has_method("add_banana"):

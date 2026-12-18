@@ -189,7 +189,7 @@ theme_override_constants/separation = 20
 [node name="SeedInput" type="LineEdit" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel/Margin/VBox"]
 custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
-placeholder_text = "World Seed (Optional)"
+placeholder_text = "Graine du monde (optionnel)"
 
 [node name="Spacer" type="Control" parent="Layout/ContentArea/Content/PlayView/HBox/HostPanel/Margin/VBox"]
 layout_mode = 2
@@ -234,7 +234,7 @@ theme_override_constants/separation = 20
 [node name="AddressInput" type="LineEdit" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel/Margin/VBox"]
 custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
-placeholder_text = "IP Address (e.g. 192.168.1.5)"
+placeholder_text = "Adresse IP (ex. 192.168.1.5)"
 
 [node name="Spacer" type="Control" parent="Layout/ContentArea/Content/PlayView/HBox/JoinPanel/Margin/VBox"]
 layout_mode = 2

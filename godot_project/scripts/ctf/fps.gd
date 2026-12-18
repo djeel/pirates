@@ -10,6 +10,7 @@ extends Node3D
 ## Reach à un coup, roue d'objets Tab, longue-vue, boussole,
 ## lanterne, carte, seau, banane, caisse de munitions.
 
+const DS := preload("res://scripts/ui/design.gd")
 var m: Node3D  # main.gd
 var active := false
 
@@ -486,10 +487,9 @@ func refill_ammo() -> void:
 
 
 func _build_hud() -> void:
-	# HUD d'origine restauré : santé et munitions en haut à gauche,
-	# heure et coordonnées en haut à droite, interaction au centre bas,
-	# crosshair carré 4x4. Score, objectif et minimap de la refonte
-	# restent, réduits, pour le mode CTF.
+	# HUD d'origine : sante et munitions en haut a gauche, heure et
+	# coordonnees en haut a droite, prompt au centre bas, point de visee.
+	# Pastilles encre et ombres du design system : lisible sur ciel clair.
 	if m.flag_label: m.flag_label.visible = false
 	for side in [-1.0, 1.0]:
 		if m.reload_bars.has(side): (m.reload_bars[side] as Control).visible = false
@@ -497,102 +497,66 @@ func _build_hud() -> void:
 	if m.status_label: m.status_label.visible = false
 	if m.wind_label: m.wind_label.visible = false
 	if m.speed_label: m.speed_label.visible = false
-	if m.minimap:
-		m.minimap.modulate.a = 0.82
-		m.minimap.scale = Vector2(0.72, 0.72)
-		m.minimap.position = Vector2(-192, 86)
 	if m.score_label:
 		m.score_label.add_theme_font_size_override("font_size", 22)
 	if m.objective_label:
 		m.objective_label.add_theme_font_size_override("font_size", 16)
-	var layer: CanvasLayer = m.hud_layer
-	# Santé en haut à gauche, comme HUD.tscn d'origine.
+	var layer: Control = m.hud_root
 	if m.hp_bar:
-		m.hp_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		m.hp_bar.position = Vector2(20, 20)
-		m.hp_bar.custom_minimum_size = Vector2(260, 14)
-		m.hp_bar.size = Vector2(260, 14)
-		var hp_bg := StyleBoxFlat.new()
-		hp_bg.bg_color = Color(0.03, 0.07, 0.11, 0.72)
-		hp_bg.corner_radius_top_left = 7
-		hp_bg.corner_radius_top_right = 7
-		hp_bg.corner_radius_bottom_left = 7
-		hp_bg.corner_radius_bottom_right = 7
-		m.hp_bar.add_theme_stylebox_override("background", hp_bg)
-		var hp_fill := StyleBoxFlat.new()
-		hp_fill.bg_color = Color(0.35, 0.85, 0.62)
-		hp_fill.corner_radius_top_left = 7
-		hp_fill.corner_radius_top_right = 7
-		hp_fill.corner_radius_bottom_left = 7
-		hp_fill.corner_radius_bottom_right = 7
-		m.hp_bar.add_theme_stylebox_override("fill", hp_fill)
-	ammo_label = Label.new()
-	ammo_label.add_theme_font_size_override("font_size", 24)
-	ammo_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
-	ammo_label.position = Vector2(20, 48)
-	layer.add_child(ammo_label)
-	time_label = Label.new()
-	time_label.add_theme_font_size_override("font_size", 20)
-	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	time_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	time_label.position = Vector2(-220, 20)
-	time_label.custom_minimum_size = Vector2(200, 26)
-	layer.add_child(time_label)
-	coord_label = Label.new()
-	coord_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
-	coord_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	coord_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	coord_label.position = Vector2(-220, 48)
-	coord_label.custom_minimum_size = Vector2(200, 24)
-	layer.add_child(coord_label)
+		DS.place(m.hp_bar, Control.PRESET_TOP_LEFT,
+			Vector2(20, 20), Vector2(260, 14))
+		DS.progress(m.hp_bar, DS.GREEN)
+	ammo_label = DS.hud_label(layer, "", 24, DS.CREAM)
+	ammo_label.position = Vector2(20, 42)
+	ammo_label.custom_minimum_size = Vector2(96, 38)
+	time_label = DS.hud_label(layer, "", 19, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_RIGHT)
+	DS.place(time_label, Control.PRESET_TOP_RIGHT,
+		Vector2(-140, 20), Vector2(120, 36))
+	coord_label = DS.hud_label(layer, "", 15, DS.MUTED,
+		HORIZONTAL_ALIGNMENT_RIGHT)
+	DS.place(coord_label, Control.PRESET_TOP_RIGHT,
+		Vector2(-140, 62), Vector2(120, 32))
 	var dot := ColorRect.new()
-	dot.color = Color(1, 1, 1, 0.9)
-	dot.set_anchors_preset(Control.PRESET_CENTER)
-	dot.position = Vector2(-2, -2)
-	dot.size = Vector2(4, 4)
+	dot.color = Color(DS.CREAM, 0.95)
+	DS.place(dot, Control.PRESET_CENTER, Vector2(-2, -2), Vector2(4, 4))
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(dot)
 	crosshair = Label.new()
 	crosshair.visible = false
 	layer.add_child(crosshair)
-	prompt_label = Label.new()
-	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	prompt_label.add_theme_font_size_override("font_size", 17)
-	prompt_label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.88))
-	var pill := StyleBoxFlat.new()
-	pill.bg_color = Color(0.03, 0.07, 0.11, 0.78)
-	pill.corner_radius_top_left = 16
-	pill.corner_radius_top_right = 16
-	pill.corner_radius_bottom_left = 16
-	pill.corner_radius_bottom_right = 16
-	pill.border_color = Color(0.55, 0.75, 0.85, 0.35)
-	pill.border_width_left = 1
-	pill.border_width_right = 1
-	pill.border_width_top = 1
-	pill.border_width_bottom = 1
-	pill.content_margin_left = 18
-	pill.content_margin_right = 18
-	pill.content_margin_top = 7
-	pill.content_margin_bottom = 7
-	prompt_label.add_theme_stylebox_override("normal", pill)
-	prompt_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	prompt_label.position = Vector2(-280, -104)
-	prompt_label.custom_minimum_size = Vector2(560, 34)
-	layer.add_child(prompt_label)
-	weapon_label = Label.new()
-	weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	weapon_label.add_theme_font_size_override("font_size", 18)
-	weapon_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
-	weapon_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	weapon_label.position = Vector2(-330, -64)
-	weapon_label.custom_minimum_size = Vector2(300, 28)
-	layer.add_child(weapon_label)
-	ship_label = Label.new()
-	ship_label.add_theme_font_size_override("font_size", 16)
-	ship_label.add_theme_color_override("font_color", Color(0.88, 0.84, 0.74))
-	ship_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	ship_label.position = Vector2(18, -52)
-	layer.add_child(ship_label)
+	prompt_label = DS.hud_label(layer, "", 17, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
+		Vector2(-280, -104), Vector2(560, 40))
+	prompt_label.visible = false
+	weapon_label = DS.hud_label(layer, "", 18, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_RIGHT)
+	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
+		Vector2(-240, -64), Vector2(220, 38))
+	ship_label = DS.hud_label(layer, "", 16, DS.SAND)
+	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -58), Vector2(320, 36))
 
+func _touch_prompt(text: String) -> String:
+	# Meme prompt, gestes tactiles a la place des touches.
+	if not m.touch_mode:
+		return text
+	var out := text
+	out = out.replace("F >", "ACTION >").replace("[F]", "ACTION")
+	out = out.replace("F lâcher", "ACTION lâcher")
+	out = out.replace("F monter", "ACTION monter")
+	out = out.replace("clic tirer", "TIRER")
+	out = out.replace("G se propulser", "ACTION se propulser")
+	out = out.replace("Z monter · S descendre", "Joystick monter / descendre")
+	out = out.replace("Espace sauter", "SAUT sauter")
+	out = out.replace("Espace surface · Ctrl plonger",
+		"SAUT surface · joystick bas plonger")
+	out = out.replace("Q/D gouverner · Z/S voiles",
+		"Joystick gouverner et voiles")
+	out = out.replace("Z hisser · S carguer", "Joystick haut hisser, bas carguer")
+	out = out.replace("viser ·", "glisser pour viser ·")
+	return out
 
 func _setup_audio() -> void:
 	# walk.mp3 et underwater.mp3 d'origine, enfin utilisés.
@@ -1519,6 +1483,9 @@ func _update_camera(dt: float) -> void:
 func _update_hud() -> void:
 	if not prompt_label:
 		return
+	if m.game_state != "playing":
+		prompt_label.visible = false
+		return
 	var st := nearest_station()
 	prompt = ""
 	if mode == "climb":
@@ -1531,32 +1498,46 @@ func _update_hud() -> void:
 		prompt = "Voiles : Z hisser · S carguer · F lâcher"
 	elif station == "cannon":
 		prompt = "Canon : viser · clic tirer · G se propulser · F lâcher" \
-			if cannon_reload <= 0.0 else "Canon en rechargement..."
+			if cannon_reload <= 0.0 else "Canon en rechargement…"
 	elif not st.is_empty():
 		prompt = String(st[4])
 	else:
 		var pk := nearest_pickup()
 		if not pk.is_empty():
-			prompt = "[F] " + ("PICK UP BANANA" if pk.kind == "food"
-				else "REPLENISH AMMO")
+			prompt = "[F] " + ("Ramasser la banane" if pk.kind == "food"
+				else "Refaire les munitions")
 		elif mode == "swim":
 			prompt = "Nage : Espace surface · Ctrl plonger · échelle de coque puis F monter"
+	prompt = _touch_prompt(prompt)
 	prompt_label.text = prompt
-	# Munitions d'origine : "1 / ∞" sous la barre de santé.
+	prompt_label.visible = prompt != ""
+	# Collisions tactile : prompt, arme et navire passent au-dessus
+	# du joystick et des boutons, jamais dessous.
+	var vp := get_viewport().get_visible_rect().size
+	var prompt_w := minf(560.0, maxf(280.0, vp.x - 32.0))
+	prompt_label.custom_minimum_size = Vector2(prompt_w, 40)
+	prompt_label.size = Vector2(prompt_w, 40)
+	var prompt_y := -268.0 if m.touch_mode else -104.0
+	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
+		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 40))
+	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
+		Vector2(-240, -316 if m.touch_mode else -64), Vector2(220, 38))
+	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -272 if m.touch_mode else -58), Vector2(320, 36))
 	if equipped in weapon_slots:
 		ammo_label.text = "%d / ∞" % ammo[equipped]
 		ammo_label.visible = true
 	else:
 		ammo_label.visible = false
-	# Heure du cycle jour et coordonnées, comme HUD.gd d'origine.
 	var t: float = fmod(0.35 + m.time / 480.0, 1.0)
 	time_label.text = "%02d:%02d" % [int(t * 24.0), int(fmod(t * 1440.0, 60.0))]
 	var pp := player_world_pos()
 	coord_label.text = "%d, %d" % [int(pp.x), int(pp.z)]
-	# Barre de santé : visible si blessé ou récemment touché, fondu sinon.
+	# Sante : toujours visible des qu'elle baisse, couleur selon le niveau.
 	if m.hp_bar:
 		m.hp_bar.value = hp
-		var target_a := 1.0 if hp < 99.0 or health_hide_t > 0.0 else 0.0
+		DS.progress(m.hp_bar, DS.health_color(hp))
+		var target_a := 1.0 if hp < 99.0 or health_hide_t > 0.0 else 0.35
 		m.hp_bar.modulate.a = lerpf(m.hp_bar.modulate.a, target_a, 0.08)
 	var names := {"pistol": "Pistolet", "sniper": "Eye of Reach",
 		"saber": "Sabre", "spyglass": "Longue-vue", "compass": "Boussole",
@@ -1564,9 +1545,10 @@ func _update_hud() -> void:
 		"fruit": "Banane x%d" % fruit_count, "": ""}
 	weapon_label.text = String(names.get(equipped, ""))
 	if equipped in weapon_slots and reload_left[equipped] > 0.0:
-		weapon_label.text += " · rechargement..."
+		weapon_label.text += " · rechargement…"
 	if carrying:
 		weapon_label.text += " · drapeau rouge porté"
+	weapon_label.visible = weapon_label.text != ""
 	var ship: Dictionary = m.ships[0]
 	ship_label.text = "Coque %d %% · voiles %d %%%s" % [int(ship.hp),
 		int(float(ship.sail_amount) * 100),

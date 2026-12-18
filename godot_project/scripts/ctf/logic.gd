@@ -77,26 +77,33 @@ static func angle_diff(a: float, b: float) -> float:
 # ---------------------------------------------------------------------------
 
 const DAY_STOPS := [
+	# Palette relevee dans la premiere version (DayNightCycle.gd et
+	# Main.tscn) puis rafraichie : jour franc bleu clair
+	# DAY_TOP Color(0.35, 0.59, 1.0), DAY_BOTTOM Color(0.0, 0.33, 0.97),
+	# DAY_SUN Color(1.0, 0.95, 0.85), DAY_AMBIENT Color(0.6, 0.7, 0.9),
+	# fog Color(0.7, 0.8, 0.9), sunset violet et orange. Desaturation
+	# legere et horizon pale pour un rendu propre, pas de crepuscule
+	# permanent : la phase de depart est le matin, le midi est long.
 	# phase, elevation deg, top, horizon, soleil, energie soleil,
 	# ambient, fog, nuage eclaire, nuage ombre, etoiles, saturation
-	[0.00, 10.0, Color(0.16, 0.30, 0.52), Color(0.99, 0.66, 0.42),
-		Color(1.0, 0.72, 0.46), 0.94, 0.54, Color(0.86, 0.68, 0.55),
-		Color(1.0, 0.82, 0.68), Color(0.40, 0.44, 0.58), 0.0, 1.14],
-	[0.18, 32.0, Color(0.12, 0.36, 0.62), Color(0.70, 0.80, 0.78),
-		Color(1.0, 0.88, 0.70), 1.04, 0.64, Color(0.60, 0.70, 0.72),
-		Color(1.0, 0.96, 0.90), Color(0.50, 0.56, 0.68), 0.0, 1.10],
-	[0.42, 57.0, Color(0.10, 0.38, 0.68), Color(0.52, 0.74, 0.86),
-		Color(1.0, 0.96, 0.86), 1.10, 0.70, Color(0.52, 0.68, 0.78),
-		Color(1.02, 1.0, 0.98), Color(0.56, 0.62, 0.74), 0.0, 1.08],
-	[0.66, 38.0, Color(0.11, 0.34, 0.60), Color(0.82, 0.74, 0.58),
-		Color(1.0, 0.90, 0.72), 1.05, 0.66, Color(0.74, 0.74, 0.68),
-		Color(1.0, 0.94, 0.84), Color(0.48, 0.54, 0.66), 0.0, 1.11],
-	[0.85, 14.0, Color(0.14, 0.28, 0.54), Color(1.0, 0.62, 0.36),
-		Color(1.0, 0.68, 0.40), 0.96, 0.56, Color(0.88, 0.64, 0.50),
-		Color(1.0, 0.78, 0.60), Color(0.38, 0.40, 0.56), 0.08, 1.16],
-	[0.94, 8.0, Color(0.10, 0.20, 0.44), Color(0.78, 0.48, 0.46),
-		Color(0.98, 0.58, 0.42), 0.80, 0.50, Color(0.62, 0.50, 0.52),
-		Color(0.88, 0.66, 0.62), Color(0.30, 0.34, 0.50), 0.85, 1.12],
+	[0.00, 14.0, Color(0.30, 0.52, 0.92), Color(0.98, 0.72, 0.50),
+		Color(1.0, 0.78, 0.55), 1.02, 0.62, Color(0.82, 0.74, 0.66),
+		Color(1.0, 0.86, 0.74), Color(0.44, 0.50, 0.66), 0.0, 1.08],
+	[0.16, 38.0, Color(0.35, 0.59, 1.0), Color(0.72, 0.85, 0.96),
+		Color(1.0, 0.95, 0.85), 1.18, 0.78, Color(0.70, 0.80, 0.90),
+		Color(1.0, 1.0, 1.0), Color(0.55, 0.63, 0.78), 0.0, 1.04],
+	[0.42, 62.0, Color(0.32, 0.58, 1.0), Color(0.62, 0.82, 0.96),
+		Color(1.0, 0.97, 0.88), 1.24, 0.84, Color(0.68, 0.80, 0.90),
+		Color(1.02, 1.0, 0.99), Color(0.58, 0.66, 0.80), 0.0, 1.03],
+	[0.68, 42.0, Color(0.34, 0.57, 0.98), Color(0.78, 0.84, 0.90),
+		Color(1.0, 0.93, 0.78), 1.16, 0.76, Color(0.72, 0.79, 0.87),
+		Color(1.0, 0.97, 0.90), Color(0.53, 0.60, 0.74), 0.0, 1.05],
+	[0.86, 16.0, Color(0.40, 0.34, 0.68), Color(0.96, 0.58, 0.34),
+		Color(1.0, 0.62, 0.34), 1.00, 0.60, Color(0.84, 0.66, 0.56),
+		Color(1.0, 0.76, 0.58), Color(0.40, 0.42, 0.60), 0.05, 1.10],
+	[0.95, 9.0, Color(0.16, 0.26, 0.55), Color(0.72, 0.48, 0.48),
+		Color(0.98, 0.62, 0.44), 0.86, 0.54, Color(0.60, 0.58, 0.66),
+		Color(0.88, 0.68, 0.64), Color(0.32, 0.38, 0.54), 0.55, 1.06],
 ]
 
 static func day_palette(phase: float) -> Dictionary:

@@ -7,9 +7,9 @@ shader_type sky;
 // Les couleurs viennent de la palette du cycle (logic.gd) via main.gd,
 // en coherence avec l'eau de la passe 4 (memes teintes horizon/zenith).
 
-uniform vec3 sky_top : source_color = vec3(0.10, 0.32, 0.55);
-uniform vec3 sky_horizon : source_color = vec3(0.98, 0.72, 0.45);
-uniform vec3 ground_color : source_color = vec3(0.05, 0.18, 0.22);
+uniform vec3 sky_top : source_color = vec3(0.35, 0.59, 1.0);
+uniform vec3 sky_horizon : source_color = vec3(0.72, 0.85, 0.96);
+uniform vec3 ground_color : source_color = vec3(0.10, 0.38, 0.62);
 uniform vec3 sun_dir = vec3(0.55, 0.62, -0.45);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.82, 0.58);
 uniform vec3 moon_dir = vec3(-0.45, 0.55, 0.55);

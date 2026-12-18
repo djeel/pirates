@@ -32,11 +32,11 @@ render_mode depth_draw_never, diffuse_lambert, specular_schlick_ggx;
 // la plus petite vague devient surtout un detail de normale), ou
 // detail_strength a 0 pour couper le bruit de normale. Aucun asset.
 
-uniform vec3 deep_color : source_color = vec3(0.012, 0.13, 0.20);
-uniform vec3 shallow_color : source_color = vec3(0.05, 0.42, 0.45);
+uniform vec3 deep_color : source_color = vec3(0.05, 0.25, 0.45);  # origine TerrainGenerator, poli
+uniform vec3 shallow_color : source_color = vec3(0.22, 0.65, 0.85);  # origine, esprit turquoise clair
 uniform vec3 foam_color : source_color = vec3(0.93, 0.97, 0.96);
-uniform vec3 sky_horizon : source_color = vec3(0.98, 0.72, 0.45);
-uniform vec3 sky_zenith : source_color = vec3(0.16, 0.38, 0.58);
+uniform vec3 sky_horizon : source_color = vec3(0.72, 0.85, 0.96);
+uniform vec3 sky_zenith : source_color = vec3(0.35, 0.59, 1.0);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.80, 0.55);
 uniform vec3 sun_dir = vec3(0.55, 0.62, -0.45);
 uniform float wave_time = 0.0;
@@ -121,13 +121,18 @@ void fragment() {
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - world_pos);
 	float fresnel = pow(1.0 - max(dot(nrm, view_dir), 0.0), 5.0);
 	// Couleur de base : profond, peu profond pres du rivage et sur cretes.
-	float shallow_w = clamp(0.55 - shore_dist * 0.045, 0.0, 0.85)
+	float shallow_w = clamp(0.72 - shore_dist * 0.035, 0.0, 0.92)
 		+ crest * 0.16 + n3 * 0.18;
 	vec3 col = mix(deep_color, shallow_color, clamp(shallow_w, 0.0, 1.0));
 	// Reflet de ciel approxime : horizon chaud vers zenith.
 	vec3 refl_dir = reflect(-view_dir, nrm);
 	vec3 sky_refl = mix(sky_horizon, sky_zenith, clamp(refl_dir.y * 1.6, 0.0, 1.0));
-	col = mix(col, sky_refl, clamp(0.10 + fresnel * 0.72, 0.0, 0.82));
+	col = mix(col, sky_refl, clamp(0.16 + fresnel * 0.66, 0.0, 0.84));
+	// Scintillement stylise, esprit eau claire d'origine polie :
+	// petites facettes qui accrochent le soleil, cassees par le bruit.
+	float sparkle = smoothstep(0.86, 0.99, n1 * 0.55 + n2 * 0.45)
+		* clamp(dot(refl_dir, normalize(sun_dir)), 0.0, 1.0);
+	col += sun_color * sparkle * 0.16;
 	// Ecume de crete, cassee par le bruit pour eviter les plaques blanches.
 	float crest_foam = smoothstep(0.62, 0.98, crest + (n2 - 0.5) * 0.42)
 		* smoothstep(0.35, 0.75, n1 + n2 * 0.5);
@@ -156,7 +161,7 @@ void fragment() {
 	float spec = pow(max(dot(refl_dir, normalize(sun_dir)), 0.0), 260.0);
 	float glint = pow(max(dot(refl_dir, normalize(sun_dir)), 0.0), 36.0) * 0.05;
 	// Transparence de bord de plage : le sable immerge transparait.
-	float alpha = mix(0.52, 0.965, smoothstep(-1.2, 7.5, shore_dist));
+	float alpha = mix(0.42, 0.94, smoothstep(-1.2, 9.0, shore_dist));
 	alpha = max(alpha, foam * 0.96);
 
 	ALBEDO = col;

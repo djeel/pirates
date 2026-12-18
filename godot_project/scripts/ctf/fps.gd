@@ -1184,6 +1184,7 @@ func _move_player(dt: float) -> bool:
 	var water_y: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
 	if mode == "swim":
 		world_pos += wish * speed * dt
+		world_pos = m.resolve_colliders(world_pos, 0.5)
 		var target_y := water_y - 0.55
 		if jump:
 			target_y = water_y + 0.4
@@ -1194,6 +1195,7 @@ func _move_player(dt: float) -> bool:
 		_try_board()
 		return input_v.length() > 0.1
 	world_pos += wish * speed * dt
+	world_pos = m.resolve_colliders(world_pos)
 	if jump and world_pos.y <= ground_w + 0.05:
 		vel_y = JUMP_VELOCITY
 	vel_y -= GRAVITY * dt

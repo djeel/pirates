@@ -46,6 +46,8 @@ godot --headless --path godot_project --export-release "Linux" exports/linux/pir
 
 Contrôles : ZQSD ou flèches pour naviguer, Maj pour la pleine voile, A et E pour les bordées bâbord et tribord, souris maintenue pour la caméra, molette pour zoomer, Echap pour la pause, R pour recommencer.
 
+Dans le navigateur, sur mobile ou tablette, les contrôles tactiles apparaissent tout seuls : joystick virtuel pour naviguer, boutons bâbord et tribord, pleine voile, glisser pour la caméra, pincer pour zoomer. Le téléchargement initial fait environ 9 Mo compressés, la musique arrive en arrière-plan pendant la partie, et la résolution 3D s'adapte pour garder un framerate fluide. Le dossier `docs/` contient le site statique complet, prêt pour GitHub Pages ou tout hébergeur statique, détails et mesures dans `docs/WEB.md`.
+
 ## Comment ça marche
 
 Tout le monde est construit en code depuis `godot_project/scripts/ctf/main.gd` : océan, îles, forts, navires, particules, menus, HUD. La géométrie statique est fusionnée par matériau, des centaines de palmiers et de merlons coûtent une poignée de draw calls. Les règles du drapeau, les rôles des bots et les constantes d'équilibrage vivent dans `scripts/ctf/logic.gd`, fonctions pures testées en headless dans `godot_project/tests/`, avec un smoke test d'interface, un simulateur de parties entre bots et un rapport de performance mesuré. Eau, voiles, bois, terrain, pierre et ciel ont leurs shaders custom dans `godot_project/shaders/`. Le renderer est GL Compatibility, c'est ce qui rend l'export web rapide et honnête. Les anciennes scènes et le prototype Three.js restent dans le repo en archives documentées, le jeu ne les utilise plus.

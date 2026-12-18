@@ -46,10 +46,12 @@ godot --headless --path godot_project --export-release "Linux" exports/linux/pir
 
 Controls: ZQSD or arrows to sail, Shift for full sail, A and E for port and starboard broadsides, hold the mouse to move the camera, mouse wheel to zoom, Esc to pause, R to restart.
 
+In the browser, on mobile or tablet, touch controls appear on their own: a virtual joystick to sail, port and starboard buttons, a full sail toggle, drag to move the camera, pinch to zoom. The initial download is about 9 MB compressed, the soundtrack streams in the background while you play, and the 3D resolution adapts itself to hold a smooth frame rate. The `docs/` folder is the complete static site, ready for GitHub Pages or any static host, details and measurements in `docs/WEB.md`.
+
 ## How it works
 
 The whole world is built in code from `godot_project/scripts/ctf/main.gd`: ocean, islands, forts, ships, particles, menus, HUD. Static geometry is merged per material, so hundreds of palms and merlons cost a handful of draw calls. The flag rules, bot roles and balance constants live in `scripts/ctf/logic.gd`, pure functions tested headless in `godot_project/tests/`, alongside a UI smoke test, a bot-versus-bot match simulator and a measured performance report. Water, sails, wood, terrain, stone and sky have custom shaders in `godot_project/shaders/`. The renderer is GL Compatibility, which is what makes the web export fast and honest. The older prototype scenes and the Three.js prototype stay in the repo as documented archives, the game no longer uses them.
 
 ## Known limits
 
-Solo against bots for now. Networked multiplayer is the next pass, the rules are already separated from the rendering to make that possible. Ships and islands are stylized low-poly built in code, not sculpted models with painted textures, and there are no planar reflections or caustics in the water. Web performance depends on the GPU: pick the low quality level in settings on weak machines, it drops shadows, glow, MSAA and ocean subdivision. The splash, capture bell and hull hit sounds are still synthesized, the repo has no originals for those three.
+Solo against bots for now. Networked multiplayer is the next pass, the rules are already separated from the rendering to make that possible. Ships and islands are stylized low-poly built in code, not sculpted models with painted textures, and there are no planar reflections or caustics in the water. Web performance depends on the GPU: mobile defaults to the low quality level and the 3D resolution adapts during play, real-device frame rates still need measuring on actual phones. The splash, capture bell and hull hit sounds are still synthesized, the repo has no originals for those three.

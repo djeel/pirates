@@ -125,6 +125,27 @@ var stat_shots := 0
 var stat_hits := 0
 var stat_sunk := 0
 const SETTINGS_PATH := "user://pirates_settings.cfg"
+# --- Passe web : tactile, qualite adaptative, musique en streaming ---
+var touch_mode := false
+var touch_layer: CanvasLayer
+var touch_root: Control
+var joy_base: Control
+var joy_knob: Control
+var joy_touch_id := -1
+var joy_value := Vector2.ZERO
+var cam_touch_id := -1
+var cam_touch_last := Vector2.ZERO
+var pinch_dist := 0.0
+var touch_full_sail := false
+var touch_fire := { -1.0: false, 1.0: false }
+var settings_loaded := false
+var dyn_scale := 1.0
+var dyn_timer := 0.0
+var dyn_frames := 0
+var music_player: AudioStreamPlayer
+var music_tracks: Array = []
+var music_idx := 0
+var music_cache := {}
 const TUTORIAL_STEPS := [
 	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage a 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
 	["Naviguer", "ZQSD ou flèches pour naviguer, Maj pour la pleine voile.\n\nLe vent compte : de face tu avances mal, au grand largue tu files. La ligne de la minimap montre le vent, l'indicateur en bas a gauche donne ton allure."],
@@ -175,6 +196,7 @@ func _ready() -> void:
 	rng.seed = 20261217
 	if not player_is_bot:
 		_load_settings()
+		_detect_touch_and_quality()
 	_apply_quality()
 	logic = Logic.new(bases)
 	_build_environment()
@@ -188,6 +210,7 @@ func _ready() -> void:
 			_spawn_ship(team, team == 0 and i == 0 and not player_is_bot)
 	_build_hud()
 	_build_menus()
+	_build_touch_ui()
 	_build_aim_arcs()
 	_report_mesh_counts()
 	_setup_audio()
@@ -1791,23 +1814,18 @@ func _setup_audio() -> void:
 		sounds[n] = _synth(n)
 	# Musique : les 4 pistes d'origine en rotation, Caribbean Tidewatch d'abord
 	# (piste de jour dans l'ancien MusicManager).
-	var tracks := [
-		"res://assets/music/Caribbean Tidewatch.mp3",
-		"res://assets/music/Tide of Lanterns.mp3",
-		"res://assets/music/Harbor Lantern Glow.mp3",
-		"res://assets/music/Tide of Quiet Sails.mp3",
+	music_tracks = [
+		"Caribbean Tidewatch.mp3",
+		"Tide of Lanterns.mp3",
+		"Harbor Lantern Glow.mp3",
+		"Tide of Quiet Sails.mp3",
 	]
-	var music := AudioStreamPlayer.new()
-	music.bus = "Music"
-	music.volume_db = -15.0
-	add_child(music)
-	var idx := [0]
-	var play_next := func() -> void:
-		music.stream = load(tracks[idx[0] % tracks.size()])
-		idx[0] += 1
-		music.play()
-	music.finished.connect(play_next)
-	play_next.call()
+	music_player = AudioStreamPlayer.new()
+	music_player.bus = "Music"
+	music_player.volume_db = -15.0
+	add_child(music_player)
+	music_player.finished.connect(_play_next_track)
+	_play_next_track()
 	# Ambiance mer d'origine, en boucle (volumes repris de l'AmbianceManager).
 	for cfg in [["res://assets/sounds/ambiance/waves.mp3", -15.0], ["res://assets/sounds/ambiance/wind.mp3", -25.0]]:
 		var amb := AudioStreamPlayer.new()
@@ -1819,6 +1837,74 @@ func _setup_audio() -> void:
 		amb.volume_db = cfg[1]
 		add_child(amb)
 		amb.play()
+
+
+# Musique : sur le web, les 4 pistes de Jules sont servies en fichiers
+# separes a cote du jeu (dossier music/) et telechargees en arriere
+# plan, une par une. Le pck initial passe ainsi de 29,8 Mo a environ
+# 2 Mo, le jeu demarre sans attendre 28 Mo de musique. Les fichiers
+# sont strictement les originaux, aucune recompression. Hors web,
+# lecture classique depuis res://.
+func _play_next_track() -> void:
+	if music_tracks.is_empty() or player_is_bot:
+		return
+	var file_name: String = music_tracks[music_idx % music_tracks.size()]
+	music_idx += 1
+	if music_cache.has(file_name):
+		music_player.stream = music_cache[file_name]
+		music_player.play()
+		return
+	if OS.has_feature("web"):
+		var http := HTTPRequest.new()
+		http.accept_gzip = false
+		add_child(http)
+		http.request_completed.connect(
+			_on_track_downloaded.bind(file_name, http))
+		var err := http.request(_music_url(file_name))
+		if err != OK:
+			print("[pirates] musique web, requete refusee : ", file_name)
+			http.queue_free()
+	else:
+		var stream: AudioStream = load("res://assets/music/" + file_name)
+		if stream:
+			music_cache[file_name] = stream
+			music_player.stream = stream
+			music_player.play()
+
+# HTTPRequest exige une URL absolue : on reconstruit la base depuis
+# l'adresse de la page, le jeu marche donc a la racine comme dans un
+# sous-dossier (GitHub Pages de projet, par exemple).
+func _music_url(file_name: String) -> String:
+	var base := ""
+	if OS.has_feature("web"):
+		base = String(JavaScriptBridge.eval(
+			"window.location.origin + window.location.pathname.replace(/[^/]*$/, '')"))
+	return base + "music/" + file_name.uri_encode()
+
+func _on_track_downloaded(result: int, code: int, _headers: PackedStringArray,
+		body: PackedByteArray, file_name: String, http: HTTPRequest) -> void:
+	http.queue_free()
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200 or body.is_empty():
+		print("[pirates] musique web indisponible : ", file_name,
+			" code=", code)
+		return
+	var stream := AudioStreamMP3.new()
+	stream.data = body
+	music_cache[file_name] = stream
+	print("[pirates] musique chargee : ", file_name, " ",
+		body.size() / 1024, " Ko")
+	if not music_player.playing:
+		music_player.stream = stream
+		music_player.play()
+	# Precharger la piste suivante pendant l'ecoute, sans bloquer.
+	var next_name: String = music_tracks[music_idx % music_tracks.size()]
+	if not music_cache.has(next_name):
+		var http2 := HTTPRequest.new()
+		http2.accept_gzip = false
+		add_child(http2)
+		http2.request_completed.connect(
+			_on_track_downloaded.bind(next_name, http2))
+		http2.request(_music_url(next_name))
 
 func _synth(kind: String) -> AudioStreamWAV:
 	# Procédural, seulement pour les sons sans fichier d'origine : splash, bell, hit.
@@ -1880,6 +1966,146 @@ func _show_msg(t: String) -> void:
 		msg_label.text = t
 		msg_label.modulate.a = 1.0
 
+
+# Detection plateforme : sur le web, un pointeur grossier (mobile,
+# tablette) active les controles tactiles et la qualite basse par
+# defaut, sauf si Jules a deja choisi une qualite dans les reglages.
+# Le parametre ?touch=1 force le mode tactile, utile pour tester.
+func _detect_touch_and_quality() -> void:
+	var coarse := false
+	var forced := false
+	if OS.has_feature("web"):
+		var js := JavaScriptBridge.get_interface("window")
+		if js:
+			coarse = bool(JavaScriptBridge.eval(
+				"window.matchMedia && window.matchMedia('(pointer: coarse)').matches"))
+			forced = bool(JavaScriptBridge.eval(
+				"window.location.search.indexOf('touch=1') >= 0"))
+	if DisplayServer.is_touchscreen_available() or coarse or forced:
+		touch_mode = true
+	if touch_mode and not settings_loaded:
+		quality_name = "basse"
+	if OS.has_feature("web"):
+		print("[pirates] web touch=", touch_mode, " qualite=", quality_name)
+
+func _touch_btn(parent: Control, text: String, pos: Vector2, size: Vector2,
+		anchors: int) -> Button:
+	var btn := Button.new()
+	btn.text = text
+	btn.set_anchors_preset(anchors)
+	btn.position = pos
+	btn.custom_minimum_size = size
+	btn.size = size
+	btn.add_theme_font_size_override("font_size", 20)
+	btn.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85, 0.95))
+	var st := _ui_style(Color(0.16, 0.08, 0.32, 0.55), 18)
+	st.content_margin_left = 6
+	st.content_margin_right = 6
+	st.content_margin_top = 6
+	st.content_margin_bottom = 6
+	var stp := _ui_style(Color(0.44, 0.22, 0.78, 0.75), 18)
+	stp.content_margin_left = 6
+	stp.content_margin_right = 6
+	stp.content_margin_top = 6
+	stp.content_margin_bottom = 6
+	btn.add_theme_stylebox_override("normal", st)
+	btn.add_theme_stylebox_override("hover", st)
+	btn.add_theme_stylebox_override("pressed", stp)
+	btn.focus_mode = Control.FOCUS_NONE
+	parent.add_child(btn)
+	return btn
+
+# Controles tactiles : joystick virtuel a gauche (barre + voiles),
+# bordees et pleine voile a droite, pause en haut a gauche. La camera
+# se pilote en glissant sur le reste de l'ecran, pincer pour zoomer.
+func _build_touch_ui() -> void:
+	touch_layer = CanvasLayer.new()
+	touch_layer.layer = 4
+	add_child(touch_layer)
+	touch_root = Control.new()
+	touch_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	touch_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	touch_root.visible = false
+	touch_layer.add_child(touch_root)
+	# Joystick : base fixe bas gauche, manche qui suit le doigt.
+	joy_base = Control.new()
+	joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	joy_base.position = Vector2(36, -216)
+	joy_base.custom_minimum_size = Vector2(180, 180)
+	joy_base.size = Vector2(180, 180)
+	joy_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var base_panel := Panel.new()
+	base_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = Color(0.05, 0.04, 0.10, 0.35)
+	bs.border_color = Color(0.79, 0.66, 0.42, 0.55)
+	bs.set_border_width_all(2)
+	bs.set_corner_radius_all(90)
+	base_panel.add_theme_stylebox_override("panel", bs)
+	base_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	joy_base.add_child(base_panel)
+	joy_knob = Panel.new()
+	joy_knob.custom_minimum_size = Vector2(76, 76)
+	joy_knob.size = Vector2(76, 76)
+	joy_knob.position = Vector2(52, 52)
+	var ks := StyleBoxFlat.new()
+	ks.bg_color = Color(0.49, 0.23, 0.93, 0.65)
+	ks.border_color = Color(0.97, 0.93, 0.85, 0.8)
+	ks.set_border_width_all(2)
+	ks.set_corner_radius_all(38)
+	joy_knob.add_theme_stylebox_override("panel", ks)
+	joy_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	joy_base.add_child(joy_knob)
+	touch_root.add_child(joy_base)
+	# Bordees : babord a gauche du groupe droit, tribord a droite.
+	var fire_l := _touch_btn(touch_root, "BÂBORD", Vector2(-316, -196),
+		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
+	fire_l.button_down.connect(func() -> void: touch_fire[-1.0] = true)
+	fire_l.button_up.connect(func() -> void: touch_fire[-1.0] = false)
+	var fire_r := _touch_btn(touch_root, "TRIBORD", Vector2(-160, -196),
+		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
+	fire_r.button_down.connect(func() -> void: touch_fire[1.0] = true)
+	fire_r.button_up.connect(func() -> void: touch_fire[1.0] = false)
+	var sail := _touch_btn(touch_root, "PLEINE VOILE", Vector2(-316, -292),
+		Vector2(296, 76), Control.PRESET_BOTTOM_RIGHT)
+	sail.toggle_mode = true
+	sail.toggled.connect(func(on: bool) -> void: touch_full_sail = on)
+	var pause_btn := _touch_btn(touch_root, "II", Vector2(16, 14),
+		Vector2(64, 56), Control.PRESET_TOP_LEFT)
+	pause_btn.pressed.connect(_toggle_pause)
+
+func _refresh_touch_visibility() -> void:
+	if touch_root:
+		touch_root.visible = touch_mode and game_state == "playing"
+
+# Resolution dynamique : si le FPS moyen passe sous 45 pendant 2 s,
+# on baisse l'echelle de rendu 3D par paliers, on la remonte si le
+# jeu tient 58 fps. Le HUD reste net, seule la 3D change.
+func _update_dynamic_resolution(dt: float) -> void:
+	if player_is_bot or game_state != "playing":
+		return
+	dyn_timer += dt
+	dyn_frames += 1
+	if dyn_timer < 2.0:
+		return
+	var fps := float(dyn_frames) / dyn_timer
+	dyn_timer = 0.0
+	dyn_frames = 0
+	var steps := [1.0, 0.85, 0.7, 0.55]
+	var idx := steps.find(dyn_scale)
+	if idx < 0:
+		idx = 0
+	if fps < 45.0 and idx < steps.size() - 1:
+		idx += 1
+	elif fps > 58.0 and idx > 0:
+		idx -= 1
+	else:
+		return
+	dyn_scale = steps[idx]
+	get_viewport().scaling_3d_scale = dyn_scale
+	print("[pirates] resolution dynamique fps=", snappedf(fps, 0.1),
+		" echelle=", dyn_scale)
+
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	hud_layer = layer
@@ -1915,14 +2141,14 @@ func _build_hud() -> void:
 	help.custom_minimum_size = Vector2(860, 50)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_font_size_override("font_size", 15)
-	help.text = "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · Echap : pause · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
+	help.text = "Joystick : naviguer · boutons BÂBORD / TRIBORD : tirer · glisser : caméra · pincer : zoom\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base." if touch_mode else "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · Echap : pause · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
 	layer.add_child(help)
 	hp_bar = ProgressBar.new()
 	hp_bar.min_value = 0
 	hp_bar.max_value = 100
 	hp_bar.value = 100
 	hp_bar.show_percentage = false
-	hp_bar.position = Vector2(18, -52)
+	hp_bar.position = Vector2(18, -52 - (196 if touch_mode else 0))
 	hp_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	hp_bar.custom_minimum_size = Vector2(240, 16)
 	hp_bar.size = Vector2(240, 16)
@@ -1933,7 +2159,7 @@ func _build_hud() -> void:
 		var x := 18.0 if side < 0.0 else 146.0
 		var lab := Label.new()
 		lab.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		lab.position = Vector2(x, -158)
+		lab.position = Vector2(x, -158 - (196 if touch_mode else 0))
 		lab.add_theme_font_size_override("font_size", 14)
 		layer.add_child(lab)
 		reload_labels[side] = lab
@@ -1943,24 +2169,24 @@ func _build_hud() -> void:
 		bar.value = 100
 		bar.show_percentage = false
 		bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		bar.position = Vector2(x, -138)
+		bar.position = Vector2(x, -138 - (196 if touch_mode else 0))
 		bar.custom_minimum_size = Vector2(112, 10)
 		bar.size = Vector2(112, 10)
 		layer.add_child(bar)
 		reload_bars[side] = bar
 	status_label = Label.new()
 	status_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	status_label.position = Vector2(18, -184)
+	status_label.position = Vector2(18, -184 - (196 if touch_mode else 0))
 	status_label.add_theme_font_size_override("font_size", 15)
 	layer.add_child(status_label)
 	wind_label = Label.new()
 	wind_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	wind_label.position = Vector2(18, -112)
+	wind_label.position = Vector2(18, -112 - (196 if touch_mode else 0))
 	wind_label.add_theme_font_size_override("font_size", 16)
 	layer.add_child(wind_label)
 	speed_label = Label.new()
 	speed_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	speed_label.position = Vector2(18, -84)
+	speed_label.position = Vector2(18, -84 - (196 if touch_mode else 0))
 	speed_label.add_theme_font_size_override("font_size", 16)
 	layer.add_child(speed_label)
 	minimap = Control.new()
@@ -2036,6 +2262,7 @@ func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
 		return
+	settings_loaded = true
 	set_difficulty(String(cfg.get_value("jeu", "difficulte", difficulty)))
 	quality_name = String(cfg.get_value("video", "qualite", quality_name))
 	music_vol = clampf(float(cfg.get_value("audio", "musique", music_vol)), 0.0, 1.0)
@@ -2218,7 +2445,7 @@ func _build_menus() -> void:
 		difficulty_buttons, _on_difficulty_chosen)
 	_ui_button(mv, "Tutoriel", _show_tutorial, 21)
 	_ui_button(mv, "Réglages", func() -> void: _open_settings("menu"), 21)
-	_ui_label(mv, "ZQSD naviguer · Maj pleine voile · A / E bordées · Echap pause", 15, Color(0.75, 0.72, 0.68))
+	_ui_label(mv, "Joystick naviguer · boutons bordées · glisser caméra" if touch_mode else "ZQSD naviguer · Maj pleine voile · A / E bordées · Echap pause", 15, Color(0.75, 0.72, 0.68))
 	# Pause
 	pause_root = _ui_overlay(layer)
 	var pv := _ui_panel(pause_root, Vector2(480, 520))
@@ -2287,6 +2514,7 @@ func _on_sfx_volume(v: float) -> void:
 func _refresh_hud_visibility() -> void:
 	if hud_layer:
 		hud_layer.visible = game_state == "playing" or game_state == "ended"
+	_refresh_touch_visibility()
 
 func _hide_menus() -> void:
 	for r in [menu_root, pause_root, settings_root, tutorial_root]:
@@ -2512,6 +2740,13 @@ func _restart() -> void:
 	_show_msg("Nouvelle bataille !")
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Premier contact tactile : on bascule en mode tactile, meme sur
+	# un appareil non detecte au demarrage.
+	if event is InputEventScreenTouch and not touch_mode:
+		touch_mode = true
+		_refresh_touch_visibility()
+	if game_state == "playing" and touch_mode:
+		_handle_touch_event(event)
 	if event is InputEventKey and event.pressed and not event.echo \
 			and (event.keycode == KEY_ESCAPE or event.keycode == KEY_P):
 		if game_state == "playing" or game_state == "paused":
@@ -2529,6 +2764,60 @@ func _unhandled_input(event: InputEvent) -> void:
 			cam_dist_target = clampf(cam_dist_target - 5.0, 26.0, 82.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			cam_dist_target = clampf(cam_dist_target + 5.0, 26.0, 82.0)
+
+
+# Joystick (zone bas gauche), camera (glisser ailleurs), zoom pince.
+# Les boutons sont des Control, ils consomment leurs propres touches
+# avant _unhandled_input.
+func _handle_touch_event(event: InputEvent) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	if event is InputEventScreenTouch:
+		var t := event as InputEventScreenTouch
+		if t.pressed:
+			var joy_center := Vector2(126, vp.y - 126)
+			if joy_touch_id == -1 and t.position.distance_to(joy_center) < 150.0:
+				joy_touch_id = t.index
+				_update_joystick(t.position, joy_center)
+			elif cam_touch_id == -1:
+				cam_touch_id = t.index
+				cam_touch_last = t.position
+		else:
+			if t.index == joy_touch_id:
+				joy_touch_id = -1
+				joy_value = Vector2.ZERO
+				if joy_knob:
+					joy_knob.position = Vector2(52, 52)
+			if t.index == cam_touch_id:
+				cam_touch_id = -1
+				pinch_dist = 0.0
+	elif event is InputEventScreenDrag:
+		var d := event as InputEventScreenDrag
+		if d.index == joy_touch_id:
+			_update_joystick(d.position, Vector2(126, vp.y - 126))
+		elif d.index == cam_touch_id:
+			cam_yaw -= d.relative.x * 0.006
+			cam_pitch = clampf(cam_pitch + d.relative.y * 0.005, 0.12, 1.15)
+			cam_touch_last = d.position
+	# Pince : deux doigts hors joystick, distance entre les contacts.
+	if joy_touch_id == -1:
+		# On suit le second doigt via les evenements drag d'un
+		# index different de celui de la camera.
+		if event is InputEventScreenDrag and cam_touch_id != -1 \
+				and (event as InputEventScreenDrag).index != cam_touch_id:
+			var other := (event as InputEventScreenDrag).position
+			var dist := other.distance_to(cam_touch_last)
+			if pinch_dist > 0.0 and dist > 0.0:
+				cam_dist_target = clampf(
+					cam_dist_target * pinch_dist / dist, 26.0, 82.0)
+			pinch_dist = dist
+
+func _update_joystick(pos: Vector2, center: Vector2) -> void:
+	var delta := pos - center
+	if delta.length() > 62.0:
+		delta = delta.normalized() * 62.0
+	joy_value = delta / 62.0
+	if joy_knob:
+		joy_knob.position = Vector2(52, 52) + delta
 
 # Passe 7 : secteurs de visee au sol, un par bord, rayon = portee
 # utile des canons. Pale quand la bordee est prete, dore quand un
@@ -2988,6 +3277,7 @@ func _process(dt: float) -> void:
 		return
 	match_time += dt
 	time += dt
+	_update_dynamic_resolution(dt)
 	if not player_is_bot:
 		_update_sky(dt)
 	_update_wind()
@@ -3024,19 +3314,28 @@ func _process(dt: float) -> void:
 			var turn := 0.0
 			if Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_LEFT): turn -= 1.0
 			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): turn += 1.0
+			if touch_mode and absf(joy_value.x) > 0.12:
+				turn = clampf(joy_value.x, -1.0, 1.0)
 			# Barre avec inertie : la vitesse de giration monte et
 			# retombe progressivement, l'efficacite suit l'erre.
 			ship.turn_rate = move_toward(ship.turn_rate,
 				turn * 0.78 * Logic.rudder_turn_factor(ship.rudder_timer), 2.2 * dt)
 			ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 9.0 + 0.35, 0.35, 1.0)
 			var target_speed := 0.0
+			var throttle := 0.0
 			if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
-				var base := 27.0 if Input.is_key_pressed(KEY_SHIFT) else 19.0
+				throttle = 1.0
+			if touch_mode and joy_value.y < -0.12:
+				throttle = clampf(-joy_value.y, 0.0, 1.0)
+			if throttle > 0.0:
+				var full: bool = Input.is_key_pressed(KEY_SHIFT) or touch_full_sail
+				var base := (27.0 if full else 19.0) * throttle
 				target_speed = base * Logic.wind_factor(ship.heading, wind_to) \
 					* wind_strength * Logic.sail_speed_factor(ship.sail_hp)
 				if logic.flags[1 - ship.team].carrier == ship.id:
 					target_speed *= 1.08
-			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) \
+					or (touch_mode and joy_value.y > 0.45):
 				target_speed = -6.0
 			# Acceleration lente sous voile, deceleration plus douce
 			# encore quand on largue tout : inertie de coque.
@@ -3044,8 +3343,8 @@ func _process(dt: float) -> void:
 			if target_speed < 0.0:
 				rate = 5.0
 			ship.speed = move_toward(ship.speed, target_speed, rate * dt)
-			if Input.is_key_pressed(KEY_A): _fire(ship, -1.0)
-			if Input.is_key_pressed(KEY_E): _fire(ship, 1.0)
+			if Input.is_key_pressed(KEY_A) or touch_fire[-1.0]: _fire(ship, -1.0)
+			if Input.is_key_pressed(KEY_E) or touch_fire[1.0]: _fire(ship, 1.0)
 		else:
 			ship.role_timer -= dt
 			if ship.role_timer <= 0.0:
@@ -3244,7 +3543,7 @@ func _process(dt: float) -> void:
 	# recul et hauteur qui montent avec la vitesse, zoom molette.
 	var pfwd := Vector2(sin(player.heading), -cos(player.heading))
 	var desired_yaw := atan2(-pfwd.x, pfwd.y)
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and cam_touch_id == -1:
 		cam_yaw = lerp_angle(cam_yaw, desired_yaw, dt * 1.4)
 	cam_dist = lerpf(cam_dist, cam_dist_target, clampf(dt * 5.0, 0.0, 1.0))
 	var speed_f := clampf(absf(player.speed) / 24.0, 0.0, 1.0)

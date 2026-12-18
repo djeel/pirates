@@ -73,6 +73,32 @@ func _run() -> void:
 	for i in 120:
 		scene._process(1.0 / 30.0)
 	check(scene.match_time > 3.0, "temps de partie avance en playing")
+	# Passe web : controles tactiles et resolution dynamique.
+	scene.touch_mode = true
+	scene._refresh_touch_visibility()
+	check(scene.touch_root.visible, "controles tactiles visibles en partie")
+	scene._update_joystick(Vector2(126, 100), Vector2(126, 162))
+	check(scene.joy_value.y < -0.9, "joystick pousse a fond vers le haut")
+	scene._update_joystick(Vector2(300, 162), Vector2(126, 162))
+	check(absf(scene.joy_value.x - 1.0) < 0.01, "joystick borne a droite")
+	scene.joy_value = Vector2(0, -1)
+	scene.touch_fire[1.0] = true
+	var speed_before: float = scene.ships[0].speed
+	for i in 90:
+		scene._process(1.0 / 30.0)
+	check(scene.ships[0].speed > speed_before + 1.0,
+		"joystick fait avancer le navire")
+	check(scene.ships[0].reload[1.0] > 0.0, "bouton tribord tire une bordee")
+	scene.touch_fire[1.0] = false
+	scene.joy_value = Vector2.ZERO
+	scene.dyn_scale = 1.0
+	scene.dyn_timer = 0.0
+	scene.dyn_frames = 0
+	for i in 61:
+		scene._update_dynamic_resolution(1.0 / 30.0)
+	check(scene.dyn_scale < 1.0, "resolution dynamique baisse a 30 fps")
+	scene._go_menu()
+	check(not scene.touch_root.visible, "controles tactiles masques au menu")
 	if failures == 0:
 		print("UI SMOKE OK")
 		quit(0)

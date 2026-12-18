@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="fr">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+		<title>$GODOT_PROJECT_NAME · Capture the flag pirate</title>
+		<meta name="description" content="Pirates : capture the flag naval en pleine mer, dans le navigateur, mobile et desktop. Vole le drapeau rouge, ramène-le chez toi.">
+		<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { color: #f5eedd; background: #04121c; overflow: hidden; touch-action: none;
+	font-family: Georgia, 'Times New Roman', serif; }
+#canvas { display: block; }
+#canvas:focus { outline: none; }
+#status { position: absolute; inset: 0; display: flex; flex-direction: column;
+	justify-content: center; align-items: center; gap: 18px; text-align: center;
+	background: radial-gradient(120% 90% at 50% 110%, #0a2e42 0%, #04121c 60%);
+	visibility: hidden; padding: 24px; box-sizing: border-box; }
+#status h1 { margin: 0; font-size: clamp(42px, 9vw, 84px); letter-spacing: 0.14em;
+	color: #ffd98a; text-shadow: 0 2px 24px rgba(124, 58, 237, 0.55); }
+#status p { margin: 0; font-size: clamp(15px, 2.6vw, 20px); color: #e8dfc8; max-width: 560px; }
+#status .bar { width: min(520px, 82vw); height: 14px; border: 2px solid #c9a86a;
+	border-radius: 8px; overflow: hidden; background: rgba(5, 4, 16, 0.7); }
+#status-progress-fill { height: 100%; width: 0%; border-radius: 6px;
+	background: linear-gradient(90deg, #7c3aed, #a855f7, #ffd98a);
+	transition: width 0.25s ease; }
+#status-pct { font-size: 15px; color: #cbbfa3; letter-spacing: 0.08em; }
+#status-notice { display: none; background: #5b3943; border-radius: 0.5rem;
+	border: 1px solid #9b3943; color: #e0e0e0; line-height: 1.3; margin: 0 2rem;
+	overflow: hidden; padding: 1rem; text-align: center; z-index: 1;
+	font-family: Arial, sans-serif; }
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">Ton navigateur ne supporte pas le canvas.</canvas>
+		<noscript>Active JavaScript pour prendre la mer.</noscript>
+		<div id="status">
+			<h1>PIRATES</h1>
+			<p>Capture the flag en pleine mer.<br>Vole le drapeau rouge, ramène-le chez toi.</p>
+			<div class="bar"><div id="status-progress-fill"></div></div>
+			<div id="status-pct">Préparation du navire…</div>
+			<div id="status-notice"></div>
+		</div>
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const fill = document.getElementById('status-progress-fill');
+	const pct = document.getElementById('status-pct');
+	const statusNotice = document.getElementById('status-notice');
+	let initializing = true;
+	let statusMode = '';
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) return;
+		if (mode === 'hidden') { statusOverlay.remove(); initializing = false; return; }
+		statusOverlay.style.visibility = 'visible';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) statusNotice.removeChild(statusNotice.lastChild);
+		text.split('\n').forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+	function displayFailureNotice(err) {
+		console.error(err);
+		setStatusNotice(err instanceof Error ? err.message :
+			(typeof err === 'string' ? err : 'Une erreur inconnue est survenue.'));
+		setStatusMode('notice');
+		initializing = false;
+	}
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		displayFailureNotice('Fonctionnalités manquantes pour lancer le jeu :\n' + missing.join('\n'));
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					const p = Math.round(current / total * 100);
+					fill.style.width = p + '%';
+					pct.textContent = 'Chargement… ' + p + ' %';
+				} else {
+					pct.textContent = 'Préparation du navire…';
+				}
+			},
+		}).then(() => setStatusMode('hidden'), displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>

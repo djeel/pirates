@@ -2,11 +2,11 @@
 
 # pirates
 
-**Steal their flag. Sail it home. Sink anyone who objects.**
+**First person, on deck. Steal their flag. Sail it home.**
 
 A pirate capture-the-flag on open seas, built with Godot 4. One codebase, desktop and browser.
 
-![Godot](https://img.shields.io/badge/Godot-4.3-000000?style=flat-square&logo=godotengine&logoColor=white)
+![Godot](https://img.shields.io/badge/Godot-4.4-000000?style=flat-square&logo=godotengine&logoColor=white)
 ![GDScript](https://img.shields.io/badge/GDScript-7C3AED?style=flat-square)
 ![Web](https://img.shields.io/badge/Export-Web-7C3AED?style=flat-square)
 ![Linux](https://img.shields.io/badge/Export-Linux-7C3AED?style=flat-square)
@@ -27,8 +27,9 @@ Sea of Thieves, minus the loading screens and the subscription. Two crews, two i
 
 - **Open world** > Gerstner ocean with a custom water shader, shore and wake foam, nine islands, navigation buoys, two fortified bases, a full day cycle with drifting clouds.
 - **Capture the flag** > steal, carry, drop it when you sink, return your own flag by touching it, score only while yours is home. First crew to 3 captures wins.
-- **Sailing that feels like sailing** > wind that rewards your point of sail, heel, pitch on the swell, wake ribbons, bow spray, a camera with inertia and mouse zoom.
-- **Naval combat** > independent broadsides with aim sectors on the water, ballistic cannonballs, localized damage to hull, rudder and sails, smoke, fire, repairs at your fort, sinking and respawn.
+- **First person, start to finish** > you live on deck, walk the ship while it sails, take the wheel, raise and trim the sails, drop anchor, serve the cannons by hand, board enemy ships, swim, and steal the flag on foot.
+- **Sailing that feels like sailing** > wind that rewards your point of sail, heel and pitch transmitted to your view, wake ribbons, bow spray, Jolt Physics barrels rolling on deck.
+- **Combat** > manual cannons aimed with the mouse, ballistic cannonballs, pistol and saber, localized damage to hull, rudder and sails, smoke, fire, deck repairs, sinking and respawn.
 - **Bot crews** > coordinated roles, attackers, defender, carrier escorts, interceptors, repair runs. Three difficulties, balanced over simulated bot matches.
 - **Menus and HUD** > main menu, pause, settings, a four step tutorial, live objective line, off-screen flag markers with distance, minimap with wind, heading wedges and flag states, end screen with your match stats.
 - **Settings that persist** > difficulty, three graphics quality levels, music and effects volume, saved between sessions.
@@ -36,7 +37,7 @@ Sea of Thieves, minus the loading screens and the subscription. Two crews, two i
 
 ## Play
 
-Open the project in Godot 4.3 and press play, or export it:
+Open the project in Godot 4.4 and press play, or export it:
 
 ```bash
 godot --path godot_project
@@ -44,9 +45,9 @@ godot --headless --path godot_project --export-release "Web" exports/web/index.h
 godot --headless --path godot_project --export-release "Linux" exports/linux/pirates.x86_64
 ```
 
-Controls: ZQSD or arrows to sail, Shift for full sail, A and E for port and starboard broadsides, hold the mouse to move the camera, mouse wheel to zoom, Esc to pause, R to restart.
+Controls: ZQSD to walk, mouse to look, Shift to run, Space to jump, F to interact (wheel, sails, anchor, cannons, repairs), 1 pistol, 2 saber, click to attack, R to reload, B to eat a banana, Esc to pause. At the wheel, Q and D steer, Z and S raise or lower the sails.
 
-In the browser, on mobile or tablet, touch controls appear on their own: a virtual joystick to sail, port and starboard buttons, a full sail toggle, drag to move the camera, pinch to zoom. The initial download is about 9 MB compressed, the soundtrack streams in the background while you play, and the 3D resolution adapts itself to hold a smooth frame rate. The `docs/` folder is the complete static site, ready for GitHub Pages or any static host, details and measurements in `docs/WEB.md`.
+In the browser, on mobile or tablet, touch controls appear on their own: a virtual joystick to walk, ACTION, FIRE and JUMP / WEAPON buttons, drag to look around. The initial download is about 9 MB compressed, the soundtrack streams in the background while you play, and the 3D resolution adapts itself to hold a smooth frame rate. The `docs/` folder is the complete static site, ready for GitHub Pages or any static host, details and measurements in `docs/WEB.md`.
 
 ## How it works
 

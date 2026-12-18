@@ -87,3 +87,12 @@ activer gzip ou brotli sur le serveur : le moteur passe de 35,4 Mo
   avant de jouer du son, le premier clic ou toucher débloque l'audio.
 - Solo contre bots, pas de multijoueur réseau. C'est la passe
   suivante possible, les règles sont déjà séparées du rendu.
+
+## Refonte première personne, 2026-12-18 au soir
+
+Godot 4.4.1, Jolt Physics activé, export web sans threads inchangé,
+aucun en-tête COOP/COEP requis. Mesures de l'export : index.wasm
+42 Mo, 9,46 Mo gzip ; index.pck 1,5 Mo, 1,39 Mo gzip. Le moteur
+grossit avec Jolt, le téléchargement initial reste sous 11 Mo gzip.
+Contrôles tactiles première personne : joystick marcher, boutons
+ACTION, TIRER, SAUT / ARME, glisser pour regarder.

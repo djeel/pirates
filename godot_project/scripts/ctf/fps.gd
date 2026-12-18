@@ -467,6 +467,16 @@ func _build_viewmodel() -> void:
 		Color(0.72, 0.55, 0.20))
 	_box(saber, Vector3(0.04, 0.05, 0.16), Vector3(0, -0.02, 0.06),
 		Color(0.20, 0.12, 0.07))
+	# DA low-poly : garde courbee en facettes, pommeau or, fil clair.
+	_box(saber, Vector3(0.014, 0.02, 0.72), Vector3(0, 0.135, -0.42),
+		Color(0.92, 0.95, 0.97), Vector3(-0.12, 0, 0))
+	for i in 5:
+		var a := -0.9 + i * 0.45
+		_box(saber, Vector3(0.018, 0.018, 0.07),
+			Vector3(sin(a) * 0.055, -0.045 + cos(a) * 0.045, -0.02),
+			Color(0.72, 0.55, 0.20), Vector3(a, 0, 0))
+	_cyl(saber, 0.028, 0.028, 0.03, Vector3(0, -0.02, 0.16),
+		Color(0.82, 0.66, 0.28), Vector3(PI / 2.0, 0, 0))
 	saber.position = Vector3(-0.05, -0.03, 0.10)
 	saber.rotation = Vector3(0.3, -0.25, 0.15)
 	saber.visible = false
@@ -492,6 +502,11 @@ func _build_held_items() -> void:
 		Vector3(0, 0, deg_to_rad(15)))
 	_cyl(spy, 0.04, 0.04, 0.04, Vector3(0, 0.29, 0), Color(0.6, 0.45, 0.15),
 		Vector3(0, 0, deg_to_rad(15)))
+	for ring_y in [-0.18, 0.02, 0.20]:
+		_cyl(spy, 0.042, 0.042, 0.025, Vector3(0, ring_y, 0),
+			Color(0.42, 0.28, 0.14), Vector3(0, 0, deg_to_rad(15)))
+	_cyl(spy, 0.032, 0.032, 0.012, Vector3(0, 0.315, 0),
+		Color(0.35, 0.75, 0.85), Vector3(0, 0, deg_to_rad(15)))
 	spy.scale = Vector3(0.6, 0.6, 0.6)  # tube d'origine trop envahissant en main
 	spy.visible = false
 	hand_anchor.add_child(spy)
@@ -507,6 +522,11 @@ func _build_held_items() -> void:
 		Color(0.85, 0.12, 0.1))
 	_box(compass_needle, Vector3(0.005, 0.008, 0.045), Vector3(0, 0, 0.022),
 		Color(0.2, 0.2, 0.5))
+	for i in 8:
+		var a := TAU * float(i) / 8.0
+		_box(comp, Vector3(0.004, 0.006, 0.014),
+			Vector3(sin(a) * 0.044, 0.016, cos(a) * 0.044),
+			Color(0.25, 0.22, 0.18), Vector3(0, a, 0))
 	comp.rotation_degrees = Vector3(-30, 0, 5)
 	comp.position = Vector3(0.0, 0.05, 0.08)
 	comp.scale = Vector3(1.3, 1.3, 1.3)
@@ -537,6 +557,11 @@ func _build_held_items() -> void:
 	lantern_light.omni_attenuation = 1.0
 	lantern_light.position.y = 0.25
 	lant.add_child(lantern_light)
+	for i in 4:
+		var a := TAU * float(i) / 4.0 + 0.4
+		_cyl(lant, 0.006, 0.006, 0.13,
+			Vector3(cos(a) * 0.04, 0.025, sin(a) * 0.04),
+			Color(0.25, 0.20, 0.10))
 	lant.visible = false
 	hand_anchor.add_child(lant)
 	view_nodes["lantern"] = lant
@@ -547,6 +572,8 @@ func _build_held_items() -> void:
 	_cyl(bucket, 0.062, 0.062, 0.008, Vector3(0, -0.02, 0), Color(0.35, 0.35, 0.3))
 	_cyl(bucket, 0.004, 0.004, 0.1, Vector3(0, 0.08, 0), Color(0.35, 0.35, 0.3),
 		Vector3(0, 0, deg_to_rad(90)))
+	_cyl(bucket, 0.052, 0.052, 0.008, Vector3(0, 0.042, 0),
+		Color(0.15, 0.55, 0.70))
 	bucket.scale = Vector3(2.0, 2.0, 2.0)
 	bucket.position = Vector3(0.0, 0.0, 0.05)
 	bucket.visible = false
@@ -597,6 +624,18 @@ func _build_held_items() -> void:
 	cap.mesh = cm2
 	cap.rotation_degrees.z = 45
 	fruit.add_child(cap)
+	for i in 3:
+		var seg := MeshInstance3D.new()
+		var sm := CapsuleMesh.new()
+		sm.radius = 0.016
+		sm.height = 0.09
+		sm.material = m.mat(Color(0.95, 0.82, 0.18), 0.8)
+		seg.mesh = sm
+		seg.position = Vector3(-0.025 + i * 0.025, -0.01, 0.01)
+		seg.rotation_degrees.z = 35 + i * 12
+		fruit.add_child(seg)
+	_cyl(fruit, 0.008, 0.012, 0.04, Vector3(0.045, 0.055, 0),
+		Color(0.35, 0.45, 0.18), Vector3(0, 0, -0.7))
 	fruit.visible = false
 	hand_anchor.add_child(fruit)
 	view_nodes["fruit"] = fruit

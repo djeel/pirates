@@ -23,6 +23,7 @@ var islands: Array = []  # {pos:Vector2, r:float}
 var ships: Array = []
 var balls: Array = []
 var logic: RefCounted
+var fps: Node3D  # module première personne (fps.gd)
 var cam: Camera3D
 var cam_yaw := 0.0
 var cam_pitch := 0.42
@@ -148,9 +149,9 @@ var music_idx := 0
 var music_cache := {}
 const TUTORIAL_STEPS := [
 	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage a 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
-	["Naviguer", "ZQSD ou flèches pour naviguer, Maj pour la pleine voile.\n\nLe vent compte : de face tu avances mal, au grand largue tu files. La ligne de la minimap montre le vent, l'indicateur en bas a gauche donne ton allure."],
-	["Combattre", "A tire la bordee bâbord, E la bordee tribord. Les secteurs au sol montrent la portee, ils passent dorés quand un ennemi est dedans.\n\nCoque, barre et voiles encaissent séparément. Si tu coules en portant un drapeau, il reste à la mer."],
-	["Reparer et gagner", "Près de ton fort, coque et voiles se réparent toutes seules.\n\nEchap met en pause. Les marqueurs aux bords de l'ecran pointent vers les drapeaux hors champ, avec la distance. Bonne chasse, capitaine."],
+	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, voiles, ancre, canons. Relève l'ancre, hisse les voiles, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
+	["Combattre", "Sers un canon à la main : F près d'un canon, vise à la souris, clic pour tirer.\n\n1 pistolet, 2 sabre, clic attaquer, R recharger, B manger une banane. Aborde les navires ennemis et bats-toi sur leur pont."],
+	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRépare la coque près des caisses du pont. Echap pause. Bonne chasse, capitaine."],
 ]
 
 func set_difficulty(name: String) -> void:
@@ -212,6 +213,9 @@ func _ready() -> void:
 	_build_menus()
 	_build_touch_ui()
 	_build_aim_arcs()
+	fps = preload("res://scripts/ctf/fps.gd").new()
+	add_child(fps)
+	fps.setup(self)
 	_report_mesh_counts()
 	_setup_audio()
 	_apply_audio_volumes()
@@ -831,8 +835,8 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
 
 func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
-	islands.append({"pos": pos, "r": r, "h": h})
 	var cfg := _island_cfg(pos, r, h, flat_r)
+	islands.append({"pos": pos, "r": r, "h": h, "cfg": cfg})
 	var root := Node3D.new()
 	root.name = "Ile_%d_%d" % [int(pos.x), int(pos.y)]
 	root.position = Vector3(pos.x, 0, pos.y)
@@ -2058,18 +2062,18 @@ func _build_touch_ui() -> void:
 	joy_base.add_child(joy_knob)
 	touch_root.add_child(joy_base)
 	# Bordees : babord a gauche du groupe droit, tribord a droite.
-	var fire_l := _touch_btn(touch_root, "BÂBORD", Vector2(-316, -196),
+	var fire_l := _touch_btn(touch_root, "ACTION", Vector2(-316, -196),
 		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
-	fire_l.button_down.connect(func() -> void: touch_fire[-1.0] = true)
-	fire_l.button_up.connect(func() -> void: touch_fire[-1.0] = false)
-	var fire_r := _touch_btn(touch_root, "TRIBORD", Vector2(-160, -196),
+	fire_l.pressed.connect(func() -> void: if fps: fps.interact())
+	var fire_r := _touch_btn(touch_root, "TIRER", Vector2(-160, -196),
 		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
-	fire_r.button_down.connect(func() -> void: touch_fire[1.0] = true)
-	fire_r.button_up.connect(func() -> void: touch_fire[1.0] = false)
-	var sail := _touch_btn(touch_root, "PLEINE VOILE", Vector2(-316, -292),
+	fire_r.pressed.connect(func() -> void: if fps: fps.attack())
+	var sail := _touch_btn(touch_root, "SAUT / ARME", Vector2(-316, -292),
 		Vector2(296, 76), Control.PRESET_BOTTOM_RIGHT)
-	sail.toggle_mode = true
-	sail.toggled.connect(func(on: bool) -> void: touch_full_sail = on)
+	sail.pressed.connect(func() -> void:
+		if fps:
+			fps.touch_jump = true
+			fps.weapon = "saber" if fps.weapon == "pistol" else "pistol")
 	var pause_btn := _touch_btn(touch_root, "II", Vector2(16, 14),
 		Vector2(64, 56), Control.PRESET_TOP_LEFT)
 	pause_btn.pressed.connect(_toggle_pause)
@@ -2141,6 +2145,7 @@ func _build_hud() -> void:
 	help.custom_minimum_size = Vector2(860, 50)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_font_size_override("font_size", 15)
+	help.visible = false
 	help.text = "Joystick : naviguer · boutons BÂBORD / TRIBORD : tirer · glisser : caméra · pincer : zoom\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base." if touch_mode else "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · Echap : pause · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
 	layer.add_child(help)
 	hp_bar = ProgressBar.new()
@@ -2439,13 +2444,13 @@ func _build_menus() -> void:
 	menu_root = _ui_overlay(layer)
 	var mv := _ui_panel(menu_root, Vector2(560, 660))
 	_ui_label(mv, "PIRATES", 64, Color(1.0, 0.87, 0.55))
-	_ui_label(mv, "Capture the flag en pleine mer.\nVole le drapeau rouge, ramène-le chez toi.", 20)
+	_ui_label(mv, "Première personne, en pleine mer.\nBarre, voiles, canons, abordage : vole le drapeau rouge.", 20)
 	_ui_button(mv, "Prendre la mer", _start_game)
 	_option_row(mv, "Difficulté des équipages", ["facile", "normal", "difficile"],
 		difficulty_buttons, _on_difficulty_chosen)
 	_ui_button(mv, "Tutoriel", _show_tutorial, 21)
 	_ui_button(mv, "Réglages", func() -> void: _open_settings("menu"), 21)
-	_ui_label(mv, "Joystick naviguer · boutons bordées · glisser caméra" if touch_mode else "ZQSD naviguer · Maj pleine voile · A / E bordées · Echap pause", 15, Color(0.75, 0.72, 0.68))
+	_ui_label(mv, "Joystick marcher · glisser regarder · boutons action" if touch_mode else "ZQSD marcher · souris regarder · F interagir · 1/2 armes · Echap pause", 15, Color(0.75, 0.72, 0.68))
 	# Pause
 	pause_root = _ui_overlay(layer)
 	var pv := _ui_panel(pause_root, Vector2(480, 520))
@@ -2523,6 +2528,7 @@ func _hide_menus() -> void:
 
 func _show_menu() -> void:
 	game_state = "menu"
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_hide_menus()
 	end_panel.visible = false
 	menu_root.visible = true
@@ -2540,19 +2546,23 @@ func _start_game() -> void:
 		return
 	_hide_menus()
 	game_state = "playing"
-	_refresh_hud_visibility()
+	if not touch_mode:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_refresh_hud_visibility()
 	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
 
 func _toggle_pause() -> void:
 	if game_state == "playing":
 		game_state = "paused"
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_hide_menus()
 		pause_root.visible = true
 		_refresh_hud_visibility()
 		_play_ui("ui_open")
 	elif game_state == "paused":
 		game_state = "playing"
+		if not touch_mode:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_hide_menus()
 		_refresh_hud_visibility()
 		_play_ui("ui_switch")
@@ -2732,6 +2742,12 @@ func _restart() -> void:
 	game_state = "playing"
 	for ship in ships:
 		_reset_ship(ship)
+		ship.sail_amount = 0.0 if ship.player else 1.0
+		ship.anchored = bool(ship.player)
+	if fps:
+		fps.reset_player()
+	if not touch_mode:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	for b in balls:
 		(b.node as Node).queue_free()
 	balls.clear()
@@ -2740,6 +2756,8 @@ func _restart() -> void:
 	_show_msg("Nouvelle bataille !")
 
 func _unhandled_input(event: InputEvent) -> void:
+	if fps and fps.handle_input(event):
+		return
 	# Premier contact tactile : on bascule en mode tactile, meme sur
 	# un appareil non detecte au demarrage.
 	if event is InputEventScreenTouch and not touch_mode:
@@ -2795,8 +2813,9 @@ func _handle_touch_event(event: InputEvent) -> void:
 		if d.index == joy_touch_id:
 			_update_joystick(d.position, Vector2(126, vp.y - 126))
 		elif d.index == cam_touch_id:
-			cam_yaw -= d.relative.x * 0.006
-			cam_pitch = clampf(cam_pitch + d.relative.y * 0.005, 0.12, 1.15)
+			if fps:
+				fps.yaw -= d.relative.x * 0.006
+				fps.pitch = clampf(fps.pitch - d.relative.y * 0.005, -1.35, 1.35)
 			cam_touch_last = d.position
 	# Pince : deux doigts hors joystick, distance entre les contacts.
 	if joy_touch_id == -1:
@@ -3310,41 +3329,8 @@ func _process(dt: float) -> void:
 				n.rotation.z = 0.0
 				_reset_ship(ship)
 			continue
-		if ship.player:
-			var turn := 0.0
-			if Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_LEFT): turn -= 1.0
-			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): turn += 1.0
-			if touch_mode and absf(joy_value.x) > 0.12:
-				turn = clampf(joy_value.x, -1.0, 1.0)
-			# Barre avec inertie : la vitesse de giration monte et
-			# retombe progressivement, l'efficacite suit l'erre.
-			ship.turn_rate = move_toward(ship.turn_rate,
-				turn * 0.78 * Logic.rudder_turn_factor(ship.rudder_timer), 2.2 * dt)
-			ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 9.0 + 0.35, 0.35, 1.0)
-			var target_speed := 0.0
-			var throttle := 0.0
-			if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
-				throttle = 1.0
-			if touch_mode and joy_value.y < -0.12:
-				throttle = clampf(-joy_value.y, 0.0, 1.0)
-			if throttle > 0.0:
-				var full: bool = Input.is_key_pressed(KEY_SHIFT) or touch_full_sail
-				var base := (27.0 if full else 19.0) * throttle
-				target_speed = base * Logic.wind_factor(ship.heading, wind_to) \
-					* wind_strength * Logic.sail_speed_factor(ship.sail_hp)
-				if logic.flags[1 - ship.team].carrier == ship.id:
-					target_speed *= 1.08
-			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) \
-					or (touch_mode and joy_value.y > 0.45):
-				target_speed = -6.0
-			# Acceleration lente sous voile, deceleration plus douce
-			# encore quand on largue tout : inertie de coque.
-			var rate := 4.2 if target_speed > ship.speed else 2.4
-			if target_speed < 0.0:
-				rate = 5.0
-			ship.speed = move_toward(ship.speed, target_speed, rate * dt)
-			if Input.is_key_pressed(KEY_A) or touch_fire[-1.0]: _fire(ship, -1.0)
-			if Input.is_key_pressed(KEY_E) or touch_fire[1.0]: _fire(ship, 1.0)
+		if ship.player and fps:
+			fps.ship_control(ship, dt)
 		else:
 			ship.role_timer -= dt
 			if ship.role_timer <= 0.0:
@@ -3407,6 +3393,8 @@ func _process(dt: float) -> void:
 		# CTF interactions
 		for home in 2:
 			var f: Dictionary = logic.flags[home]
+			if ship.player and fps:
+				continue
 			if f.carrier == -1 and ship.pos.distance_to(f.pos) < Logic.FLAG_TOUCH_RADIUS:
 				var ev: String = logic.touch_flag(ship.id, ship.team, home)
 				if ev == "pickup":
@@ -3416,7 +3404,7 @@ func _process(dt: float) -> void:
 						_play_ui("ui_switch")
 				elif ev == "return":
 					_show_msg("Drapeau %s rendu à sa base." % TEAM_NAMES[home].to_lower())
-		if ship.pos.distance_to(bases[ship.team]) < 46.0 and logic.try_score(ship.id, ship.team):
+		if not (ship.player and fps) and ship.pos.distance_to(bases[ship.team]) < 46.0 and logic.try_score(ship.id, ship.team):
 			_show_msg("Capture pour les %s ! %d : %d" % [TEAM_NAMES[ship.team].to_lower(), logic.score[0], logic.score[1]])
 			_play("bell", Vector3(ship.pos.x, 8, ship.pos.y), -2.0)
 			_burst(Vector3(bases[ship.team].x, 14, bases[ship.team].y), TEAM_COLORS[ship.team], 60, 13.0)
@@ -3535,85 +3523,22 @@ func _process(dt: float) -> void:
 		var node := flag_nodes[home] as Node3D
 		if f.carrier != -1:
 			var c: Dictionary = ships[f.carrier]
-			node.position = Vector3(c.pos.x, 15.6, c.pos.y)
-			f.pos = c.pos
+			if f.carrier == 0 and fps and fps.carrying:
+				node.position = fps.flag_carrier_pos()
+				f.pos = Vector2(node.position.x, node.position.z)
+			else:
+				node.position = Vector3(c.pos.x, 15.6, c.pos.y)
+				f.pos = c.pos
 		else:
 			node.position = Vector3(f.pos.x + (10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
-	# Camera chase : inertie, anticipation sur la vitesse reelle,
-	# recul et hauteur qui montent avec la vitesse, zoom molette.
-	var pfwd := Vector2(sin(player.heading), -cos(player.heading))
-	var desired_yaw := atan2(-pfwd.x, pfwd.y)
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and cam_touch_id == -1:
-		cam_yaw = lerp_angle(cam_yaw, desired_yaw, dt * 1.4)
-	cam_dist = lerpf(cam_dist, cam_dist_target, clampf(dt * 5.0, 0.0, 1.0))
-	var speed_f := clampf(absf(player.speed) / 24.0, 0.0, 1.0)
-	var dist := cam_dist + speed_f * 9.0
-	var pitch_now := cam_pitch + speed_f * 0.07
-	var anchor := Vector3(player.pos.x, 0, player.pos.y) + Vector3(player.vel.x, 0, player.vel.y) * 0.35
-	var cam_pos := anchor + Vector3(sin(cam_yaw) * cos(pitch_now), sin(pitch_now), cos(cam_yaw) * cos(pitch_now)) * dist + Vector3(0, 7.0 + speed_f * 3.0, 0)
-	# Anti-clipping simple : remonter au-dessus du relief des iles.
-	for isl in islands:
-		var d := Vector2(cam_pos.x, cam_pos.z).distance_to(isl.pos)
-		var rr: float = isl.r + 8.0
-		if d < rr:
-			var min_y := (float(isl.get("h", 6.0)) + 5.0) * clampf(1.0 - d / rr, 0.0, 1.0) + 3.0
-			cam_pos.y = maxf(cam_pos.y, min_y)
-	cam_pos.y = maxf(cam_pos.y, wave_height(Vector2(cam_pos.x, cam_pos.z), time) + 3.2)
-	cam.position = cam.position.lerp(cam_pos, clampf(dt * 3.6, 0.0, 1.0)) if time > 0.1 else cam_pos
-	cam.fov = lerpf(cam.fov, 62.0 + speed_f * 4.5, clampf(dt * 2.5, 0.0, 1.0))
-	var look := Vector3(player.pos.x, 6, player.pos.y) + Vector3(player.vel.x, 0, player.vel.y) * 0.85 + Vector3(pfwd.x, 0, pfwd.y) * 10.0
-	cam.look_at(look, Vector3.UP)
-	if cam_shake > 0.001:
-		cam_shake = maxf(0.0, cam_shake - dt * 2.6)
-		var sh := cam_shake * cam_shake * 0.55
-		cam.position += Vector3(sin(time * 61.0), sin(time * 53.0 + 1.7), cos(time * 47.0)) * sh
+	if fps and not player_is_bot:
+		fps.update(dt)
 	if player_is_bot:
 		return
-	# HUD
+	# HUD épuré : score, objectif, marqueurs, minimap réduite.
 	score_label.text = "VIOLETS  %d : %d  ROUGES" % [logic.score[0], logic.score[1]]
-	var parts: Array = []
-	for home in 2:
-		var f: Dictionary = logic.flags[home]
-		var st := "à la base" if f.carrier == -1 and not f.dropped else ("à la mer" if f.dropped else "porté")
-		parts.append("Drapeau %s : %s" % [TEAM_NAMES[home].to_lower(), st])
-	flag_label.text = " · ".join(parts)
-	hp_bar.value = maxf(0.0, player.hp)
-	speed_label.text = "Coque %d %% · %.0f nœuds" % [int(maxf(0.0, player.hp)), absf(player.speed) * 0.9]
-	# Passe 7 : jauges par bord, etat du navire, arcs de visee.
-	for side in [-1.0, 1.0]:
-		var ready: bool = player.reload[side] <= 0.0
-		(reload_bars[side] as ProgressBar).value = \
-			100.0 * (1.0 - player.reload[side] / Logic.RELOAD_TIME)
-		var side_name := "A bâbord" if side < 0.0 else "E tribord"
-		(reload_labels[side] as Label).text = side_name + (" · PRÊT" if ready else " · recharge")
-		(reload_labels[side] as Label).modulate = \
-			Color(0.55, 0.95, 0.60) if ready else Color(0.85, 0.80, 0.70)
-		var arc := aim_arcs[side] as MeshInstance3D
-		arc.position = Vector3(player.pos.x, 0.45, player.pos.y)
-		arc.rotation.y = -player.heading
-		var arc_mat := aim_arc_mats[side] as StandardMaterial3D
-		if not ready:
-			arc_mat.albedo_color = Color(0.75, 0.78, 0.80, 0.025)
-		elif _enemy_in_arc(player, side):
-			arc_mat.albedo_color = Color(1.0, 0.78, 0.30, 0.20)
-		else:
-			arc_mat.albedo_color = Color(0.85, 0.92, 0.95, 0.08)
-	var status_parts: Array = ["Voiles %d %%" % int(player.sail_hp)]
-	if player.rudder_timer > 0.0:
-		status_parts.append("barre touchée %.0f s" % ceilf(player.rudder_timer))
-	if player.repairing:
-		status_parts.append("réparation en cours")
-	elif player.hp < 55.0:
-		status_parts.append("réparation près de ta base")
-	status_label.text = " · ".join(status_parts)
-	var beaufort := int(round(2.0 + wind_strength * 3.0))
-	wind_label.text = "Vent d'%s, force %d · allure : %s" % [
-		Logic.compass_name(wind_to + PI), beaufort,
-		Logic.allure_name(player.heading, wind_to)]
 	objective_label.text = _objective_text(player)
 	_update_flag_markers(player)
-	# Minimap a 12 Hz : le redraw complet chaque frame ne sert a rien
-	# a cette echelle, les navires bougent lentement sur la carte.
 	minimap_timer -= dt
 	if minimap_timer <= 0.0:
 		minimap_timer = 1.0 / 12.0

@@ -5,7 +5,7 @@ config_version=5
 config/name="Pirates"
 config/description="Capture the flag naval, open world pirate, bots IA."
 run/main_scene="res://scenes/CTF.tscn"
-config/features=PackedStringArray("4.3", "GL Compatibility")
+config/features=PackedStringArray("4.4", "GL Compatibility")
 
 [display]
 window/size/viewport_width=1280
@@ -26,3 +26,7 @@ lights_and_shadows/positional_shadow/soft_shadow_filter_quality=2
 [audio]
 
 buses/default_bus_layout="res://default_bus_layout.tres"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"

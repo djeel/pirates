@@ -82,14 +82,23 @@ func _run() -> void:
 	scene._update_joystick(Vector2(300, 162), Vector2(126, 162))
 	check(absf(scene.joy_value.x - 1.0) < 0.01, "joystick borne a droite")
 	scene.joy_value = Vector2(0, -1)
-	scene.touch_fire[1.0] = true
+	var pos_before: Vector3 = scene.fps.local_pos
+	for i in 30:
+		scene._process(1.0 / 30.0)
+	check(scene.fps.local_pos.distance_to(pos_before) > 0.5,
+		"joystick fait marcher le joueur sur le pont")
+	scene.fps.attack()
+	check(not scene.fps.pistol_loaded, "bouton tirer tire le pistolet")
+	# Barre et voiles : le navire avance seulement voiles hissées.
+	scene.fps.station = "helm"
+	scene.ships[0].sail_amount = 1.0
+	scene.ships[0].anchored = false
 	var speed_before: float = scene.ships[0].speed
 	for i in 90:
 		scene._process(1.0 / 30.0)
 	check(scene.ships[0].speed > speed_before + 1.0,
-		"joystick fait avancer le navire")
-	check(scene.ships[0].reload[1.0] > 0.0, "bouton tribord tire une bordee")
-	scene.touch_fire[1.0] = false
+		"voiles hissées font avancer le navire")
+	scene.fps.station = ""
 	scene.joy_value = Vector2.ZERO
 	scene.dyn_scale = 1.0
 	scene.dyn_timer = 0.0

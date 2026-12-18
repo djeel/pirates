@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_lambert, specular_disabled;
+render_mode diffuse_lambert, specular_disabled, cull_disabled;
 
 // Terrain procedural des iles (passe 3) : sable, sable mouille, herbe,
 // roche selon hauteur et pente, chemin et clairiere peints dans COLOR.

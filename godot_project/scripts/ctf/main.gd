@@ -692,7 +692,7 @@ func _island_terrain_mesh(cfg: Dictionary) -> ArrayMesh:
 	for ri in ring_t.size() - 1:
 		for si in sectors:
 			var quad := [grid[ri][si], grid[ri][si + 1], grid[ri + 1][si + 1], grid[ri + 1][si]]
-			for idx in [0, 1, 2, 0, 2, 3]:
+			for idx in [0, 2, 1, 0, 3, 2]:  # winding corrige : face avant vers le ciel
 				var v: Array = quad[idx]
 				st.set_normal(v[1])
 				st.set_color(v[2])

@@ -55,6 +55,15 @@ var quality_shadow_blur := 1.6
 var quality_glow_intensity := 0.28
 var quality_vignette := 0.32
 var quality_fog_end := 980.0
+var quality_particle_ratio := 0.75
+var quality_wake_interval := 0.11
+var quality_dyn_floor := 0.55
+var sky_timer := 0.0
+var water_ship_data: Array = [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO,
+	Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
+var collider_grid := {}
+var collider_grid_ready := false
+var detail_meshes: Array = []
 var day_cycle_seconds := 480.0
 var day_phase := 0.30  # matin clair, pas le crepuscule
 var sky_mat: ShaderMaterial
@@ -82,8 +91,6 @@ var wake_mat: ShaderMaterial
 var reload_bars := {}  # -1 bâbord, 1 tribord > ProgressBar
 var reload_labels := {}
 var status_label: Label
-var aim_arcs := {}  # side > MeshInstance3D
-var aim_arc_mats := {}
 
 # --- Passe 8 : bots coordonnes, difficulte ---
 # difficulty est le point d'entree du futur menu (passe 9) :
@@ -150,6 +157,7 @@ var settings_loaded := false
 var dyn_scale := 1.0
 var dyn_timer := 0.0
 var dyn_frames := 0
+var dyn_good_windows := 0
 var music_player: AudioStreamPlayer
 var music_tracks: Array = []
 var music_idx := 0
@@ -219,7 +227,6 @@ func _ready() -> void:
 	_build_hud()
 	_build_menus()
 	_build_touch_ui()
-	_build_aim_arcs()
 	fps = preload("res://scripts/ctf/fps.gd").new()
 	add_child(fps)
 	fps.setup(self)
@@ -858,6 +865,9 @@ func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dic
 	var b := _bld_new()
 	_island_veg(b, cfg, palms)
 	_bld_finish(b, root, _world_mats())
+	for child in root.get_children():
+		if child is MeshInstance3D and child != terrain:
+			detail_meshes.append(child)
 	return cfg
 
 func _build_islands() -> void:
@@ -1791,6 +1801,8 @@ func _spawn_ship(team: int, is_player: bool) -> void:
 		wake_mat = ShaderMaterial.new()
 		wake_mat.shader = load("res://shaders/wake.gdshader")
 	var wake_node := MeshInstance3D.new()
+	var wake_mesh := ArrayMesh.new()
+	wake_node.mesh = wake_mesh
 	wake_node.material_override = wake_mat
 	wake_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(wake_node)
@@ -1811,7 +1823,9 @@ func _spawn_ship(team: int, is_player: bool) -> void:
 		"sail_mat": node.get_meta("sail_mat"),
 		"bow_spray": node.get_meta("bow_spray"),
 		"stern_spray": node.get_meta("stern_spray"),
-		"wake_node": wake_node, "wake_points": [], "wake_timer": 0.0,
+		"wake_node": wake_node, "wake_mesh": wake_mesh,
+		"wake_points": [], "wake_timer": 0.0, "wake_mesh_timer": 0.0,
+		"cannons_rest": true,
 	}
 	ships.append(ship)
 	_reset_ship(ship)
@@ -1842,14 +1856,43 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.tack_timer = 0.0
 	ship.tack_side = 1.0 if ship.id % 2 == 0 else -1.0
 	ship.wake_points.clear()
+	ship.cannons_rest = true
 	(ship.node as Node3D).visible = true
 
 # Pousse un point hors des colliders circulaires et des murs segment.
 # Analytique et bon marche : centaines de colliders, test par distance
 # au carre, aucun corps physique a simuler pour le joueur.
+func _collider_center(c: Dictionary) -> Vector2:
+	if c.has("a"):
+		return (c.a + c.b) * 0.5
+	return c.pos
+
+func _build_collider_grid() -> void:
+	collider_grid.clear()
+	for c in colliders:
+		var center := _collider_center(c)
+		var key := Vector2i(floori(center.x / 40.0), floori(center.y / 40.0))
+		if not collider_grid.has(key):
+			collider_grid[key] = []
+		(collider_grid[key] as Array).append(c)
+	collider_grid_ready = true
+
+func colliders_near(a: Vector2, b: Vector2, margin := 10.0) -> Array:
+	if not collider_grid_ready:
+		_build_collider_grid()
+	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y)) - Vector2.ONE * margin
+	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y)) + Vector2.ONE * margin
+	var out: Array = []
+	for gx in range(floori(lo.x / 40.0), floori(hi.x / 40.0) + 1):
+		for gy in range(floori(lo.y / 40.0), floori(hi.y / 40.0) + 1):
+			var key := Vector2i(gx, gy)
+			if collider_grid.has(key):
+				out.append_array(collider_grid[key])
+	return out
+
 func resolve_colliders(pos: Vector3, radius := 0.42) -> Vector3:
 	var p2 := Vector2(pos.x, pos.z)
-	for c in colliders:
+	for c in colliders_near(p2, p2, 8.0):
 		if pos.y > float(c.top):
 			continue
 		var center: Vector2
@@ -2089,6 +2132,7 @@ func _detect_touch_and_quality() -> void:
 		touch_mode = true
 	if touch_mode and not settings_loaded:
 		quality_name = "basse"
+		dyn_scale = 0.85
 	if OS.has_feature("web"):
 		print("[pirates] web touch=", touch_mode, " qualite=", quality_name)
 
@@ -2168,12 +2212,16 @@ func _build_touch_ui() -> void:
 	var fire_r := _touch_btn(touch_root, "TIRER", Vector2(-160, -196),
 		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
 	fire_r.pressed.connect(func() -> void: if fps: fps.attack())
-	var sail := _touch_btn(touch_root, "SAUT / ARME", Vector2(-316, -292),
-		Vector2(296, 76), Control.PRESET_BOTTOM_RIGHT)
-	sail.pressed.connect(func() -> void:
+	var jump_btn := _touch_btn(touch_root, "SAUT", Vector2(-316, -292),
+		Vector2(140, 76), Control.PRESET_BOTTOM_RIGHT)
+	jump_btn.pressed.connect(func() -> void:
 		if fps:
-			fps.touch_jump = true
-			fps.weapon = "saber" if fps.weapon == "pistol" else "pistol")
+			fps.touch_jump = true)
+	var weapon_btn := _touch_btn(touch_root, "ARME", Vector2(-160, -292),
+		Vector2(140, 76), Control.PRESET_BOTTOM_RIGHT)
+	weapon_btn.pressed.connect(func() -> void:
+		if fps:
+			fps.cycle_weapon())
 	var pause_btn := _touch_btn(touch_root, "II", Vector2(16, 14),
 		Vector2(64, 56), Control.PRESET_TOP_LEFT)
 	pause_btn.pressed.connect(_toggle_pause)
@@ -2190,22 +2238,18 @@ func _update_dynamic_resolution(dt: float) -> void:
 		return
 	dyn_timer += dt
 	dyn_frames += 1
-	if dyn_timer < 2.0:
+	if dyn_timer < 1.25:
 		return
 	var fps := float(dyn_frames) / dyn_timer
 	dyn_timer = 0.0
 	dyn_frames = 0
-	var steps := [1.0, 0.85, 0.7, 0.55]
-	var idx := steps.find(dyn_scale)
-	if idx < 0:
-		idx = 0
-	if fps < 45.0 and idx < steps.size() - 1:
-		idx += 1
-	elif fps > 58.0 and idx > 0:
-		idx -= 1
-	else:
+	var result: Dictionary = Logic.dynamic_scale_next(
+		dyn_scale, fps, dyn_good_windows, quality_dyn_floor)
+	dyn_good_windows = int(result.good_windows)
+	var next_scale := float(result.scale)
+	if absf(next_scale - dyn_scale) < 0.001:
 		return
-	dyn_scale = steps[idx]
+	dyn_scale = next_scale
 	get_viewport().scaling_3d_scale = dyn_scale
 	print("[pirates] resolution dynamique fps=", snappedf(fps, 0.1),
 		" echelle=", dyn_scale)
@@ -2246,7 +2290,7 @@ func _build_hud() -> void:
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_font_size_override("font_size", 15)
 	help.visible = false
-	help.text = "Joystick : naviguer · boutons BÂBORD / TRIBORD : tirer · glisser : caméra · pincer : zoom\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base." if touch_mode else "ZQSD / flèches : naviguer · Maj : pleine voile · A / E : bordée bâbord / tribord · souris maintenue : caméra · Echap : pause · R : recommencer\nDrapeau ennemi > ta base. Premier équipage à 3 captures. Réparation près de ta base."
+	help.text = "Joystick : marcher · ACTION : interagir · TIRER : attaquer · SAUT et ARME · glisser : regarder\nDrapeau ennemi > ta base. Premier équipage à 3 captures." if touch_mode else "ZQSD : marcher · souris : regarder · F : interagir · 1 pistolet · 2 Eye of Reach · 3 sabre · Tab : objets\nÀ la barre : Q et D gouvernent, Z et S règlent les voiles. Echap : pause."
 	layer.add_child(help)
 	hp_bar = ProgressBar.new()
 	hp_bar.min_value = 0
@@ -2388,32 +2432,21 @@ func _save_settings() -> void:
 # Presets qualite : ils pilotent les variables quality_* de la passe 5,
 # la subdivision de l'ocean et le MSAA. Appliques a chaud, ocean compris.
 func _apply_quality() -> void:
-	match quality_name:
-		"basse":
-			water_subdiv = 160
-			quality_cloud_coverage = 0.36
-			quality_shadow_distance = 0.0
-			quality_shadow_blur = 1.0
-			quality_glow_intensity = 0.0
-			quality_vignette = 0.18
-			quality_fog_end = 720.0
-		"haute":
-			water_subdiv = 256
-			quality_cloud_coverage = 0.52
-			quality_shadow_distance = 520.0
-			quality_shadow_blur = 2.2
-			quality_glow_intensity = 0.40
-			quality_vignette = 0.38
-			quality_fog_end = 1150.0
-		_:
-			quality_name = "normale"
-			water_subdiv = 256
-			quality_cloud_coverage = 0.46
-			quality_shadow_distance = 380.0
-			quality_shadow_blur = 1.6
-			quality_glow_intensity = 0.28
-			quality_vignette = 0.32
-			quality_fog_end = 980.0
+	if quality_name not in ["basse", "normale", "haute"]:
+		quality_name = "normale"
+	var preset: Dictionary = Logic.quality_preset(quality_name)
+	water_subdiv = int(preset.water_subdiv)
+	quality_particle_ratio = float(preset.particle_ratio)
+	quality_wake_interval = float(preset.wake_interval)
+	quality_cloud_coverage = float(preset.cloud_coverage)
+	quality_shadow_distance = float(preset.shadow_distance)
+	quality_shadow_blur = float(preset.shadow_blur)
+	quality_glow_intensity = float(preset.glow)
+	quality_vignette = float(preset.vignette)
+	quality_fog_end = float(preset.fog_end)
+	quality_dyn_floor = float(preset.dyn_floor)
+	if dyn_scale < quality_dyn_floor:
+		dyn_scale = quality_dyn_floor
 
 func _apply_quality_runtime() -> void:
 	_apply_quality()
@@ -2437,8 +2470,28 @@ func _apply_quality_runtime() -> void:
 			plane.subdivide_depth = water_subdiv
 	var vp := get_viewport()
 	if vp:
-		vp.msaa_3d = Viewport.MSAA_DISABLED if quality_name == "basse" else (
-			Viewport.MSAA_4X if quality_name == "haute" else Viewport.MSAA_2X)
+		var preset: Dictionary = Logic.quality_preset(quality_name)
+		match int(preset.msaa):
+			0:
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+			4:
+				vp.msaa_3d = Viewport.MSAA_4X
+			_:
+				vp.msaa_3d = Viewport.MSAA_2X
+		vp.scaling_3d_scale = dyn_scale
+	var detail_range := float(Logic.quality_preset(quality_name).detail_range)
+	for mi in detail_meshes:
+		(mi as MeshInstance3D).visibility_range_end = detail_range
+		(mi as MeshInstance3D).cast_shadow = \
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
+			if quality_name == "haute" \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if fps:
+		for c in fps.crew:
+			for child in (c.node as Node3D).get_children():
+				if child is MeshInstance3D:
+					(child as MeshInstance3D).visibility_range_end = \
+						maxf(detail_range, 180.0) if detail_range > 0.0 else 0.0
 	_refresh_option_buttons()
 
 func _apply_audio_volumes() -> void:
@@ -3144,58 +3197,15 @@ func _update_joystick(pos: Vector2, center: Vector2) -> void:
 	if joy_knob:
 		joy_knob.position = Vector2(52, 52) + delta
 
-# Passe 7 : secteurs de visee au sol, un par bord, rayon = portee
-# utile des canons. Pale quand la bordee est prete, dore quand un
-# ennemi est dans le secteur a portee et sans ile entre les deux,
-# presque invisible pendant le rechargement.
-func _build_aim_arcs() -> void:
-	for side in [-1.0, 1.0]:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var steps := 14
-		for i in steps:
-			var a0 := lerpf(-0.24, 0.24, float(i) / steps)
-			var a1 := lerpf(-0.24, 0.24, float(i + 1) / steps)
-			var quad: Array = []
-			for a in [a0, a1]:
-				# Repere navire : +x tribord, -z proue. Le secteur est
-				# centre sur le travers du bord concerne.
-				var dir := Vector3(side * cos(a), 0, sin(a) * side)
-				quad.append([dir * 9.0, dir * Logic.CANNON_RANGE])
-			for idx in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
-				st.add_vertex(quad[idx[0]][idx[1]])
-		var node := MeshInstance3D.new()
-		node.mesh = st.commit()
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var m := StandardMaterial3D.new()
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = Color(0.85, 0.92, 0.95, 0.08)
-		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		node.material_override = m
-		add_child(node)
-		aim_arcs[side] = node
-		aim_arc_mats[side] = m
-
-func _enemy_in_arc(player: Dictionary, side: float) -> bool:
-	var fwd := Vector2(sin(player.heading), -cos(player.heading))
-	var right := Vector2(-fwd.y, fwd.x)
-	for other in ships:
-		if other.team == player.team or other.sinking > 0.0:
-			continue
-		var rel: Vector2 = other.pos - player.pos
-		var dist := rel.length()
-		if dist < 12.0 or dist > Logic.CANNON_RANGE:
-			continue
-		if rel.normalized().dot(right * side) > cos(0.26) \
-				and not Logic.segment_blocked(player.pos, other.pos, islands):
-			return true
-	return false
-
 # Recul puis rentree des canons : rentree rapide a l'impact du tir,
 # ressortie lente qui se termine avec le rechargement du bord.
 func _update_cannons(ship: Dictionary) -> void:
+	if bool(ship.get("cannons_rest", false)) \
+			and float(ship.recoil_t[-1.0]) > Logic.RELOAD_TIME \
+			and float(ship.recoil_t[1.0]) > Logic.RELOAD_TIME:
+		return
+	ship.cannons_rest = float(ship.recoil_t[-1.0]) > Logic.RELOAD_TIME \
+		and float(ship.recoil_t[1.0]) > Logic.RELOAD_TIME
 	for side in [-1.0, 1.0]:
 		var t: float = ship.recoil_t[side]
 		var k := 0.0
@@ -3214,7 +3224,7 @@ func _muzzle_smoke(pos: Vector3, dir: Vector2) -> void:
 	if player_is_bot:
 		return
 	var p := GPUParticles3D.new()
-	p.amount = 9
+	p.amount = maxi(3, int(round(9.0 * quality_particle_ratio)))
 	p.lifetime = 1.7
 	p.one_shot = true
 	p.explosiveness = 0.9
@@ -3256,7 +3266,7 @@ func _muzzle_smoke(pos: Vector3, dir: Vector2) -> void:
 
 func _ball_trail() -> GPUParticles3D:
 	var p := GPUParticles3D.new()
-	p.amount = 26
+	p.amount = maxi(6, int(round(26.0 * quality_particle_ratio)))
 	p.lifetime = 0.38
 	p.local_coords = false
 	p.visibility_aabb = AABB(Vector3(-20, -10, -20), Vector3(40, 30, 40))
@@ -3299,6 +3309,7 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	if ship.player:
 		stat_shots += 1
 	ship.recoil_t[side] = 0.0
+	ship.cannons_rest = false
 	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 	var right := Vector2(-fwd.y, fwd.x)
 	var beam: Vector2 = right * side
@@ -3338,7 +3349,7 @@ func _burst(pos: Vector3, color: Color, amount: int, speed: float) -> void:
 	if player_is_bot:
 		return
 	var p := GPUParticles3D.new()
-	p.amount = amount
+	p.amount = maxi(3, int(round(float(amount) * quality_particle_ratio)))
 	p.lifetime = 0.9
 	p.one_shot = true
 	p.explosiveness = 0.92
@@ -3554,6 +3565,7 @@ func add_cam_shake(amount: float) -> void:
 func _update_wake(ship: Dictionary, dt: float) -> void:
 	var points: Array = ship.wake_points
 	ship.wake_timer -= dt
+	ship.wake_mesh_timer -= dt
 	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 	if ship.wake_timer <= 0.0 and absf(ship.speed) > 2.5 and ship.sinking == 0.0:
 		ship.wake_timer = 0.14
@@ -3569,13 +3581,15 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 		node.visible = false
 		return
 	node.visible = true
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if float(ship.wake_mesh_timer) > 0.0:
+		return
+	ship.wake_mesh_timer = quality_wake_interval
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
 	for i in points.size() - 1:
-		var a: Dictionary = points[i]
-		var b: Dictionary = points[i + 1]
 		var quad: Array = []
-		for pt in [a, b]:
+		for pt in [points[i], points[i + 1]]:
 			var age_f: float = clampf(pt.age / 3.6, 0.0, 1.0)
 			var half_w := lerpf(1.7, 6.2, pow(age_f, 0.7)) * (0.55 + 0.45 * float(pt.strength)) * float(pt.get("jitter", 1.0))
 			var alpha := (1.0 - age_f) * 0.55 * float(pt.strength)
@@ -3588,10 +3602,17 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 			])
 		for idx in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
 			var v: Array = quad[idx[0]][idx[1]]
-			st.set_uv(v[1])
-			st.set_color(Color(1, 1, 1, v[2]))
-			st.add_vertex(v[0])
-	node.mesh = st.commit()
+			verts.append(v[0])
+			uvs.append(v[1])
+			colors.append(Color(1, 1, 1, v[2]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ship.wake_mesh as ArrayMesh
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
 func _process(dt: float) -> void:
 	if game_state == "paused":
@@ -3606,18 +3627,20 @@ func _process(dt: float) -> void:
 	time += dt
 	_update_dynamic_resolution(dt)
 	if not player_is_bot:
-		_update_sky(dt)
+		sky_timer -= dt
+		if sky_timer <= 0.0:
+			_update_sky(0.1)
+			sky_timer = 0.1
 	_update_wind()
 	if wake_mat and not player_is_bot:
 		wake_mat.set_shader_parameter("wake_time", time)
 	if water_mat and not player_is_bot:
 		water_mat.set_shader_parameter("wave_time", time)
-		var ship_data: Array = []
-		for ship in ships:
-			ship_data.append(Vector4(ship.pos.x, ship.pos.y, ship.heading, ship.speed if ship.sinking == 0.0 else 0.0))
-		while ship_data.size() < 6:
-			ship_data.append(Vector4(0, 0, 0, 0))
-		water_mat.set_shader_parameter("ships", ship_data)
+		for i in ships.size():
+			var ship: Dictionary = ships[i]
+			water_ship_data[i] = Vector4(ship.pos.x, ship.pos.y,
+				ship.heading, ship.speed if ship.sinking == 0.0 else 0.0)
+		water_mat.set_shader_parameter("ships", water_ship_data)
 	if msg_label and msg_label.modulate.a > 0.0:
 		msg_label.modulate.a = maxf(0.0, msg_label.modulate.a - dt * 0.22)
 	var player: Dictionary = ships[0]
@@ -3741,9 +3764,9 @@ func _process(dt: float) -> void:
 		# Etats visuels de degats : fumee des 70 % de coque, feu sous
 		# 38 %, voiles dechirees selon sail_hp.
 		(ship.smoke as GPUParticles3D).amount_ratio = \
-			clampf((70.0 - ship.hp) / 55.0, 0.0, 1.0)
+			clampf((70.0 - ship.hp) / 55.0, 0.0, 1.0) * quality_particle_ratio
 		(ship.fire as GPUParticles3D).amount_ratio = \
-			clampf((38.0 - ship.hp) / 30.0, 0.0, 1.0)
+			clampf((38.0 - ship.hp) / 30.0, 0.0, 1.0) * quality_particle_ratio
 		(ship.sail_mat as ShaderMaterial).set_shader_parameter(
 			"damage", 1.0 - ship.sail_hp / 100.0)
 		# Sync node : flottaison sur la houle de Gerstner visible,
@@ -3775,8 +3798,8 @@ func _process(dt: float) -> void:
 		var bow_pos: Vector2 = ship.pos + fwd2 * 9.3
 		var crest := clampf(wave_height(bow_pos, time) * 1.4 + 0.35, 0.0, 1.0)
 		if not player_is_bot:
-			(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest)
-			(ship.stern_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 4.0) / 18.0, 0.0, 0.8)
+			(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest) * quality_particle_ratio
+			(ship.stern_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 4.0) / 18.0, 0.0, 0.8) * quality_particle_ratio
 			_update_wake(ship, dt)
 	# Cannonballs
 	for i in range(balls.size() - 1, -1, -1):
@@ -3802,7 +3825,7 @@ func _process(dt: float) -> void:
 					break
 		if not dead:
 			# Arbres, rochers et murs arretent aussi les boulets.
-			for c in colliders:
+			for c in colliders_near(sp, sp, 8.0):
 				if node.position.y > float(c.top):
 					continue
 				var center: Vector2

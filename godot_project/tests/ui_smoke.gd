@@ -39,9 +39,9 @@ func _run() -> void:
 	scene._open_settings("paused")
 	check(scene.settings_root.visible, "reglages affiches")
 	scene._on_quality_chosen("basse")
-	check(scene.quality_name == "basse" and scene.water_subdiv == 160, "qualite basse appliquee")
+	check(scene.quality_name == "basse" and scene.water_subdiv == 128, "qualite basse appliquee")
 	scene._on_quality_chosen("normale")
-	check(scene.water_subdiv == 256, "qualite normale restauree")
+	check(scene.water_subdiv == 192, "qualite normale restauree")
 	scene._on_difficulty_chosen("difficile")
 	check(scene.difficulty == "difficile", "difficulte appliquee")
 	scene._on_difficulty_chosen("normal")
@@ -131,9 +131,16 @@ func _run() -> void:
 	scene.dyn_scale = 1.0
 	scene.dyn_timer = 0.0
 	scene.dyn_frames = 0
-	for i in 61:
+	scene.dyn_good_windows = 0
+	for i in 38:
 		scene._update_dynamic_resolution(1.0 / 30.0)
-	check(scene.dyn_scale < 1.0, "resolution dynamique baisse a 30 fps")
+	check(scene.dyn_scale == 0.85, "resolution dynamique baisse a 30 fps")
+	scene.fps.equip("pistol")
+	scene.fps.cycle_weapon()
+	check(scene.fps.equipped == "sniper", "bouton ARME tactile cycle les armes")
+	scene.fps.cycle_weapon()
+	check(scene.fps.equipped == "saber", "bouton ARME tactile atteint le sabre")
+	scene.fps.equip("pistol")
 	# Playtest 23h31 : collisions, audio spatial, echelle, canon, nage.
 	check(scene.colliders.size() > 200, "colliders arbres rochers forts presents")
 	var c0: Dictionary = scene.colliders[0]

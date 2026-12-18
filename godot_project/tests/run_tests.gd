@@ -232,6 +232,29 @@ func _init() -> void:
 	assert(carrier_roles[0] == "porteur"
 		and "escorte" in [carrier_roles[1], carrier_roles[2]],
 		"escorte bot pour le joueur porteur: %s" % str(carrier_roles))
+	# Qualite adaptative : presets et resolution dynamique.
+	var basse: Dictionary = Logic.quality_preset("basse")
+	var normale: Dictionary = Logic.quality_preset("normale")
+	var haute: Dictionary = Logic.quality_preset("haute")
+	assert(basse.water_subdiv < normale.water_subdiv
+		and normale.water_subdiv < haute.water_subdiv)
+	assert(basse.particle_ratio < normale.particle_ratio
+		and normale.particle_ratio < haute.particle_ratio)
+	assert(Logic.quality_preset("inconnue").water_subdiv
+		== normale.water_subdiv)
+	assert(Logic.dynamic_scale_next(1.0, 20.0, 0, 0.45).scale == 0.70,
+		"chute rapide de resolution sous 28 fps")
+	assert(Logic.dynamic_scale_next(1.0, 40.0, 0, 0.55).scale == 0.85)
+	assert(Logic.dynamic_scale_next(0.55, 20.0, 0, 0.55).scale == 0.55,
+		"plancher de qualite normale respecte")
+	var dyn1: Dictionary = Logic.dynamic_scale_next(0.70, 60.0, 0, 0.45)
+	assert(dyn1.scale == 0.70 and dyn1.good_windows == 1,
+		"pas de remontee apres une seule bonne fenetre")
+	assert(Logic.dynamic_scale_next(0.70, 60.0, 1, 0.45).scale == 0.85,
+		"remontee apres deux bonnes fenetres")
+	print("QUALITE basse eau=%d particules=%.2f | normale eau=%d particules=%.2f | haute eau=%d" % [
+		basse.water_subdiv, basse.particle_ratio,
+		normale.water_subdiv, normale.particle_ratio, haute.water_subdiv])
 	print("CREW LOGIC OK roles_joueur=%s" % str(human_roles))
 	print("CTF LOGIC TESTS OK")
 	quit(0)

@@ -357,6 +357,60 @@ static func crew_fire_interval(reaction: float, roll: float) -> float:
 	return lerpf(3.4, 4.6, clampf(roll, 0.0, 1.0)) \
 		/ clampf(reaction, 0.4, 1.8)
 
+
+# ---------------------------------------------------------------------------
+# Qualite adaptative : presets purs et resolution dynamique.
+# La resolution baisse vite quand le jeu rame, remonte seulement
+# apres deux fenetres confortables pour eviter les oscillations.
+# ---------------------------------------------------------------------------
+
+const QUALITY_PRESETS := {
+	"basse": {"water_subdiv": 128, "particle_ratio": 0.45,
+		"wake_interval": 0.20, "cloud_coverage": 0.36,
+		"shadow_distance": 0.0, "shadow_blur": 1.0,
+		"glow": 0.0, "vignette": 0.18, "fog_end": 720.0,
+		"msaa": 0, "dyn_floor": 0.45, "detail_range": 260.0},
+	"normale": {"water_subdiv": 192, "particle_ratio": 0.75,
+		"wake_interval": 0.11, "cloud_coverage": 0.46,
+		"shadow_distance": 380.0, "shadow_blur": 1.6,
+		"glow": 0.28, "vignette": 0.32, "fog_end": 980.0,
+		"msaa": 2, "dyn_floor": 0.55, "detail_range": 430.0},
+	"haute": {"water_subdiv": 256, "particle_ratio": 1.0,
+		"wake_interval": 0.07, "cloud_coverage": 0.52,
+		"shadow_distance": 520.0, "shadow_blur": 2.2,
+		"glow": 0.40, "vignette": 0.38, "fog_end": 1150.0,
+		"msaa": 4, "dyn_floor": 0.70, "detail_range": 0.0},
+}
+const DYN_STEPS := [1.0, 0.85, 0.70, 0.55, 0.45]
+
+static func quality_preset(name: String) -> Dictionary:
+	return QUALITY_PRESETS.get(name, QUALITY_PRESETS["normale"])
+
+static func dynamic_scale_next(current: float, fps: float,
+		good_windows: int, floor_scale: float) -> Dictionary:
+	var idx := DYN_STEPS.find(current)
+	if idx < 0:
+		idx = 0
+		for i in DYN_STEPS.size():
+			if current <= float(DYN_STEPS[i]) + 0.001:
+				idx = i
+	var floor_idx := DYN_STEPS.size() - 1
+	for i in DYN_STEPS.size():
+		if float(DYN_STEPS[i]) <= floor_scale + 0.001:
+			floor_idx = i
+			break
+	var good := 0
+	if fps < 28.0:
+		idx = mini(idx + 2, floor_idx)
+	elif fps < 45.0:
+		idx = mini(idx + 1, floor_idx)
+	elif fps > 58.0:
+		good = good_windows + 1
+		if good >= 2:
+			idx = maxi(idx - 1, 0)
+			good = 0
+	return {"scale": float(DYN_STEPS[idx]), "good_windows": good}
+
 # ---------------------------------------------------------------------------
 # Passe 8 : bots coordonnes et difficulte.
 # assign_roles est pure : elle recoit l'etat simplifie des navires et

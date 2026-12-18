@@ -152,83 +152,91 @@ func deck_ground(pos: Vector3) -> float:
 		return lerpf(deck_y(pos.z), 6.28, (pos.z - 3.4) / 1.15)
 	return deck_y(pos.z)
 
+var _ladder_mesh: ArrayMesh
+var _wheel_mesh: ArrayMesh
+var _humanoid_meshes := {}
+var _wood_mat: Material
+var _crew_mat: Material
+
+func _shared_wood_mat() -> Material:
+	if _wood_mat == null:
+		_wood_mat = m.mat(Color(0.42, 0.29, 0.16), 0.85)
+	return _wood_mat
+
+func _append_primitive(st: SurfaceTool, mesh: Mesh,
+		pos: Vector3, rot := Vector3.ZERO) -> void:
+	st.append_from(mesh, 0, Transform3D(Basis.from_euler(rot), pos))
+
 func _add_ladders(ship: Dictionary) -> void:
 	# Echelles visibles : grand mat vers la hune, coque des deux bords
-	# pour remonter de l'eau, comme Sea of Thieves.
-	var wood: Material = m.mat(Color(0.42, 0.29, 0.16), 0.85)
-	var root := Node3D.new()
-	(ship.node as Node3D).add_child(root)
-	for side in [-0.32, 0.32]:
-		var rail := MeshInstance3D.new()
-		var rm := BoxMesh.new()
-		rm.size = Vector3(0.09, 8.4, 0.09)
-		rm.material = wood
-		rail.mesh = rm
-		rail.position = Vector3(side, 7.2, 0.85)
-		root.add_child(rail)
-	for i in 18:
-		var rung := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.045
-		cm.bottom_radius = 0.045
-		cm.height = 0.64
-		cm.material = wood
-		rung.mesh = cm
-		rung.rotation.z = PI / 2.0
-		rung.position = Vector3(0, 3.4 + i * 0.44, 0.85)
-		root.add_child(rung)
-	for side in [-1.0, 1.0]:
-		for dz in [-0.35, 0.35]:
-			var rail2 := MeshInstance3D.new()
-			var rm2 := BoxMesh.new()
-			rm2.size = Vector3(0.09, 4.6, 0.09)
-			rm2.material = wood
-			rail2.mesh = rm2
-			rail2.position = Vector3(side * 3.72, 1.8, 4.8 + dz)
-			root.add_child(rail2)
-		for i in 10:
-			var rung2 := MeshInstance3D.new()
-			var cm2 := CylinderMesh.new()
-			cm2.top_radius = 0.04
-			cm2.bottom_radius = 0.04
-			cm2.height = 0.7
-			cm2.material = wood
-			rung2.mesh = cm2
-			rung2.rotation.x = PI / 2.0
-			rung2.position = Vector3(side * 3.72, 0.1 + i * 0.42, 4.8)
-			root.add_child(rung2)
+	# pour remonter de l'eau, comme Sea of Thieves. Un seul mesh
+	# partage par les six navires, au lieu de 44 MeshInstance chacun.
+	if _ladder_mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for side in [-0.32, 0.32]:
+			var rail := BoxMesh.new()
+			rail.size = Vector3(0.09, 8.4, 0.09)
+			_append_primitive(st, rail, Vector3(side, 7.2, 0.85))
+		for i in 18:
+			var rung := CylinderMesh.new()
+			rung.top_radius = 0.045
+			rung.bottom_radius = 0.045
+			rung.height = 0.64
+			rung.radial_segments = 6
+			_append_primitive(st, rung, Vector3(0, 3.4 + i * 0.44, 0.85),
+				Vector3(0, 0, PI / 2.0))
+		for side in [-1.0, 1.0]:
+			for dz in [-0.35, 0.35]:
+				var rail2 := BoxMesh.new()
+				rail2.size = Vector3(0.09, 4.6, 0.09)
+				_append_primitive(st, rail2,
+					Vector3(side * 3.72, 1.8, 4.8 + dz))
+			for i in 10:
+				var rung2 := CylinderMesh.new()
+				rung2.top_radius = 0.04
+				rung2.bottom_radius = 0.04
+				rung2.height = 0.7
+				rung2.radial_segments = 6
+				_append_primitive(st, rung2,
+					Vector3(side * 3.72, 0.1 + i * 0.42, 4.8),
+					Vector3(PI / 2.0, 0, 0))
+		_ladder_mesh = st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _ladder_mesh
+	mi.material_override = _shared_wood_mat()
+	(ship.node as Node3D).add_child(mi)
 
 func _add_wheel(ship: Dictionary) -> void:
-	# Barre visible devant le château arrière, tourne avec le gouvernail.
+	# Barre visible devant le château arrière, tourne avec le
+	# gouvernail. Jante, rayons et pied fusionnes en un mesh partage.
+	if _wheel_mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.52
+		torus.outer_radius = 0.62
+		torus.rings = 18
+		torus.ring_segments = 8
+		_append_primitive(st, torus, Vector3.ZERO)
+		for i in 4:
+			var spoke := CylinderMesh.new()
+			spoke.top_radius = 0.035
+			spoke.bottom_radius = 0.035
+			spoke.height = 1.5
+			spoke.radial_segments = 6
+			_append_primitive(st, spoke, Vector3.ZERO,
+				Vector3(0, 0, float(i) * PI / 4.0))
+		var post := BoxMesh.new()
+		post.size = Vector3(0.22, 1.1, 0.22)
+		_append_primitive(st, post, Vector3(0, -0.75, 0.12))
+		_wheel_mesh = st.commit()
 	var root := Node3D.new()
 	root.position = Vector3(0, deck_y(3.55) + 1.05, 3.55)
-	var wood: Material = m.mat(Color(0.36, 0.23, 0.12), 0.8)
-	var rim := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.52
-	torus.outer_radius = 0.62
-	torus.rings = 18
-	torus.ring_segments = 8
-	torus.material = wood
-	rim.mesh = torus
-	root.add_child(rim)
-	for i in 4:
-		var spoke := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.035
-		cyl.bottom_radius = 0.035
-		cyl.height = 1.5
-		cyl.material = wood
-		spoke.mesh = cyl
-		spoke.rotation.z = float(i) * PI / 4.0
-		root.add_child(spoke)
-	var post := MeshInstance3D.new()
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.22, 1.1, 0.22)
-	post_mesh.material = wood
-	post.mesh = post_mesh
-	post.position = Vector3(0, -0.75, 0.12)
-	root.add_child(post)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _wheel_mesh
+	mi.material_override = _shared_wood_mat()
+	root.add_child(mi)
 	(ship.node as Node3D).add_child(root)
 	ship["wheel"] = root
 
@@ -436,6 +444,11 @@ func equip(item_name: String) -> void:
 		if ammo[item_name] <= 0 and reload_left[item_name] <= 0.0:
 			reload_wait[item_name] = 0.4
 	swap_t = WeaponStats.SWAP_TIME
+
+func cycle_weapon() -> void:
+	var order := ["pistol", "sniper", "saber"]
+	var idx := order.find(equipped)
+	equip(order[(idx + 1) % order.size()] if idx >= 0 else "pistol")
 
 func _build_pickups() -> void:
 	# Bananes et caisses de munitions d'origine, scripts tels quels,
@@ -654,22 +667,61 @@ var fort_obstacles: Array = [[], []]
 var last_player_pos := Vector3.ZERO
 var player_speed_est := 0.0
 
+func _append_colored_box(st: SurfaceTool, size: Vector3,
+		pos: Vector3, col: Color) -> void:
+	var bm := BoxMesh.new()
+	bm.size = size
+	var arrays := bm.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	if indices.is_empty():
+		for i in verts.size():
+			st.set_normal(normals[i])
+			st.set_color(col)
+			st.add_vertex(verts[i] + pos)
+	else:
+		for idx in indices:
+			st.set_normal(normals[idx])
+			st.set_color(col)
+			st.add_vertex(verts[idx] + pos)
+
 func _humanoid(team: int) -> Node3D:
+	# Un seul MeshInstance par bot, couleurs de sommets, mesh partage
+	# par equipe : 18 draw calls au lieu de 162 pieces separees.
+	if not _humanoid_meshes.has(team):
+		var coat: Color = m.TEAM_COLORS[team]
+		var skin := Color(0.82, 0.62, 0.45)
+		var hat := Color(0.12, 0.10, 0.10)
+		var pants := Color(0.24, 0.20, 0.18)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_colored_box(st, Vector3(0.42, 0.72, 0.24),
+			Vector3(0, 1.05, 0), coat)
+		_append_colored_box(st, Vector3(0.34, 0.34, 0.34),
+			Vector3(0, 1.62, 0), skin)
+		_append_colored_box(st, Vector3(0.52, 0.08, 0.52),
+			Vector3(0, 1.82, 0), hat)
+		_append_colored_box(st, Vector3(0.36, 0.16, 0.36),
+			Vector3(0, 1.92, 0), hat)
+		for side in [-1.0, 1.0]:
+			_append_colored_box(st, Vector3(0.15, 0.62, 0.15),
+				Vector3(side * 0.30, 1.08, 0), coat)
+			_append_colored_box(st, Vector3(0.17, 0.72, 0.17),
+				Vector3(side * 0.12, 0.36, 0), pants)
+		_append_colored_box(st, Vector3(0.05, 0.06, 0.42),
+			Vector3(0.30, 0.82, -0.22), Color(0.16, 0.16, 0.18))
+		_humanoid_meshes[team] = st.commit()
+	if _crew_mat == null:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.roughness = 0.8
+		_crew_mat = mat
 	var root := Node3D.new()
-	var coat: Color = m.TEAM_COLORS[team]
-	_box(root, Vector3(0.42, 0.72, 0.24), Vector3(0, 1.05, 0), coat)
-	_box(root, Vector3(0.34, 0.34, 0.34), Vector3(0, 1.62, 0),
-		Color(0.82, 0.62, 0.45))
-	_box(root, Vector3(0.52, 0.08, 0.52), Vector3(0, 1.82, 0),
-		Color(0.12, 0.10, 0.10))
-	_box(root, Vector3(0.36, 0.16, 0.36), Vector3(0, 1.92, 0),
-		Color(0.12, 0.10, 0.10))
-	for s in [-1.0, 1.0]:
-		_box(root, Vector3(0.15, 0.62, 0.15), Vector3(s * 0.30, 1.08, 0), coat)
-		_box(root, Vector3(0.17, 0.72, 0.17), Vector3(s * 0.12, 0.36, 0),
-			Color(0.24, 0.20, 0.18))
-	_box(root, Vector3(0.05, 0.06, 0.42), Vector3(0.30, 0.82, -0.22),
-		Color(0.16, 0.16, 0.18))
+	var mi := MeshInstance3D.new()
+	mi.mesh = _humanoid_meshes[team]
+	mi.material_override = _crew_mat
+	root.add_child(mi)
 	return root
 
 func fort_local_to_world(team: int, uv: Vector2) -> Vector3:
@@ -764,19 +816,11 @@ func damage_crew(c: Dictionary, dmg: float) -> void:
 func _crew_los(from: Vector3, to: Vector3) -> bool:
 	var a := Vector2(from.x, from.z)
 	var b := Vector2(to.x, to.z)
-	var mid := (a + b) * 0.5
-	var reach := a.distance_to(b) * 0.5 + 9.0
 	var obstacles: Array = []
-	for col in m.colliders:
+	for col in m.colliders_near(a, b, 9.0):
 		if float(col.top) <= minf(from.y, to.y) + 1.05:
 			continue
-		var center: Vector2
-		if col.has("a"):
-			center = (col.a + col.b) * 0.5
-		else:
-			center = col.pos
-		if center.distance_to(mid) <= reach:
-			obstacles.append(col)
+		obstacles.append(col)
 	if m.Logic.line_blocked(a, b, obstacles):
 		return false
 	# Terrain : un garde sur le plateau ne tire pas a travers la

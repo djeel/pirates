@@ -87,8 +87,36 @@ func _run() -> void:
 		scene._process(1.0 / 30.0)
 	check(scene.fps.local_pos.distance_to(pos_before) > 0.5,
 		"joystick fait marcher le joueur sur le pont")
+	scene.fps.equip("pistol")
+	scene.fps.swap_t = 0.0
 	scene.fps.attack()
-	check(not scene.fps.pistol_loaded, "bouton tirer tire le pistolet")
+	check(scene.fps.ammo.pistol == 0, "bouton tirer tire le pistolet d'origine")
+	# Fidelite premiere version : armes, objets, roue, banane.
+	check(WeaponStats.WEAPONS.pistol.damage == 50.0
+		and WeaponStats.WEAPONS.sniper.name == "Eye of Reach",
+		"stats d'armes d'origine chargees")
+	scene.fps.equip("sniper")
+	scene.fps.swap_t = 0.0
+	check(scene.fps.equipped == "sniper", "Eye of Reach equipe en touche 2")
+	scene.fps.hp = 50.0
+	var fruits_before: int = scene.fps.fruit_count
+	scene.fps.equip("fruit")
+	scene.fps._use_fruit()
+	check(scene.fps.hp == 90.0 and scene.fps.fruit_count == fruits_before - 1,
+		"banane d'origine soigne 40 PV")
+	scene.fps.refill_ammo()
+	check(scene.fps.ammo.pistol == 1 and scene.fps.ammo.sniper == 1,
+		"caisse de munitions refait les deux armes")
+	check(scene.fps.wheel != null and scene.fps.wheel.items.size() == 6,
+		"roue d'objets d'origine presente, 6 objets")
+	scene.fps.equip("spyglass")
+	check(scene.fps.view_nodes.has("spyglass")
+		and scene.fps.view_nodes.has("compass")
+		and scene.fps.view_nodes.has("lantern")
+		and scene.fps.view_nodes.has("map")
+		and scene.fps.view_nodes.has("bucket"),
+		"objets en main d'origine construits")
+	scene.fps.equip("pistol")
 	# Barre et voiles : le navire avance seulement voiles hissées.
 	scene.fps.station = "helm"
 	scene.ships[0].sail_amount = 1.0

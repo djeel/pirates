@@ -53,8 +53,22 @@ func reset_keybinds():
 	print("SettingsManager: Controls reset to default.")
 
 func _ready():
+	_ensure_actions()
 	_setup_ui_inputs()
 	load_settings()
+
+# Restauration fidélité : les actions d'origine avaient disparu de
+# project.godot. On les recrée avec les touches par défaut d'origine
+# (physiques, donc ZQSD sur clavier AZERTY) si elles sont absentes.
+func _ensure_actions():
+	for action in default_keybinds.keys():
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+		if InputMap.action_get_events(action).is_empty():
+			for key in default_keybinds[action]:
+				var event = InputEventKey.new()
+				event.physical_keycode = key
+				InputMap.action_add_event(action, event)
 
 func _setup_ui_inputs():
 	# Add WASD to UI navigation (Double Keybind for Menus)

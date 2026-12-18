@@ -7,6 +7,11 @@ config/description="Capture the flag naval, open world pirate, bots IA."
 run/main_scene="res://scenes/CTF.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 
+[autoload]
+
+WeaponStats="*res://scripts/player/WeaponStats.gd"
+SettingsManager="*res://scripts/core/SettingsManager.gd"
+
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720

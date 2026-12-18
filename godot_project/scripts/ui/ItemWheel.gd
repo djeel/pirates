@@ -318,6 +318,10 @@ func _set_current_item(val):
 		current_item_label.text = "" # No text as per user request
 
 func _is_menu_open() -> bool:
+	# Adaptation solo CTF : pas de roue hors partie.
+	var ctf = get_tree().current_scene
+	if ctf and "game_state" in ctf and ctf.game_state != "playing":
+		return true
 	var nm = get_node_or_null("/root/Main/NetworkManager")
 	if nm:
 		var mm = nm.get_node_or_null("CanvasLayer/MainMenu")

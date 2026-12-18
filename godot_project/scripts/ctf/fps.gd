@@ -903,7 +903,8 @@ func _new_crew(team: int, ship_id: int, fort: int, slot: int,
 		"path_target": Vector3(9999, 0, 9999), "alert": 0.0,
 		"target_kind": "", "target_crew": {}, "target_pos": Vector3.ZERO,
 		"target_speed": 0.0, "last_pos": Vector3.ZERO, "vel": Vector3.ZERO,
-		"enemy_side": 1.0, "enemy_dist": 999.0, "respawn": 0.0}
+		"enemy_side": 1.0, "enemy_dist": 999.0, "respawn": 0.0,
+		"role": "patrouille"}
 
 func _build_crew() -> void:
 	for ship in m.ships:
@@ -1046,6 +1047,16 @@ func _crew_think(c: Dictionary, dt: float) -> void:
 func _deck_post(c: Dictionary) -> Vector3:
 	var ship: Dictionary = m.ships[c.ship]
 	var slot := int(c.slot)
+	# Boucle Sea of Thieves : un matelot repare, l'autre ecoque.
+	if float(ship.get("water", 0.0)) > 18.0 and slot == 1:
+		c.role = "seau"
+		ship["water"] = maxf(0.0, float(ship.water) - 0.12)
+		return Vector3(1.3, 0, 1.55)
+	if float(ship.hp) < 68.0 and slot == 0:
+		c.role = "reparation"
+		ship.hp = minf(100.0, float(ship.hp) + 0.05)
+		return Vector3(-1.35, 0, 2.55)
+	c.role = "patrouille"
 	# Intrus sur le meme pont : garder une distance de tir, pas de melee.
 	if c.target_kind != "" and c.alert > 0.35:
 		var ship_node := ship.node as Node3D
@@ -1058,8 +1069,6 @@ func _deck_post(c: Dictionary) -> Vector3:
 			goal.x = clampf(goal.x, -2.35, 2.35)
 			goal.y = clampf(goal.y, -8.4, 3.9)
 			return Vector3(goal.x, 0, goal.y)
-	if float(ship.hp) < 68.0 and slot == 0:
-		return Vector3(-1.35, 0, 2.55)
 	if float(c.enemy_dist) < 82.0:
 		var gz := -3.5 if slot == 0 else 0.0
 		if float(ship.hp) < 68.0:

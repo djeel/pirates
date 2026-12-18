@@ -2389,7 +2389,7 @@ func _build_touch_ui() -> void:
 	objets.pressed.connect(func() -> void:
 		if fps and fps.wheel:
 			fps.wheel.toggle_touch())
-	var canon_btn := _touch_btn(touch_root, "CANON", Vector2(-316, -100),
+	var canon_btn := _touch_btn(touch_root, "CANON G", Vector2(-316, -100),
 		Vector2(96, 72), Control.PRESET_BOTTOM_RIGHT)
 	canon_btn.pressed.connect(func() -> void:
 		if fps and fps.station == "cannon":

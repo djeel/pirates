@@ -137,7 +137,7 @@ func _run() -> void:
 	# Playtest 23h31 : collisions, audio spatial, echelle, canon, nage.
 	check(scene.colliders.size() > 200, "colliders arbres rochers forts presents")
 	var c0: Dictionary = scene.colliders[0]
-	var inside := Vector3(c0.pos.x, 1.0, c0.pos.y)
+	var inside := Vector3(c0.pos.x, float(c0.get("bottom", 0.0)) + 0.1, c0.pos.y)
 	var pushed: Vector3 = scene.resolve_colliders(inside)
 	check(Vector2(pushed.x, pushed.z).distance_to(c0.pos) >= float(c0.r),
 		"collision pousse le joueur hors d'un arbre ou rocher")

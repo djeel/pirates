@@ -74,6 +74,12 @@ var rng := RandomNumberGenerator.new()
 var touch_jump := false
 var touch_fire_btn := false
 var touch_interact := false
+var touch_dive := false
+var climb_kind := "mast"  # mast, hull
+var climb_side := 1.0
+var planks := 6
+var bucket_cooldown := 0.0
+var repair_acc := 0.0
 
 # Constantes du Player.gd d'origine, reprises telles quelles.
 const EYE := 1.6
@@ -83,6 +89,14 @@ const CROUCH := 2.5
 const SWIM := 5.0
 const JUMP_VELOCITY := 8.0
 const GRAVITY := 9.8 * 2.2
+# Stations espacees sur le pont agrandi (18,5 x 7,4 m), repere local :
+# proue -z, poupe +z. Aucune zone ne recouvre une autre a son centre.
+const ST_HELM := Vector2(0.0, 3.15)
+const ST_SAIL := Vector2(-1.6, -1.9)
+const ST_ANCHOR := Vector2(0.0, -7.4)
+const ST_CLIMB := Vector2(0.0, 0.85)
+const ST_REPAIR := Vector2(1.55, 2.2)
+const HULL_LADDER_Z := 1.9
 const SPYGLASS_FOV := 20.0
 const SNIPER_FOV := 40.0
 
@@ -94,8 +108,12 @@ func setup(main_node: Node3D) -> void:
 	for ship in m.ships:
 		ship["sail_amount"] = 0.0 if ship.player else 1.0
 		ship["anchored"] = bool(ship.player)
+		ship["water"] = 0.0
+		ship["anchor_t"] = 0.0
+		ship["anchor_target"] = bool(ship.player)
 		_add_wheel(ship)
 		_add_ladders(ship)
+		_add_station_props(ship)
 	_build_viewmodel()
 	_build_hud()
 	_build_wheel()
@@ -121,6 +139,10 @@ func reset_player() -> void:
 	item_raised = false
 	carrying = false
 	dead_t = 0.0
+	breath = 12.0
+	vel_y = 0.0
+	fly_vel = Vector3.ZERO
+	climb_kind = "mast"
 
 func deck_y(z: float) -> float:
 	# Pont 0.55 sous le bastingage, sections de _hull_sections.
@@ -146,12 +168,57 @@ func deck_half_width(z: float) -> float:
 	return 0.2
 
 func deck_ground(pos: Vector3) -> float:
-	# Toit de cabine accessible, escaliers lateraux en rampe.
-	if pos.z > 4.55 and pos.z < 8.15 and absf(pos.x) < 2.45:
+	# Hune du grand mat (vigie), seulement si on y est deja en hauteur.
+	if pos.y > 10.6 and Vector2(pos.x, pos.z - 0.15).length() < 1.02:
+		return 11.46
+	# Toit du chateau arriere : accessible par les escaliers lateraux,
+	# jamais en traversant un mur de cabine au niveau du pont.
+	if pos.y > 5.2 and pos.z > 4.5 and pos.z < 8.15 and absf(pos.x) < 2.5:
 		return 6.28
-	if pos.z > 3.4 and pos.z <= 4.55 and absf(pos.x) > 2.45:
-		return lerpf(deck_y(pos.z), 6.28, (pos.z - 3.4) / 1.15)
+	# Escaliers lateraux le long de la cabine : x 2,45..3,35,
+	# z 4,35..6,45, derriere les affuts de poupe, vers le toit.
+	if absf(pos.x) > 2.45 and absf(pos.x) < 3.35 and pos.z > 4.35 and pos.z <= 6.45:
+		return lerpf(deck_y(4.35), 6.28, (pos.z - 4.35) / 2.1)
 	return deck_y(pos.z)
+
+func resolve_deck_obstacles(pos: Vector3, radius := 0.32) -> Vector3:
+	# Collisions analytiques du pont : mats, cabestan, treuil, trappe,
+	# tonneaux, caisses, affuts de canon et cabine. Le couloir central
+	# |x| < 1,4 reste libre de la proue a la barre.
+	if pos.y > 5.4:
+		return pos
+	var p2 := Vector2(pos.x, pos.z)
+	var circles := [
+		[0.0, -4.5, 0.45], [0.0, 0.15, 0.45], [0.0, 4.4, 0.34],
+		[ST_ANCHOR.x, ST_ANCHOR.y, 0.58], [ST_SAIL.x, ST_SAIL.y, 0.52],
+		[ST_REPAIR.x, ST_REPAIR.y, 0.58],
+		[-2.2, -6.8, 0.44], [2.35, 2.9, 0.44],
+		[2.45, -5.6, 0.62], [2.2, -7.0, 0.62], [2.55, 1.75, 0.58],
+		[-2.3, -5.9, 0.42], [-1.5, -5.9, 0.42],
+	]
+	for c in circles:
+		var center := Vector2(c[0], c[1])
+		var min_d: float = float(c[2]) + radius
+		var d := p2 - center
+		if d.length() < min_d and d.length() > 0.001:
+			p2 = center + d.normalized() * min_d
+	# Affuts : boites alignees sur les bords.
+	for side in [-1.0, 1.0]:
+		for gz in [-3.5, 0.0, 3.5]:
+			var lo := Vector2(side * 2.75 - 0.48 - radius, gz - 0.38 - radius)
+			var hi := Vector2(side * 2.75 + 0.48 + radius, gz + 0.38 + radius)
+			if p2.x > lo.x and p2.x < hi.x and p2.y > lo.y and p2.y < hi.y:
+				var pushes := [p2.x - lo.x, hi.x - p2.x, p2.y - lo.y, hi.y - p2.y]
+				var k := pushes.find(pushes.min())
+				if k == 0: p2.x = lo.x
+				elif k == 1: p2.x = hi.x
+				elif k == 2: p2.y = lo.y
+				else: p2.y = hi.y
+	# Cabine : poussee hors du volume, sauf escaliers et toit.
+	if absf(p2.x) < 2.4 + radius and p2.y > 4.55 - radius and p2.y < 8.15:
+		if absf(p2.x) <= 2.45:
+			p2.y = 4.55 - radius
+	return Vector3(p2.x, pos.y, p2.y)
 
 func _add_ladders(ship: Dictionary) -> void:
 	# Echelles visibles : grand mat vers la hune, coque des deux bords
@@ -185,7 +252,7 @@ func _add_ladders(ship: Dictionary) -> void:
 			rm2.size = Vector3(0.09, 4.6, 0.09)
 			rm2.material = wood
 			rail2.mesh = rm2
-			rail2.position = Vector3(side * 3.72, 1.8, 4.8 + dz)
+			rail2.position = Vector3(side * 3.78, 1.8, HULL_LADDER_Z + dz)
 			root.add_child(rail2)
 		for i in 10:
 			var rung2 := MeshInstance3D.new()
@@ -196,13 +263,13 @@ func _add_ladders(ship: Dictionary) -> void:
 			cm2.material = wood
 			rung2.mesh = cm2
 			rung2.rotation.x = PI / 2.0
-			rung2.position = Vector3(side * 3.72, 0.1 + i * 0.42, 4.8)
+			rung2.position = Vector3(side * 3.78, 0.1 + i * 0.42, HULL_LADDER_Z)
 			root.add_child(rung2)
 
 func _add_wheel(ship: Dictionary) -> void:
 	# Barre visible devant le château arrière, tourne avec le gouvernail.
 	var root := Node3D.new()
-	root.position = Vector3(0, deck_y(3.55) + 1.05, 3.55)
+	root.position = Vector3(0, deck_y(ST_HELM.y) + 1.05, ST_HELM.y)
 	var wood: Material = m.mat(Color(0.36, 0.23, 0.12), 0.8)
 	var rim := MeshInstance3D.new()
 	var torus := TorusMesh.new()
@@ -233,12 +300,116 @@ func _add_wheel(ship: Dictionary) -> void:
 	(ship.node as Node3D).add_child(root)
 	ship["wheel"] = root
 
+var _mat_cache := {}
+
+func _cached_mat(col: Color) -> Material:
+	var key := str(col)
+	if not _mat_cache.has(key):
+		_mat_cache[key] = m.mat(col, 0.85)
+	return _mat_cache[key]
+
+func _merge_props(root: Node3D) -> void:
+	# Fusion des props de station par materiau : quelques draw calls
+	# par navire au lieu d'une soixantaine de petites pieces.
+	var groups := {}
+	var doomed: Array = []
+	for child in root.get_children():
+		if not child is MeshInstance3D:
+			continue
+		var mi := child as MeshInstance3D
+		var material: Material = mi.mesh.surface_get_material(0)
+		if not groups.has(material):
+			groups[material] = []
+		groups[material].append(mi)
+		doomed.append(mi)
+	for material in groups:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for mi in groups[material]:
+			st.append_from(mi.mesh, 0, mi.transform)
+		var node := MeshInstance3D.new()
+		node.mesh = st.commit()
+		node.material_override = material
+		root.add_child(node)
+	for mi in doomed:
+		root.remove_child(mi)
+		mi.queue_free()
+
+func _beam_local(parent: Node3D, a: Vector3, b: Vector3, r: float, col: Color) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = a.distance_to(b)
+	cm.radial_segments = 6
+	cm.material = _cached_mat(col)
+	mi.mesh = cm
+	mi.position = (a + b) * 0.5
+	mi.basis = Basis(Quaternion(Vector3.UP, (b - a).normalized()))
+	parent.add_child(mi)
+
+func _add_station_props(ship: Dictionary) -> void:
+	# Chaque station a un objet visible : treuil de voiles, cabestan
+	# d'ancre avec chaine, trappe de reparation avec planches et seau,
+	# escaliers du chateau arriere, haubans a enflerchures vers la hune.
+	var root := Node3D.new()
+	(ship.node as Node3D).add_child(root)
+	var wood := Color(0.42, 0.29, 0.16)
+	var dark := Color(0.16, 0.15, 0.17)
+	# Treuil des voiles, babord entre les deux mats avant.
+	var wy := deck_y(ST_SAIL.y)
+	_box(root, Vector3(0.9, 0.55, 0.7), Vector3(ST_SAIL.x, wy + 0.28, ST_SAIL.y), wood)
+	_cyl(root, 0.22, 0.22, 0.95, Vector3(ST_SAIL.x, wy + 0.72, ST_SAIL.y),
+		dark, Vector3(0, 0, PI / 2.0))
+	_beam_local(root, Vector3(ST_SAIL.x, wy + 0.8, ST_SAIL.y),
+		Vector3(0, 6.4, 0.15), 0.03, Color(0.55, 0.45, 0.30))
+	# Cabestan d'ancre a la proue, chaine vers l'etrave.
+	var ay := deck_y(ST_ANCHOR.y)
+	_cyl(root, 0.42, 0.58, 1.05, Vector3(0, ay + 0.52, ST_ANCHOR.y), wood)
+	_cyl(root, 0.62, 0.62, 0.16, Vector3(0, ay + 1.08, ST_ANCHOR.y), dark)
+	for i in 4:
+		var a := TAU * float(i) / 4.0 + 0.4
+		_beam_local(root, Vector3(0, ay + 0.95, ST_ANCHOR.y),
+			Vector3(cos(a) * 1.05, ay + 0.95, ST_ANCHOR.y + sin(a) * 1.05), 0.045, wood)
+	_beam_local(root, Vector3(0, ay + 0.7, ST_ANCHOR.y),
+		Vector3(0, deck_y(-9.2) + 0.25, -9.2), 0.05, dark)
+	# Trappe de reparation tribord : cadre, planches, seau.
+	var ry := deck_y(ST_REPAIR.y)
+	_box(root, Vector3(1.15, 0.14, 1.15), Vector3(ST_REPAIR.x, ry + 0.07, ST_REPAIR.y), dark)
+	_box(root, Vector3(0.95, 0.10, 0.30), Vector3(ST_REPAIR.x, ry + 0.18, ST_REPAIR.y - 0.25), wood, Vector3(0, 0.25, 0))
+	_box(root, Vector3(0.95, 0.10, 0.30), Vector3(ST_REPAIR.x, ry + 0.28, ST_REPAIR.y + 0.18), wood, Vector3(0, -0.18, 0))
+	_cyl(root, 0.24, 0.18, 0.38, Vector3(ST_REPAIR.x - 0.85, ry + 0.19, ST_REPAIR.y + 0.55),
+		Color(0.50, 0.40, 0.30))
+	# Escaliers lateraux du chateau arriere, marches visibles.
+	for side in [-1.0, 1.0]:
+		for i in 9:
+			var t := float(i) / 8.0
+			var z := lerpf(4.50, 6.40, t)
+			var y := lerpf(deck_y(4.35), 6.28, (z - 4.35) / 2.1)
+			_box(root, Vector3(0.88, 0.14, 0.34), Vector3(side * 2.88, y - 0.07, z), wood)
+		_box(root, Vector3(0.88, 0.14, 0.7), Vector3(side * 2.88, 6.21, 6.60), wood)
+		_beam_local(root, Vector3(side * 3.28, deck_y(4.35) + 0.95, 4.40),
+			Vector3(side * 3.28, 7.15, 6.45), 0.04, wood)
+	# Haubans du grand mat avec enflerchures, des deux bords.
+	for side in [-1.0, 1.0]:
+		var top := Vector3(0, 11.15, 0.15)
+		var a1 := Vector3(side * 3.30, 3.80, -0.95)
+		var a2 := Vector3(side * 3.30, 3.80, 1.25)
+		_beam_local(root, a1, top, 0.035, Color(0.20, 0.16, 0.12))
+		_beam_local(root, a2, top, 0.035, Color(0.20, 0.16, 0.12))
+		for i in range(1, 11):
+			var t := float(i) / 11.0
+			_beam_local(root, a1.lerp(top, t), a2.lerp(top, t), 0.022,
+				Color(0.45, 0.36, 0.24))
+
+	_merge_props(root)
+
 func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color,
 		rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
-	bm.material = m.mat(col, 0.75)
+	bm.material = _cached_mat(col)
 	mi.mesh = bm
 	mi.position = pos
 	mi.rotation = rot
@@ -252,7 +423,7 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float,
 	cm.top_radius = r_top
 	cm.bottom_radius = r_bot
 	cm.height = h
-	cm.material = m.mat(col, 0.7)
+	cm.material = _cached_mat(col)
 	mi.mesh = cm
 	mi.position = pos
 	mi.rotation = rot
@@ -441,17 +612,20 @@ func equip(item_name: String) -> void:
 func _build_pickups() -> void:
 	# Bananes et caisses de munitions d'origine, scripts tels quels,
 	# posées sur chaque pont et dans chaque fort.
+	# Entre les canons, symetriques, hors des stations et des caisses.
 	for ship in m.ships:
 		_add_pickup("res://scripts/world/AmmoBox.gd", ship.node,
-			Vector3(-2.4, deck_y(2.5) + 0.25, 2.5), "ammo")
+			Vector3(-2.35, deck_y(1.75) + 0.25, 1.75), "ammo")
 		_add_pickup("res://scripts/world/Banana.gd", ship.node,
-			Vector3(2.4, deck_y(-4.5) + 0.35, -4.5), "food")
+			Vector3(2.35, deck_y(-1.75) + 0.35, -1.75), "food")
+	# Forts miroirs : pres de la porte, dans la cour, jamais dans un mur.
 	for team in 2:
 		var bp: Vector2 = m.bases[team]
+		var dir_c := 1.0 if team == 0 else -1.0
 		_add_pickup("res://scripts/world/AmmoBox.gd", self,
-			Vector3(bp.x + 4.0, 6.2, bp.y + 4.0), "ammo")
+			Vector3(bp.x + dir_c * 6.5, 6.2, bp.y + 1.6), "ammo")
 		_add_pickup("res://scripts/world/Banana.gd", self,
-			Vector3(bp.x - 4.0, 6.3, bp.y - 4.0), "food")
+			Vector3(bp.x + dir_c * 6.5, 6.3, bp.y - 1.6), "food")
 
 func _add_pickup(script_path: String, parent: Node, pos: Vector3, kind: String) -> void:
 	var node: Node3D = load(script_path).new()
@@ -463,14 +637,15 @@ func _add_pickup(script_path: String, parent: Node, pos: Vector3, kind: String) 
 func nearest_pickup() -> Dictionary:
 	var ppos := player_world_pos()
 	var best: Dictionary = {}
-	var best_d := 3.2
+	var best_d := 2.3
 	for pk in pickups:
 		if not is_instance_valid(pk.node):
 			continue
 		var d := ppos.distance_to((pk.node as Node3D).global_position)
 		if d < best_d:
 			best_d = d
-			best = pk
+			best = pk.duplicate()
+			best["dist"] = d
 	return best
 
 # Méthodes appelées par Banana.gd et AmmoBox.gd d'origine.
@@ -653,23 +828,24 @@ func _build_crew() -> void:
 			var node := _humanoid(ship.team)
 			add_child(node)
 			crew.append({"team": ship.team, "ship": ship.id, "fort": -1,
-				"node": node, "local": Vector3(1.7 if i == 0 else -1.7,
-				3.2, -2.2 + i * 4.4), "world": Vector3.ZERO,
+				"node": node, "local": Vector3(1.1 if i == 0 else -1.1,
+				3.2, -2.6 + i * 5.2), "world": Vector3.ZERO,
 				"hp": 60.0, "shoot_t": rng.randf_range(1.0, 3.0),
 				"patrol_t": rng.randf() * 4.0, "target": Vector3.ZERO,
-				"respawn": 0.0})
+				"respawn": 0.0, "role": "patrouille", "slot": i})
 	for team in 2:
 		for i in 3:
 			var node := _humanoid(team)
 			add_child(node)
 			var bp: Vector2 = m.bases[team]
-			var start := Vector3(bp.x + (6.0 if team == 0 else -6.0),
-				6.0, bp.y + (i - 1) * 5.0)
+			var dir_c := 1.0 if team == 0 else -1.0
+			var start := Vector3(bp.x + dir_c * 6.0,
+				6.0, bp.y + (i - 1) * 3.2)
 			crew.append({"team": team, "ship": -1, "fort": team,
 				"node": node, "local": Vector3.ZERO, "world": start,
 				"hp": 60.0, "shoot_t": rng.randf_range(1.0, 3.0),
 				"patrol_t": rng.randf() * 4.0, "target": start,
-				"respawn": 0.0})
+				"respawn": 0.0, "role": "garde", "slot": i})
 
 func crew_world_pos(c: Dictionary) -> Vector3:
 	if c.ship >= 0:
@@ -698,32 +874,59 @@ func _update_crew(dt: float) -> void:
 			continue
 		var node := c.node as Node3D
 		var pos := crew_world_pos(c)
-		# Patrouille simple : postes sur le pont, ronde dans le fort.
+		# Equipage coherent : reparation et seau si la coque prend
+		# l'eau, canon du bord engage, sinon patrouille par couloir.
 		c.patrol_t -= dt
-		if c.patrol_t <= 0.0:
+		if c.ship >= 0:
+			var ship0: Dictionary = m.ships[c.ship]
+			if float(ship0.get("water", 0.0)) > 18.0 and int(c.slot) == 0:
+				c.role = "seau"
+				c.target = Vector3(ST_REPAIR.x - 0.9, 0, ST_REPAIR.y)
+				if Vector2(c.local.x, c.local.z).distance_to(
+						Vector2(c.target.x, c.target.z)) < 1.1:
+					ship0["water"] = maxf(0.0, float(ship0.water) - 9.0 * dt)
+			elif ship0.hp < 82.0 and int(c.slot) == 1:
+				c.role = "reparation"
+				c.target = Vector3(ST_REPAIR.x - 0.9, 0, ST_REPAIR.y + 0.9)
+				if Vector2(c.local.x, c.local.z).distance_to(
+						Vector2(c.target.x, c.target.z)) < 1.1:
+					ship0.hp = minf(100.0, ship0.hp + 1.6 * dt)
+					ship0.sail_hp = minf(100.0, ship0.sail_hp + 1.0 * dt)
+			elif c.patrol_t <= 0.0:
+				c.patrol_t = rng.randf_range(3.5, 6.5)
+				c.role = "patrouille"
+				var posts := [Vector3(1.1, 0, -5.6), Vector3(-1.1, 0, -2.6),
+					Vector3(1.1, 0, 0.9), Vector3(-1.1, 0, 2.6),
+					Vector3(0.9, 0, -7.6), Vector3(-0.9, 0, 1.2)]
+				c.target = posts[rng.randi() % posts.size()]
+		elif c.patrol_t <= 0.0:
 			c.patrol_t = rng.randf_range(3.0, 6.0)
 			if c.ship >= 0:
 				c.target = Vector3(rng.randf_range(-2.2, 2.2), 0,
 					rng.randf_range(-6.2, 3.0))
 			else:
 				var bp: Vector2 = m.bases[c.fort]
-				c.target = Vector3(bp.x + rng.randf_range(-7, 7), 5.95,
-					bp.y + rng.randf_range(-7, 7))
+				var dir_c := 1.0 if c.fort == 0 else -1.0
+				c.target = Vector3(bp.x + dir_c * rng.randf_range(1.0, 8.0), 5.95,
+					bp.y + rng.randf_range(-6.5, 6.5))
 				c.target = m.resolve_colliders(c.target, 0.42)
-		var speed := 1.7
+		var speed := 1.9 if c.role in ["seau", "reparation"] else 1.55
 		if c.ship >= 0:
 			var d: Vector3 = c.target - c.local
 			d.y = 0
-			if d.length() > 0.4:
+			if d.length() > 0.35:
 				c.local += d.normalized() * speed * dt
+				c.local = resolve_deck_obstacles(c.local, 0.34)
 				c.local.x = clampf(c.local.x,
-					-deck_half_width(c.local.z) + 0.4,
-					deck_half_width(c.local.z) - 0.4)
+					-deck_half_width(c.local.z) + 0.42,
+					deck_half_width(c.local.z) - 0.42)
+				c.local.z = clampf(c.local.z, -8.6, 4.1)
 			c.local.y = deck_y(c.local.z)
 			pos = crew_world_pos(c)
 			node.position = pos
 			var ship: Dictionary = m.ships[c.ship]
-			node.rotation.y = -ship.heading + (atan2(d.x, d.z) if d.length() > 0.4 else 0.0)
+			if d.length() > 0.35:
+				node.rotation.y = -ship.heading + atan2(d.x, d.z)
 		else:
 			var path := nav_path(c.world, c.target)
 			var goal: Vector3 = path[1] if path.size() > 1 else c.target
@@ -731,6 +934,7 @@ func _update_crew(dt: float) -> void:
 			d2.y = 0
 			if d2.length() > 0.5:
 				c.world += d2.normalized() * speed * dt
+				c.world = m.resolve_colliders(c.world, 0.42)
 				node.rotation.y = atan2(-d2.x, -d2.z)
 			c.world.y = ground_height(Vector2(c.world.x, c.world.z))
 			# Gardes solides : donjon, batiments et murs les arretent,
@@ -742,9 +946,15 @@ func _update_crew(dt: float) -> void:
 		c.shoot_t -= dt
 		if c.team == 1 and m.game_state == "playing" and dead_t <= 0.0:
 			var dist := pos.distance_to(ppos)
-			# Ligne de vue reelle : pas de tir a travers mur ou arbre.
-			if dist < 48.0 and c.shoot_t <= 0.0 and not m.segment_blocked_colliders(
-					pos + Vector3(0, 1.4, 0), ppos + Vector3(0, 1.2, 0)):
+			# Ligne de vue reelle : murs, arbres, iles, pas sur plongeur.
+			var eye_under: bool = eye_pos().y < m.wave_height(
+				Vector2(ppos.x, ppos.z), m.time) - 0.1
+			var blocked: bool = m.Logic.segment_blocked(
+				Vector2(pos.x, pos.z), Vector2(ppos.x, ppos.z), m.islands) \
+				or m.segment_blocked_colliders(
+					pos + Vector3(0, 1.4, 0), ppos + Vector3(0, 1.2, 0))
+			if dist < 42.0 and dist > 2.0 and c.shoot_t <= 0.0 \
+					and not eye_under and not blocked:
 				var diff: Dictionary = m.difficulty_params()
 				c.shoot_t = rng.randf_range(2.2, 3.6) / float(diff.reaction)
 				m._play("cannon", pos + Vector3(0, 1.4, 0), -13.0)
@@ -916,6 +1126,15 @@ func attack() -> void:
 			lantern_on = not lantern_on
 			_sync_lantern()
 		"bucket":
+			# Seau : ecoper l'eau de cale sur le pont, remplir en nage.
+			if bucket_cooldown <= 0.0:
+				bucket_cooldown = 0.9
+				if mode == "deck":
+					var bship: Dictionary = m.ships[deck_ship]
+					if float(bship.get("water", 0.0)) > 0.5:
+						bship["water"] = maxf(0.0, float(bship.water) - 16.0)
+						m._show_msg("Seau vide par-dessus bord : eau %d %%" % int(bship.water))
+						m._play("splash", player_world_pos(), -9.0)
 			var node: Node3D = view_nodes.get("bucket")
 			if node:
 				var tw := create_tween()
@@ -1047,18 +1266,30 @@ func _swing_saber() -> void:
 			damage_crew(c, 40.0)
 
 
+func cannon_aim_dir() -> Vector3:
+	# Traverse et elevation bornees comme un vrai affut : le joueur
+	# vise dans le secteur du bord, jamais a travers son propre navire.
+	var ship: Dictionary = m.ships[station_ship]
+	var side_yaw: float = -ship.heading - cannon_side * PI / 2.0
+	var dyaw: float = wrapf(yaw - side_yaw, -PI, PI)
+	var clamped_yaw: float = side_yaw + clampf(dyaw, -0.68, 0.68)
+	var clamped_pitch: float = clampf(pitch, -0.10, 0.52)
+	return Vector3(-sin(clamped_yaw) * cos(clamped_pitch),
+		sin(clamped_pitch), -cos(clamped_yaw) * cos(clamped_pitch))
+
 func fire_cannon() -> void:
-	if cannon_reload > 0.0:
+	if cannon_reload > 0.0 or station != "cannon":
 		return
 	var ship: Dictionary = m.ships[station_ship]
-	cannon_reload = 3.2
-	ship.reload[cannon_side] = 3.2
+	if ship.sinking > 0.0:
+		return
+	cannon_reload = m.Logic.RELOAD_TIME
+	ship.reload[cannon_side] = m.Logic.RELOAD_TIME
 	ship.recoil_t[cannon_side] = 0.0
 	m.stat_shots += 1
-	var origin_local := Vector3(cannon_side * 3.9, 3.65, cannon_gz)
+	var origin_local := Vector3(cannon_side * 4.55, 3.62, cannon_gz)
 	var origin: Vector3 = (ship.node as Node3D).to_global(origin_local)
-	var dir := look_dir()
-	# Le boulet part dans la direction visée, vitesse du navire incluse.
+	var dir := cannon_aim_dir()
 	var node := MeshInstance3D.new()
 	var sph := SphereMesh.new()
 	sph.radius = 0.42
@@ -1070,22 +1301,29 @@ func fire_cannon() -> void:
 	node.add_child(trail)
 	m.add_child(node)
 	m.balls.append({"node": node, "trail": trail,
-		"vel": dir * 62.0 + Vector3(ship.vel.x, 0, ship.vel.y) * 0.6,
-		"team": ship.team, "owner": 0, "life": 3.2})
+		"vel": dir * 58.0 + Vector3(ship.vel.x, 0, ship.vel.y) * 0.6,
+		"team": ship.team, "owner": 0, "life": 3.0})
 	m._muzzle_smoke(origin + dir * 1.2, Vector2(dir.x, dir.z).normalized())
 	m._burst(origin + dir * 1.4, Color(1, 0.72, 0.35), 14, 6.0)
 	m._play("cannon", origin, -3.0)
 	m.add_cam_shake(0.5)
-	pitch = clampf(pitch + 0.05, -1.35, 1.35)
+	pitch = clampf(pitch + 0.04, -0.10, 0.52)
 
 func launch_from_cannon() -> void:
-	# Canon humain, signature Sea of Thieves : on entre, on vise, on
-	# vole. Atterrissage eau sans degats, pont ou sol avec degats de
-	# chute selon la vitesse verticale.
+	# Canon humain : on se charge dans le fut, visee bornee comme le
+	# tir, rechargement du bord consomme. Eau sans degats, pont et
+	# sol avec degats de chute selon la vitesse verticale d'impact.
+	if station != "cannon" or cannon_reload > 0.0:
+		if station == "cannon":
+			m._show_msg("Canon en rechargement...")
+		return
 	var ship: Dictionary = m.ships[station_ship]
+	cannon_reload = m.Logic.RELOAD_TIME
+	ship.reload[cannon_side] = m.Logic.RELOAD_TIME
+	ship.recoil_t[cannon_side] = 0.0
 	world_pos = (ship.node as Node3D).to_global(
-		Vector3(cannon_side * 3.9, 3.9, cannon_gz))
-	fly_vel = look_dir() * 40.0 + Vector3(0, 7.0, 0) \
+		Vector3(cannon_side * 4.55, 3.95, cannon_gz))
+	fly_vel = cannon_aim_dir() * 38.0 + Vector3(0, 6.5, 0) \
 		+ Vector3(ship.vel.x, 0, ship.vel.y) * 0.5
 	station = ""
 	mode = "fly"
@@ -1097,70 +1335,142 @@ func launch_from_cannon() -> void:
 # --- Stations ----------------------------------------------------------
 
 func nearest_station() -> Array:
-	# [nom, ship_id, side, gz, libellé]
-	if mode != "deck":
+	# [nom, ship_id, side, gz, libelle, distance] : la plus proche
+	# gagne, hauteur comprise, aucun recouvrement au centre d'une zone.
+	if mode != "deck" or local_pos.y > 5.2:
 		return []
 	var ship: Dictionary = m.ships[deck_ship]
-	var p := local_pos
-	if p.distance_to(Vector3(0, p.y, 3.55)) < 1.9:
-		return ["helm", deck_ship, 0.0, 0.0, "F > prendre la barre"]
-	if p.distance_to(Vector3(1.7, p.y, 0.15)) < 1.9:
-		return ["sail", deck_ship, 0.0, 0.0,
-			"F > régler les voiles (%d %%)" % int(ship.sail_amount * 100)]
-	if p.distance_to(Vector3(0, p.y, -7.4)) < 2.1:
-		return ["anchor", deck_ship, 0.0, 0.0,
-			"F > relever l'ancre" if ship.anchored else "F > jeter l'ancre"]
-	if p.distance_to(Vector3(0, p.y, 0.85)) < 1.5:
-		return ["climb", deck_ship, 0.0, 0.0, "F > grimper au grand mât"]
+	var p := Vector2(local_pos.x, local_pos.z)
+	var own: bool = deck_ship == 0
+	var cands: Array = []
+	if own:
+		cands.append(["helm", ST_HELM, 1.45, "F > prendre la barre"])
+		cands.append(["sail", ST_SAIL, 1.35,
+			"F > treuil des voiles (%d %%)" % int(float(ship.sail_amount) * 100)])
+		if ship.hp < 99.5 or ship.sail_hp < 99.5:
+			cands.append(["repair", ST_REPAIR, 1.45,
+				"F > reparer a la trappe (planches %d)" % planks])
+	cands.append(["anchor", ST_ANCHOR, 1.65,
+		"F > relever l'ancre au cabestan" if ship.anchored else "F > jeter l'ancre au cabestan"])
+	cands.append(["climb", ST_CLIMB, 1.25, "F > grimper au grand mat"])
 	for side in [-1.0, 1.0]:
 		for gz in [-3.5, 0.0, 3.5]:
-			if p.distance_to(Vector3(side * 2.25, p.y, gz)) < 1.6:
-				return ["cannon", deck_ship, side, gz, "F > servir ce canon"]
-	if p.distance_to(Vector3(-2.2, p.y, 2.6)) < 1.8 and ship.hp < 100.0:
-		return ["repair", deck_ship, 0.0, 0.0, "F > réparer la coque"]
-	return []
+			cands.append(["cannon", Vector2(side * 2.25, gz), 1.35,
+				"F > servir ce canon", side, gz])
+	var best: Array = []
+	var best_d := 999.0
+	for c in cands:
+		var d: float = p.distance_to(c[1])
+		if d < float(c[2]) and d < best_d:
+			best_d = d
+			best = [c[0], deck_ship,
+				float(c[4]) if c.size() > 4 else 0.0,
+				float(c[5]) if c.size() > 5 else 0.0, c[3], d]
+	return best
+
+func nearest_hull_ladder() -> Array:
+	# [ship_id, side, distance] depuis l'eau ou le sol, pres d'une
+	# echelle de coque visible (z local HULL_LADDER_Z, deux bords).
+	if mode != "swim" and mode != "world":
+		return []
+	var best: Array = []
+	var best_d := 2.6
+	for ship in m.ships:
+		if ship.sinking > 0.0:
+			continue
+		var local: Vector3 = (ship.node as Node3D).to_local(world_pos)
+		for side in [-1.0, 1.0]:
+			var d := Vector2(local.x - side * 3.78, local.z - HULL_LADDER_Z).length()
+			if d < best_d and local.y < deck_y(HULL_LADDER_Z) + 0.4:
+				best_d = d
+				best = [ship.id, side, d]
+	return best
 
 func interact() -> void:
 	if mode == "climb":
-		mode = "deck"
-		local_pos = Vector3(0.9, deck_y(0.85), 0.85)
+		if climb_kind == "hull":
+			# En haut de l'echelle de coque : on enjambe le pavois.
+			if local_pos.y > deck_y(HULL_LADDER_Z) - 0.55:
+				mode = "deck"
+				local_pos = Vector3(climb_side * 2.72,
+					deck_y(HULL_LADDER_Z), HULL_LADDER_Z)
+				vel_y = 0.0
+				m._show_msg("A bord !")
+			else:
+				mode = "swim"
+				world_pos = player_world_pos()
+				m._show_msg("Retour a l'eau.")
+		elif local_pos.y > 10.7:
+			# Sommet du mat : on passe sur la hune, la vigie.
+			mode = "deck"
+			local_pos = Vector3(0, 11.46, 0.15)
+			vel_y = 0.0
+			m._show_msg("Vigie : la mer entiere sous les yeux.")
+		else:
+			mode = "deck"
+			local_pos.x = 1.05
+			vel_y = 0.0
 		return
 	if station != "":
 		station = ""
 		return
+	# Echelle de coque depuis l'eau : prioritaire sur les pickups.
+	var ladder := nearest_hull_ladder()
+	if not ladder.is_empty():
+		deck_ship = int(ladder[0])
+		climb_side = float(ladder[1])
+		climb_kind = "hull"
+		mode = "climb"
+		var ship_l: Dictionary = m.ships[deck_ship]
+		var local_l: Vector3 = (ship_l.node as Node3D).to_local(world_pos)
+		local_pos = Vector3(climb_side * 3.72,
+			clampf(local_l.y, 0.1, deck_y(HULL_LADDER_Z)), HULL_LADDER_Z)
+		m._show_msg("Echelle de coque : Z monter, S descendre, F enjamber.")
+		return
 	var st := nearest_station()
+	var pk := nearest_pickup()
+	# Le plus proche gagne : une banane ne masque plus une station.
+	if not pk.is_empty() and (st.is_empty() or float(pk.dist) < float(st[5])):
+		(pk.node as Node).interact(self)
+		if pk.kind == "food" and not is_instance_valid(pk.node):
+			pk.respawn = 30.0
+		return
 	if st.is_empty():
-		var pk := nearest_pickup()
-		if not pk.is_empty():
-			(pk.node as Node).interact(self)
-			if pk.kind == "food":
-				pk.respawn = 30.0
 		return
 	var ship: Dictionary = m.ships[int(st[1])]
+	station_ship = int(st[1])
 	match String(st[0]):
 		"anchor":
-			ship.anchored = not ship.anchored
-			m._show_msg("Ancre relevée, on appareille !" if not ship.anchored
-				else "Ancre jetée.")
+			# Cabestan : la manoeuvre prend une seconde, pas un clic.
+			ship["anchor_target"] = not bool(ship.anchored)
+			ship["anchor_t"] = 1.1
+			m._show_msg("Cabestan : ancre en cours de manoeuvre...")
 			m._play_ui("ui_switch")
-		"repair":
-			ship.hp = minf(100.0, ship.hp + 18.0)
-			ship.sail_hp = minf(100.0, ship.sail_hp + 12.0)
-			m._show_msg("Coque réparée : %d %%" % int(ship.hp))
-			m._play("hit", eye_pos(), -10.0)
 		"climb":
 			mode = "climb"
-			local_pos = Vector3(0, deck_y(0.85), 0.85)
-			m._show_msg("Échelle du grand mât : Z monter, S descendre, F lâcher.")
-		_:
-			station = String(st[0])
-			station_ship = int(st[1])
+			climb_kind = "mast"
+			local_pos = Vector3(0, deck_y(ST_CLIMB.y), ST_CLIMB.y)
+			m._show_msg("Echelle du grand mat : Z monter, S descendre, F hune ou lacher.")
+		"repair":
+			if planks <= 0 and ship.hp < 60.0:
+				m._show_msg("Plus de planches : la reparation sera lente.")
+			station = "repair"
+			local_pos = Vector3(ST_REPAIR.x - 0.95, deck_y(ST_REPAIR.y), ST_REPAIR.y)
+			repair_acc = 0.0
+		"helm":
+			station = "helm"
+			local_pos = Vector3(0, deck_y(3.72), 3.72)
+		"sail":
+			station = "sail"
+			local_pos = Vector3(ST_SAIL.x + 0.85, deck_y(ST_SAIL.y), ST_SAIL.y)
+		"cannon":
+			station = "cannon"
 			cannon_side = float(st[2])
 			cannon_gz = float(st[3])
-			if station == "helm":
-				local_pos = Vector3(0, deck_y(4.25), 4.25)
-			if station == "cannon":
-				local_pos = Vector3(cannon_side * 1.85, deck_y(cannon_gz), cannon_gz)
+			local_pos = Vector3(cannon_side * 1.80, deck_y(cannon_gz), cannon_gz)
+			# Regarder vers le travers du bord servi.
+			yaw = -ship.heading - cannon_side * PI / 2.0
+			pitch = clampf(pitch, 0.02, 0.40)
 
 # --- Contrôle du navire joueur (appelé par main) -----------------------
 
@@ -1184,7 +1494,8 @@ func ship_control(ship: Dictionary, dt: float) -> void:
 	if not ship.anchored:
 		target = 24.0 * float(ship.sail_amount) \
 			* m.Logic.wind_factor(ship.heading, m.wind_to) * m.wind_strength \
-			* m.Logic.sail_speed_factor(ship.sail_hp)
+			* m.Logic.sail_speed_factor(ship.sail_hp) \
+			* clampf(1.0 - float(ship.get("water", 0.0)) / 260.0, 0.55, 1.0)
 		if carrying:
 			target *= 1.05
 	var rate := 2.6 if target > ship.speed else 1.7
@@ -1213,11 +1524,47 @@ func move_input() -> Vector2:
 		v = m.joy_value
 	return v.normalized() if v.length() > 1.0 else v
 
+func _update_ship_states(dt: float) -> void:
+	# Eau de cale, manoeuvre d'ancre et reparation canalisee.
+	for ship in m.ships:
+		if ship.sinking > 0.0:
+			continue
+		if float(ship.get("anchor_t", 0.0)) > 0.0:
+			ship["anchor_t"] = float(ship.anchor_t) - dt
+			if float(ship.anchor_t) <= 0.0:
+				ship.anchored = bool(ship.anchor_target)
+				if ship.id == 0:
+					m._show_msg("Ancre relevee, on appareille !" if not ship.anchored
+						else "Ancre jetee, navire au mouillage.")
+		var water := float(ship.get("water", 0.0))
+		if ship.hp < 55.0:
+			water = minf(100.0, water + (55.0 - ship.hp) / 55.0 * 2.4 * dt)
+		elif water > 0.0:
+			water = maxf(0.0, water - 0.35 * dt)
+		ship["water"] = water
+		if water >= 100.0:
+			ship.hp = maxf(1.0, ship.hp - 1.8 * dt)
+	if station == "repair":
+		var ship: Dictionary = m.ships[station_ship]
+		var rate := 6.5 if planks > 0 else 2.2
+		ship.hp = minf(100.0, ship.hp + rate * dt)
+		ship.sail_hp = minf(100.0, ship.sail_hp + 4.0 * dt)
+		repair_acc += rate * dt
+		if repair_acc >= 22.0 and planks > 0:
+			repair_acc = 0.0
+			planks -= 1
+			m._play("hit", eye_pos(), -12.0)
+		if ship.hp >= 99.5 and ship.sail_hp >= 99.5:
+			station = ""
+			m._show_msg("Coque et voiles remises a neuf.")
+
 func update(dt: float) -> void:
 	if not active:
 		return
 	_update_crew(dt)
 	cannon_reload = maxf(0.0, cannon_reload - dt)
+	bucket_cooldown = maxf(0.0, bucket_cooldown - dt)
+	_update_ship_states(dt)
 	swing_t += dt
 	recoil_t += dt
 	swap_t = maxf(0.0, swap_t - dt)
@@ -1261,8 +1608,7 @@ func update(dt: float) -> void:
 			delta += -m.joy_value.y * dt * 0.45
 		if delta != 0.0:
 			ship.sail_amount = clampf(float(ship.sail_amount) + delta, 0.0, 1.0)
-			if ship.sail_amount > 0.05:
-				ship.anchored = false
+			# Hisser ne releve plus l'ancre tout seul : cabestan requis.
 	var moving := false
 	if station == "":
 		moving = _move_player(dt)
@@ -1299,13 +1645,60 @@ func update(dt: float) -> void:
 	_update_camera(dt)
 	_update_hud()
 
+func _push_out_of_hulls(pos: Vector3) -> Vector3:
+	# Coques solides en nage, au sol et en vol bas : on ne traverse
+	# plus un navire par dessous. Les echelles de coque restent
+	# approchables (couloir libre autour de HULL_LADDER_Z).
+	for ship in m.ships:
+		if ship.sinking > 0.0:
+			continue
+		var node := ship.node as Node3D
+		var local: Vector3 = node.to_local(pos)
+		if local.z < -9.6 or local.z > 8.3:
+			continue
+		if local.y > deck_y(clampf(local.z, -9.3, 7.9)) - 0.25:
+			continue
+		var hw := deck_half_width(clampf(local.z, -9.3, 7.9)) + 0.38
+		if absf(local.x) < hw and absf(local.z - HULL_LADDER_Z) > 0.85:
+			local.x = signf(local.x if absf(local.x) > 0.01 else 1.0) * hw
+			pos = node.to_global(local)
+	return pos
+
+func _land_on_deck_if_close() -> bool:
+	# Atterrissage reel sur un pont, un toit ou la hune en vol ou en
+	# saut depuis le monde : pas de touche a tenir, degats de chute.
+	for ship in m.ships:
+		if ship.sinking > 0.0:
+			continue
+		var local: Vector3 = (ship.node as Node3D).to_local(world_pos)
+		if local.z < -9.4 or local.z > 8.1:
+			continue
+		if absf(local.x) > deck_half_width(clampf(local.z, -9.3, 7.9)) + 0.15:
+			continue
+		var ground := deck_ground(local)
+		if local.y <= ground + 0.45 and local.y > ground - 1.1:
+			var impact := -fly_vel.y if mode == "fly" else -vel_y
+			mode = "deck"
+			deck_ship = ship.id
+			local_pos = Vector3(local.x, ground, local.z)
+			local_pos = resolve_deck_obstacles(local_pos)
+			vel_y = 0.0
+			fly_vel = Vector3.ZERO
+			if impact > 15.0:
+				damage_player((impact - 15.0) * 1.5)
+				m._show_msg("Atterrissage brutal sur le pont !")
+			else:
+				m._show_msg("A bord !" if ship.team == 0 else "Abordage !")
+			return true
+	return false
+
 func _move_player(dt: float) -> bool:
 	var input_v := move_input()
 	var run := Input.is_key_pressed(KEY_SHIFT)
 	crouching = Input.is_key_pressed(KEY_CTRL) and mode != "swim"
 	var speed := CROUCH if crouching else (RUN if run else WALK)
 	if mode == "swim":
-		speed = SWIM * (1.4 if run else 1.0)
+		speed = SWIM * (1.35 if run else 1.0)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	var wish := (right * input_v.x - fwd * input_v.y)
@@ -1315,24 +1708,36 @@ func _move_player(dt: float) -> bool:
 	touch_jump = false
 	if mode == "climb":
 		var climb_v := 0.0
-		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W):
+		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			climb_v += 1.0
-		if Input.is_key_pressed(KEY_S):
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 			climb_v -= 1.0
 		if m.touch_mode:
 			climb_v += -m.joy_value.y
-		local_pos.y = clampf(local_pos.y + climb_v * 3.2 * dt,
-			deck_y(0.85), 11.45)
-		local_pos.x = 0.0
-		local_pos.z = 0.85
-		if jump:
-			mode = "deck"
-			vel_y = 4.5
-			local_pos.x = 1.1
+		climb_v = clampf(climb_v, -1.0, 1.0)
+		if climb_kind == "hull":
+			local_pos.y = clampf(local_pos.y + climb_v * 2.6 * dt,
+				0.05, deck_y(HULL_LADDER_Z) + 0.15)
+			local_pos.x = climb_side * 3.72
+			local_pos.z = HULL_LADDER_Z
+			if local_pos.y >= deck_y(HULL_LADDER_Z) + 0.1 and climb_v > 0.0:
+				interact()  # enjambe le pavois en haut
+		else:
+			local_pos.y = clampf(local_pos.y + climb_v * 3.1 * dt,
+				deck_y(ST_CLIMB.y), 11.45)
+			local_pos.x = 0.0
+			local_pos.z = ST_CLIMB.y
+			if jump:
+				mode = "deck"
+				vel_y = 4.2
+				local_pos.x = 1.15 if cos(yaw) >= 0.0 else -1.15
 		return climb_v != 0.0
 	if mode == "fly":
 		fly_vel.y -= GRAVITY * 0.72 * dt
 		world_pos += fly_vel * dt
+		if _land_on_deck_if_close():
+			return true
+		world_pos = _push_out_of_hulls(world_pos)
 		# Vol solide : murs, tours et arbres arretent le canon humain
 		# sous leur top, on passe au-dessus sinon.
 		world_pos = m.resolve_colliders(world_pos, 0.42)
@@ -1340,113 +1745,108 @@ func _move_player(dt: float) -> bool:
 		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
 		if world_pos.y <= wy + 0.2 and gy < wy:
 			mode = "swim"
-			world_pos.y = wy - 0.4
+			world_pos.y = wy - 0.45
+			fly_vel = Vector3.ZERO
 			m._play("splash", world_pos, -6.0)
 			m._burst(world_pos + Vector3(0, 0.6, 0), Color(0.82, 0.94, 0.98), 26, 9.0)
-			m._show_msg("Plouf. Approche une échelle de coque, F pour monter.")
+			m._show_msg("Plouf. Echelle de coque a mi-navire, F pour monter.")
 		elif world_pos.y <= gy:
 			world_pos.y = gy
-			if fly_vel.y < -16.0:
-				damage_player((-fly_vel.y - 16.0) * 1.6)
+			if fly_vel.y < -15.0:
+				damage_player((-fly_vel.y - 15.0) * 1.5)
 			mode = "world"
 			vel_y = 0.0
-		else:
-			_try_board()
+			fly_vel = Vector3.ZERO
 		return true
 	if mode == "deck":
 		var ship: Dictionary = m.ships[deck_ship]
-		# Direction monde > locale du navire (lacet seul).
+		if ship.sinking > 0.0:
+			# Le navire coule sous les pieds : on passe a la mer.
+			world_pos = player_world_pos()
+			mode = "swim"
+			station = ""
+			m._show_msg("Le navire coule, a la mer !")
+			return true
 		var basis_y := Basis(Vector3.UP, ship.heading)
 		var local_wish := basis_y * wish
+		var prev_y := local_pos.y
 		local_pos += local_wish * speed * dt
+		local_pos = resolve_deck_obstacles(local_pos)
 		var ground := deck_ground(local_pos)
-		if jump and local_pos.y <= ground + 0.05:
+		var grounded: bool = prev_y <= ground + 0.55 and vel_y <= 0.0
+		if jump and local_pos.y <= ground + 0.08:
 			vel_y = JUMP_VELOCITY
+			grounded = false
 		vel_y -= GRAVITY * dt
 		local_pos.y += vel_y * dt
-		var hw := deck_half_width(local_pos.z) - 0.32
-		var over_edge := absf(local_pos.x) > hw or local_pos.z < -9.4 \
-			or local_pos.z > 8.0
+		var hw := deck_half_width(clampf(local_pos.z, -9.3, 7.9)) - 0.30
+		var on_roof: bool = local_pos.y > 5.2 and local_pos.z > 4.5
+		var over_edge := (absf(local_pos.x) > hw and not on_roof) \
+			or local_pos.z < -9.35 or local_pos.z > 8.05
 		if local_pos.y <= ground and not over_edge:
+			if vel_y < -14.0 and not grounded:
+				damage_player((-vel_y - 14.0) * 1.4)
+				m._show_msg("Chute rude sur le pont.")
 			local_pos.y = ground
 			vel_y = 0.0
-			# Cabine : passages lateraux libres, toit accessible par
-			# les escaliers lateraux (voir deck_ground).
-			if local_pos.z > 4.55 and local_pos.z < 8.15 \
-					and absf(local_pos.x) < 2.45 and local_pos.y < 5.6:
-				local_pos.z = 4.55
-			local_pos.x = clampf(local_pos.x, -hw, hw)
-			local_pos.z = clampf(local_pos.z, -9.3, 7.9)
-		elif over_edge and local_pos.y < ground - 0.4:
-			# Par-dessus bord : on passe en espace monde.
+			if not on_roof:
+				local_pos.x = clampf(local_pos.x, -hw, hw)
+			local_pos.z = clampf(local_pos.z, -9.3, 7.95)
+		elif over_edge and local_pos.y < ground - 0.35:
 			world_pos = player_world_pos()
 			mode = "world"
-			vel_y = minf(vel_y, 0.0)
 		return input_v.length() > 0.1
-	# Monde : îles, forts, nage.
+	# Monde : iles, forts, nage.
 	var ground_w := ground_height(Vector2(world_pos.x, world_pos.z))
 	var water_y: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
 	if mode == "swim":
 		world_pos += wish * speed * dt
 		world_pos = m.resolve_colliders(world_pos, 0.5)
-		# Nage complete : surface, plongee Ctrl, remontee Espace,
-		# souffle limite sous l'eau, camera qui suit la houle.
-		var dive := Input.is_key_pressed(KEY_CTRL)
+		world_pos = _push_out_of_hulls(world_pos)
+		# Surface, plongee Ctrl ou bouton tactile, remontee Espace,
+		# souffle limite, fond marin respecte.
+		var dive := Input.is_key_pressed(KEY_CTRL) or touch_dive
 		var target_y := water_y - 0.55
 		if jump:
-			target_y = water_y + 0.35
+			target_y = water_y + 0.30
 		elif dive:
-			target_y = water_y - 3.2
-		world_pos.y = lerpf(world_pos.y, target_y, dt * 2.6)
+			target_y = water_y - 3.4
+		world_pos.y = lerpf(world_pos.y, target_y, clampf(dt * 2.8, 0.0, 1.0))
+		if ground_w > -2.9:
+			world_pos.y = maxf(world_pos.y, ground_w + 0.35)
 		if eye_pos().y < water_y - 0.15:
 			breath -= dt
 			if breath <= 0.0:
 				breath = 1.5
 				damage_player(4.0)
-				m._show_msg("Tu manques d'air, remonte !")
+				m._show_msg("Tu manques d'air, remonte avec Espace !")
 		else:
-			breath = minf(12.0, breath + dt * 6.0)
-		if ground_w > water_y - 0.4 and world_pos.y < ground_w + 0.6:
+			breath = minf(12.0, breath + dt * 7.0)
+		# Sortie de l'eau seulement sur une pente douce, pas un mur.
+		if ground_w > water_y - 0.45 and ground_w < water_y + 0.55 \
+				and world_pos.y < ground_w + 0.55:
 			mode = "world"
 			world_pos.y = ground_w
-		_try_board()
+			touch_dive = false
 		return input_v.length() > 0.1
 	world_pos += wish * speed * dt
 	world_pos = m.resolve_colliders(world_pos)
-	if jump and world_pos.y <= ground_w + 0.05:
+	world_pos = _push_out_of_hulls(world_pos)
+	if jump and world_pos.y <= ground_w + 0.08:
 		vel_y = JUMP_VELOCITY
 	vel_y -= GRAVITY * dt
 	world_pos.y += vel_y * dt
+	if _land_on_deck_if_close():
+		return true
 	if world_pos.y <= ground_w:
+		if vel_y < -15.0:
+			damage_player((-vel_y - 15.0) * 1.5)
 		world_pos.y = ground_w
 		vel_y = 0.0
-	if world_pos.y < water_y - 0.7 and ground_w < water_y - 0.7:
+	if world_pos.y < water_y - 0.65 and ground_w < water_y - 0.65:
 		mode = "swim"
 		m._play("splash", world_pos, -10.0)
-	_try_board()
 	return input_v.length() > 0.1
-
-func _try_board() -> void:
-	# Monter sur un pont proche : abordage et retour au navire.
-	if not (Input.is_key_pressed(KEY_SPACE) or touch_jump):
-		# Aussi automatique si on touche le pont en nageant près de la coque.
-		pass
-	for ship in m.ships:
-		if ship.sinking > 0.0:
-			continue
-		var local: Vector3 = (ship.node as Node3D).to_local(world_pos)
-		if absf(local.x) < deck_half_width(local.z) + 0.6 \
-				and local.z > -9.6 and local.z < 8.2 \
-				and local.y > deck_y(local.z) - 2.6 \
-				and local.y < deck_y(local.z) + 1.2:
-			if Input.is_key_pressed(KEY_F) or mode == "swim":
-				mode = "deck"
-				deck_ship = ship.id
-				local_pos = Vector3(clampf(local.x, -2.6, 2.6),
-					deck_y(local.z), clampf(local.z, -8.8, 4.2))
-				vel_y = 0.0
-				m._show_msg("À bord !" if ship.team == 0 else "Abordage !")
-				return
 
 func _update_flag(dt: float) -> void:
 	var ppos := player_world_pos()
@@ -1454,9 +1854,10 @@ func _update_flag(dt: float) -> void:
 	# Prise du drapeau ennemi à pied, près du mât ou à la mer.
 	var enemy: Dictionary = m.logic.flags[1]
 	if not carrying and enemy.carrier == -1:
-		var flag_world := Vector2(enemy.pos.x + (10.0 if not enemy.dropped else 0.0),
+		# Mat du drapeau rouge cote centre de la carte : base - 10 en x.
+		var flag_world := Vector2(enemy.pos.x + (-10.0 if not enemy.dropped else 0.0),
 			enemy.pos.y)
-		if p2.distance_to(flag_world) < 4.2 and mode != "deck":
+		if p2.distance_to(flag_world) < 4.2 and (mode != "deck" or enemy.dropped):
 			if m.logic.touch_flag(0, 0, 1) == "pickup":
 				carrying = true
 				m._show_msg("Tu as le drapeau rouge ! Cap sur ton fort.")
@@ -1470,7 +1871,7 @@ func _update_flag(dt: float) -> void:
 	# navire au mouillage près du fort pendant que tu le portes à bord.
 	if carrying:
 		var at_fort := p2.distance_to(Vector2(m.bases[0].x + 10.0, m.bases[0].y)) < 6.0
-		var ship_near: bool = m.ships[0].pos.distance_to(m.bases[0]) < 52.0 \
+		var ship_near: bool = m.ships[0].pos.distance_to(m.bases[0]) < 46.0 \
 			and mode == "deck" and deck_ship == 0
 		if (at_fort or ship_near) and m.logic.try_score(0, 0):
 			carrying = false
@@ -1568,8 +1969,10 @@ func _update_hud() -> void:
 		return
 	var st := nearest_station()
 	prompt = ""
-	if mode == "climb":
-		prompt = "Mât : Z monter · S descendre · F lâcher · Espace sauter"
+	if mode == "climb" and climb_kind == "hull":
+		prompt = "Echelle de coque : Z monter · S descendre · F enjamber ou redescendre"
+	elif mode == "climb":
+		prompt = "Mat : Z monter · S descendre · F hune en haut, lacher sinon · Espace sauter"
 	elif mode == "fly":
 		prompt = "Canon humain !"
 	elif station == "helm":
@@ -1577,17 +1980,26 @@ func _update_hud() -> void:
 	elif station == "sail":
 		prompt = "Voiles : Z hisser · S carguer · F lâcher"
 	elif station == "cannon":
-		prompt = "Canon : viser · clic tirer · G se propulser · F lâcher" \
+		prompt = "Canon : viser · clic tirer · G se propulser · F lacher" \
 			if cannon_reload <= 0.0 else "Canon en rechargement..."
+	elif station == "repair":
+		var rship: Dictionary = m.ships[station_ship]
+		prompt = "Reparation : coque %d %% · planches %d · F arreter" % [int(rship.hp), planks]
+	elif not nearest_hull_ladder().is_empty():
+		prompt = "F > monter par l'echelle de coque"
 	elif not st.is_empty():
-		prompt = String(st[4])
+		var pk2 := nearest_pickup()
+		if not pk2.is_empty() and float(pk2.dist) < float(st[5]):
+			prompt = "[F] " + ("PICK UP BANANA" if pk2.kind == "food" else "REPLENISH AMMO")
+		else:
+			prompt = String(st[4])
 	else:
 		var pk := nearest_pickup()
 		if not pk.is_empty():
 			prompt = "[F] " + ("PICK UP BANANA" if pk.kind == "food"
 				else "REPLENISH AMMO")
 		elif mode == "swim":
-			prompt = "Nage : Espace surface · Ctrl plonger · échelle de coque puis F monter"
+			prompt = "Nage : Espace surface · Ctrl plonger · souffle %d s · echelle de coque puis F" % int(ceil(breath))
 	prompt_label.text = prompt
 	# Munitions d'origine : "1 / ∞" sous la barre de santé.
 	if equipped in weapon_slots:
@@ -1615,9 +2027,10 @@ func _update_hud() -> void:
 	if carrying:
 		weapon_label.text += " · drapeau rouge porté"
 	var ship: Dictionary = m.ships[0]
-	ship_label.text = "Coque %d %% · voiles %d %%%s" % [int(ship.hp),
+	ship_label.text = "Coque %d %% · voiles %d %%%s%s" % [int(ship.hp),
 		int(float(ship.sail_amount) * 100),
-		" · ancre jetée" if ship.anchored else " · %.0f nœuds" % (absf(ship.speed) * 0.9)]
+		" · ancre jetee" if ship.anchored else " · %.0f noeuds" % (absf(ship.speed) * 0.9),
+		" · eau %d %%" % int(float(ship.get("water", 0.0))) if float(ship.get("water", 0.0)) > 3.0 else ""]
 
 
 # --- Jolt Physics et NavigationServer (Recast natif) -------------------
@@ -1627,21 +2040,54 @@ func _update_hud() -> void:
 # guide les gardes des forts sur le plateau.
 
 var nav_map: RID
+var physics_barrels: Array = []
+
+func _physics_process(_delta: float) -> void:
+	# Tonneaux Jolt cinematiques amarres au pont : ils suivent la
+	# coque (houle, gite, cap) sans derive physique ni chute a la mer.
+	for entry in physics_barrels:
+		var ship: Dictionary = m.ships[int(entry.ship)]
+		var node := entry.node as RigidBody3D
+		var sway := Basis(Vector3.RIGHT, sin(m.time * 1.3 + float(entry.phase)) * 0.03) \
+			* Basis(Vector3.BACK, cos(m.time * 1.1 + float(entry.phase)) * 0.03)
+		node.global_transform = (ship.node as Node3D).global_transform \
+			* Transform3D(sway, entry.local)
 
 func _setup_physics_and_nav() -> void:
 	for ship in m.ships:
+		# Pont Jolt segmente suivant la tonture reelle, pas une dalle
+		# unique qui flottait sous la proue et depassait la coque.
 		var body := StaticBody3D.new()
-		var shape := CollisionShape3D.new()
-		var box_shape := BoxShape3D.new()
-		box_shape.size = Vector3(6.6, 0.4, 17.5)
-		shape.shape = box_shape
-		shape.position = Vector3(0, 2.95, -0.6)
-		body.add_child(shape)
+		var zs := [7.6, 5.4, 3.3, 1.2, -1.2, -3.3, -5.4, -7.4, -9.1]
+		for k in zs.size() - 1:
+			var z0: float = zs[k]
+			var z1: float = zs[k + 1]
+			var zm := (z0 + z1) * 0.5
+			var shape := CollisionShape3D.new()
+			var box_shape := BoxShape3D.new()
+			box_shape.size = Vector3(deck_half_width(zm) * 1.86, 0.35, absf(z0 - z1) + 0.05)
+			shape.shape = box_shape
+			shape.position = Vector3(0, deck_y(zm) - 0.18, zm)
+			body.add_child(shape)
+		# Cabine et mats solides pour la physique.
+		for cfg in [[Vector3(4.8, 2.2, 3.6), Vector3(0, 4.85, 6.35)],
+				[Vector3(0.55, 11.0, 0.55), Vector3(0, 8.6, -4.5)],
+				[Vector3(0.55, 13.0, 0.55), Vector3(0, 9.6, 0.15)],
+				[Vector3(0.5, 8.5, 0.5), Vector3(0, 8.0, 4.4)]]:
+			var shape2 := CollisionShape3D.new()
+			var box2 := BoxShape3D.new()
+			box2.size = cfg[0]
+			shape2.shape = box2
+			shape2.position = cfg[1]
+			body.add_child(shape2)
 		(ship.node as Node3D).add_child(body)
 		for i in 2:
 			var barrel := RigidBody3D.new()
 			barrel.mass = 18.0
-			barrel.position = Vector3(-2.3 + i * 0.8, 3.8, -5.9)
+			barrel.freeze = true
+			barrel.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+			var local := Vector3(-2.3 + i * 0.8, deck_y(-5.9) + 0.48, -5.9)
+			barrel.position = local
 			var bshape := CollisionShape3D.new()
 			var cyl_shape := CylinderShape3D.new()
 			cyl_shape.radius = 0.34
@@ -1657,7 +2103,9 @@ func _setup_physics_and_nav() -> void:
 			mi.mesh = cyl_mesh
 			barrel.add_child(mi)
 			(ship.node as Node3D).add_child(barrel)
-	# Navmesh des plateaux de fort, polygones plats bakés en code.
+			physics_barrels.append({"node": barrel, "ship": ship.id,
+				"local": local, "phase": float(ship.id * 2 + i) * 1.7})
+	# Navmesh des plateaux de fort, polygones plats bakes en code.
 	nav_map = NavigationServer3D.map_create()
 	NavigationServer3D.map_set_active(nav_map, true)
 	for team in 2:

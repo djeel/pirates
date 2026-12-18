@@ -23,7 +23,7 @@ func _ready():
 	set_meta("interact_type", "ammo")
 	set_meta("interact_text", "REPLENISH AMMO")
 
-func interact(player: CharacterBody3D):
+func interact(player: Node):
 	if player.has_method("refill_ammo"):
 		player.refill_ammo()
 		print("AmmoBox: Refilled ammo for ", player.name)

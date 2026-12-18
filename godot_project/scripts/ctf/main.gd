@@ -2,6 +2,7 @@ extends Node3D
 ## Pirates : capture the flag naval, open world, bots. Tout est construit en code.
 
 const Logic := preload("res://scripts/ctf/logic.gd")
+const DS := preload("res://scripts/ui/design.gd")
 const WORLD := 520.0
 const TEAM_COLORS := [Color(0.49, 0.23, 0.93), Color(0.85, 0.22, 0.16)]
 const TEAM_NAMES := ["Violets", "Rouges"]
@@ -123,6 +124,7 @@ var tutorial_seen := false
 var tutorial_step := 0
 var settings_from := "menu"
 var hud_layer: CanvasLayer
+var hud_root: Control
 var menu_root: Control
 var pause_root: Control
 var settings_root: Control
@@ -141,6 +143,13 @@ var fov_slider: HSlider
 var sens_slider: HSlider
 var settings_panels := {}
 var join_msg: Label
+var nav_groups := {}  # groupe > {nom > Button}, etat actif sidebar
+var pause_info_label: Label
+var tutorial_progress: ProgressBar
+var tutorial_next_btn: Button
+var tutorial_skip_btn: Button
+var slider_values := {}  # nom > Label valeur affichee
+var touch_buttons := {}
 var match_time := 0.0
 var minimap_timer := 0.0
 var stat_shots := 0
@@ -170,7 +179,7 @@ var music_tracks: Array = []
 var music_idx := 0
 var music_cache := {}
 const TUTORIAL_STEPS := [
-	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage a 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
+	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage à 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
 	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, treuil des voiles, cabestan d'ancre, canons, trappe de reparation, echelles. Releve l'ancre au cabestan, hisse les voiles au treuil, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
 	["Combattre", "Sers un canon a la main : F pres d'un canon, vise a la souris, clic pour tirer, G pour te propulser en canon humain. Echelle du grand mat vers la vigie, escaliers vers le toit du chateau arriere.\n\n1 pistolet, 2 Eye of Reach, 3 sabre, clic droit viser, Tab roue d'objets : longue-vue, boussole, lanterne, carte, seau, banane. B mange une banane, X range l'objet."],
 	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRepare a la trappe tribord, ecope l'eau de cale au seau, remonte de la mer par les echelles de coque a mi-navire. Nage : Espace surface, Ctrl plonger. Echap pause. Bonne chasse, capitaine."],
@@ -2291,6 +2300,7 @@ func _play_ui(name: String) -> void:
 func _show_msg(t: String) -> void:
 	if msg_label:
 		msg_label.text = t
+		msg_label.visible = t != ""
 		msg_label.modulate.a = 1.0
 
 
@@ -2320,32 +2330,16 @@ func _touch_btn(parent: Control, text: String, pos: Vector2, size: Vector2,
 		anchors: int) -> Button:
 	var btn := Button.new()
 	btn.text = text
-	btn.set_anchors_preset(anchors)
-	btn.position = pos
-	btn.custom_minimum_size = size
-	btn.size = size
-	btn.add_theme_font_size_override("font_size", 20)
-	btn.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85, 0.95))
-	var st := _ui_style(Color(0.16, 0.08, 0.32, 0.55), 18)
-	st.content_margin_left = 6
-	st.content_margin_right = 6
-	st.content_margin_top = 6
-	st.content_margin_bottom = 6
-	var stp := _ui_style(Color(0.08, 0.35, 0.45, 0.82), 18)
-	stp.content_margin_left = 6
-	stp.content_margin_right = 6
-	stp.content_margin_top = 6
-	stp.content_margin_bottom = 6
-	btn.add_theme_stylebox_override("normal", st)
-	btn.add_theme_stylebox_override("hover", st)
-	btn.add_theme_stylebox_override("pressed", stp)
-	btn.focus_mode = Control.FOCUS_NONE
+	DS.place(btn, anchors, pos, size)
+	btn.add_theme_font_size_override("font_size", 19)
+	DS.apply_button(btn, "touch")
 	parent.add_child(btn)
+	touch_buttons[text] = btn
 	return btn
 
-# Controles tactiles : joystick virtuel a gauche (barre + voiles),
-# bordees et pleine voile a droite, pause en haut a gauche. La camera
-# se pilote en glissant sur le reste de l'ecran, pincer pour zoomer.
+# Controles tactiles : joystick a gauche, actions a droite, pause sous
+# le HUD sante (pas de collision), objets pour ouvrir la roue au doigt.
+# Chrome encre et cyan du design system, aucun violet.
 func _build_touch_ui() -> void:
 	touch_layer = CanvasLayer.new()
 	touch_layer.layer = 4
@@ -2355,20 +2349,13 @@ func _build_touch_ui() -> void:
 	touch_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	touch_root.visible = false
 	touch_layer.add_child(touch_root)
-	# Joystick : base fixe bas gauche, manche qui suit le doigt.
 	joy_base = Control.new()
-	joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	joy_base.position = Vector2(36, -216)
-	joy_base.custom_minimum_size = Vector2(180, 180)
-	joy_base.size = Vector2(180, 180)
+	DS.place(joy_base, Control.PRESET_BOTTOM_LEFT,
+		Vector2(36, -216), Vector2(180, 180))
 	joy_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var base_panel := Panel.new()
 	base_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var bs := StyleBoxFlat.new()
-	bs.bg_color = Color(0.05, 0.04, 0.10, 0.35)
-	bs.border_color = Color(0.79, 0.66, 0.42, 0.55)
-	bs.set_border_width_all(2)
-	bs.set_corner_radius_all(90)
+	var bs := DS.style(DS.HUD_PILL_SOFT, 90, DS.LINE_STRONG, 2, 0, 0)
 	base_panel.add_theme_stylebox_override("panel", bs)
 	base_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joy_base.add_child(base_panel)
@@ -2376,34 +2363,46 @@ func _build_touch_ui() -> void:
 	joy_knob.custom_minimum_size = Vector2(76, 76)
 	joy_knob.size = Vector2(76, 76)
 	joy_knob.position = Vector2(52, 52)
-	var ks := StyleBoxFlat.new()
-	ks.bg_color = Color(0.49, 0.23, 0.93, 0.65)
-	ks.border_color = Color(0.97, 0.93, 0.85, 0.8)
-	ks.set_border_width_all(2)
-	ks.set_corner_radius_all(38)
+	var ks := DS.style(DS.PRIMARY, 38, DS.CYAN, 2, 0, 0)
 	joy_knob.add_theme_stylebox_override("panel", ks)
 	joy_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joy_base.add_child(joy_knob)
 	touch_root.add_child(joy_base)
-	# Bordees : babord a gauche du groupe droit, tribord a droite.
-	var fire_l := _touch_btn(touch_root, "ACTION", Vector2(-316, -196),
-		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
+	var fire_l := _touch_btn(touch_root, "ACTION", Vector2(-316, -104),
+		Vector2(140, 84), Control.PRESET_BOTTOM_RIGHT)
 	fire_l.pressed.connect(func() -> void: if fps: fps.interact())
-	var fire_r := _touch_btn(touch_root, "TIRER", Vector2(-160, -196),
-		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
+	var fire_r := _touch_btn(touch_root, "TIRER", Vector2(-160, -104),
+		Vector2(140, 84), Control.PRESET_BOTTOM_RIGHT)
 	fire_r.pressed.connect(func() -> void: if fps: fps.attack())
-	var jump_btn := _touch_btn(touch_root, "SAUT", Vector2(-316, -292),
-		Vector2(140, 76), Control.PRESET_BOTTOM_RIGHT)
-	jump_btn.pressed.connect(func() -> void:
+	var jump := _touch_btn(touch_root, "SAUT", Vector2(-316, -188),
+		Vector2(96, 72), Control.PRESET_BOTTOM_RIGHT)
+	jump.pressed.connect(func() -> void: if fps: fps.touch_jump = true)
+	var arme := _touch_btn(touch_root, "ARME", Vector2(-212, -188),
+		Vector2(96, 72), Control.PRESET_BOTTOM_RIGHT)
+	arme.pressed.connect(func() -> void:
 		if fps:
-			fps.touch_jump = true)
-	var weapon_btn := _touch_btn(touch_root, "ARME", Vector2(-160, -292),
-		Vector2(140, 76), Control.PRESET_BOTTOM_RIGHT)
-	weapon_btn.pressed.connect(func() -> void:
-		if fps:
-			fps.cycle_weapon())
-	var pause_btn := _touch_btn(touch_root, "II", Vector2(16, 14),
+			var order := ["pistol", "sniper", "saber"]
+			var idx := order.find(fps.equipped)
+			fps.equip(order[(idx + 1) % order.size()]))
+	var objets := _touch_btn(touch_root, "OBJETS", Vector2(-108, -188),
+		Vector2(88, 72), Control.PRESET_BOTTOM_RIGHT)
+	objets.pressed.connect(func() -> void:
+		if fps and fps.wheel:
+			fps.wheel.toggle_touch())
+	var canon_btn := _touch_btn(touch_root, "CANON", Vector2(-316, -100),
+		Vector2(96, 72), Control.PRESET_BOTTOM_RIGHT)
+	canon_btn.pressed.connect(func() -> void:
+		if fps and fps.station == "cannon":
+			fps.launch_from_cannon())
+	var plonger := _touch_btn(touch_root, "PLONGER", Vector2(-212, -100),
+		Vector2(96, 72), Control.PRESET_BOTTOM_RIGHT)
+	plonger.button_down.connect(func() -> void:
+		if fps: fps.touch_dive = true)
+	plonger.button_up.connect(func() -> void:
+		if fps: fps.touch_dive = false)
+	var pause_btn := _touch_btn(touch_root, "II", Vector2(20, 88),
 		Vector2(64, 56), Control.PRESET_TOP_LEFT)
+	pause_btn.tooltip_text = "Pause"
 	pause_btn.pressed.connect(_toggle_pause)
 
 func _refresh_touch_visibility() -> void:
@@ -2438,37 +2437,39 @@ func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	hud_layer = layer
 	add_child(layer)
+	# Racine plein ecran : sans elle, les ancres des enfants directs
+	# d'un CanvasLayer ne se resolvent pas et le HUD part hors ecran.
+	hud_root = Control.new()
+	hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud_root)
+	var layer_root := hud_root
+	# Score et objectif dans une pastille encre : lisibles sur ciel clair.
+	var top_panel := PanelContainer.new()
+	DS.place(top_panel, Control.PRESET_CENTER_TOP,
+		Vector2(-260, 12), Vector2(520, 76))
+	top_panel.add_theme_stylebox_override("panel",
+		DS.style(DS.HUD_PILL, 14, DS.LINE, 1, 20, 10))
+	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer_root.add_child(top_panel)
 	var top := VBoxContainer.new()
-	top.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	top.position = Vector2(-220, 12)
-	top.custom_minimum_size = Vector2(440, 0)
-	layer.add_child(top)
-	score_label = Label.new()
-	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	score_label.add_theme_font_size_override("font_size", 30)
-	top.add_child(score_label)
-	flag_label = Label.new()
-	flag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	flag_label.add_theme_font_size_override("font_size", 16)
-	top.add_child(flag_label)
-	objective_label = Label.new()
-	objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	objective_label.add_theme_font_size_override("font_size", 18)
-	objective_label.add_theme_color_override("font_color", Color(0.98, 0.90, 0.72))
-	top.add_child(objective_label)
-	msg_label = Label.new()
-	msg_label.set_anchors_preset(Control.PRESET_CENTER)
-	msg_label.position = Vector2(-400, -190)
-	msg_label.custom_minimum_size = Vector2(800, 60)
-	msg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	msg_label.add_theme_font_size_override("font_size", 30)
-	layer.add_child(msg_label)
-	var help := Label.new()
-	help.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	help.position = Vector2(-430, -58)
-	help.custom_minimum_size = Vector2(860, 50)
-	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help.add_theme_font_size_override("font_size", 15)
+	top.add_theme_constant_override("separation", 2)
+	top_panel.add_child(top)
+	score_label = DS.label(top, "", 24, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
+	DS.shadowed(score_label)
+	flag_label = DS.label(top, "", 15, DS.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	objective_label = DS.label(top, "", 16, DS.SAND,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	DS.shadowed(objective_label)
+	msg_label = DS.hud_label(layer_root, "", 24, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	DS.place(msg_label, Control.PRESET_CENTER,
+		Vector2(-320, -196), Vector2(640, 52))
+	msg_label.visible = false
+	var help := DS.hud_label(layer_root, "", 15, DS.MUTED,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	DS.place(help, Control.PRESET_CENTER_BOTTOM,
+		Vector2(-430, -66), Vector2(860, 50))
 	help.visible = false
 	help.text = "Joystick : marcher · ACTION : interagir · TIRER : attaquer · SAUT et ARME · glisser : regarder\nDrapeau ennemi > ta base. Premier équipage à 3 captures." if touch_mode else "ZQSD : marcher · souris : regarder · F : interagir · 1 pistolet · 2 Eye of Reach · 3 sabre · Tab : objets\nÀ la barre : Q et D gouvernent, Z et S règlent les voiles. Echap : pause."
 	layer.add_child(help)
@@ -2476,109 +2477,75 @@ func _build_hud() -> void:
 	hp_bar.min_value = 0
 	hp_bar.max_value = 100
 	hp_bar.value = 100
-	hp_bar.show_percentage = false
-	hp_bar.position = Vector2(18, -52 - (196 if touch_mode else 0))
-	hp_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	hp_bar.custom_minimum_size = Vector2(240, 16)
-	hp_bar.size = Vector2(240, 16)
-	layer.add_child(hp_bar)
-	# Passe 7 : jauge de rechargement par bord, au-dessus de la coque.
-	# Babord a gauche (A), tribord a droite (E), comme au clavier.
+	hp_bar.position = Vector2(20, 20)
+	hp_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	hp_bar.custom_minimum_size = Vector2(260, 14)
+	hp_bar.size = Vector2(260, 14)
+	DS.progress(hp_bar, DS.GREEN)
+	layer_root.add_child(hp_bar)
 	for side in [-1.0, 1.0]:
 		var x := 18.0 if side < 0.0 else 146.0
-		var lab := Label.new()
-		lab.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		lab.position = Vector2(x, -158 - (196 if touch_mode else 0))
-		lab.add_theme_font_size_override("font_size", 14)
-		layer.add_child(lab)
+		var lab := DS.hud_label(layer_root, "", 14, DS.MUTED)
+		DS.place(lab, Control.PRESET_BOTTOM_LEFT,
+			Vector2(x, -158), Vector2(112, 30))
 		reload_labels[side] = lab
 		var bar := ProgressBar.new()
 		bar.min_value = 0
 		bar.max_value = 100
 		bar.value = 100
-		bar.show_percentage = false
-		bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		bar.position = Vector2(x, -138 - (196 if touch_mode else 0))
-		bar.custom_minimum_size = Vector2(112, 10)
-		bar.size = Vector2(112, 10)
-		layer.add_child(bar)
+		DS.place(bar, Control.PRESET_BOTTOM_LEFT,
+			Vector2(x, -132), Vector2(112, 10))
+		DS.progress(bar, DS.CYAN)
+		layer_root.add_child(bar)
 		reload_bars[side] = bar
-	status_label = Label.new()
-	status_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	status_label.position = Vector2(18, -184 - (196 if touch_mode else 0))
-	status_label.add_theme_font_size_override("font_size", 15)
-	layer.add_child(status_label)
-	wind_label = Label.new()
-	wind_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	wind_label.position = Vector2(18, -112 - (196 if touch_mode else 0))
-	wind_label.add_theme_font_size_override("font_size", 16)
-	layer.add_child(wind_label)
-	speed_label = Label.new()
-	speed_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	speed_label.position = Vector2(18, -84 - (196 if touch_mode else 0))
-	speed_label.add_theme_font_size_override("font_size", 16)
-	layer.add_child(speed_label)
+	status_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
+	DS.place(status_label, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -192), Vector2(300, 34))
+	wind_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
+	DS.place(wind_label, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -112), Vector2(300, 34))
+	speed_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
+	DS.place(speed_label, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -76), Vector2(300, 34))
 	minimap = Control.new()
-	minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	minimap.position = Vector2(-192, 14)
-	minimap.custom_minimum_size = Vector2(178, 178)
-	minimap.size = Vector2(178, 178)
+	DS.place(minimap, Control.PRESET_TOP_RIGHT,
+		Vector2(-160, 102), Vector2(140, 140))
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap.draw.connect(_draw_minimap)
-	layer.add_child(minimap)
+	layer_root.add_child(minimap)
+	# Fin de partie : meme panneau, meme boutons que les menus.
 	end_panel = PanelContainer.new()
-	end_panel.set_anchors_preset(Control.PRESET_CENTER)
-	end_panel.position = Vector2(-320, -180)
-	end_panel.custom_minimum_size = Vector2(640, 360)
-	end_panel.add_theme_stylebox_override("panel", _ui_style(UI_INK, 10))
+	DS.place(end_panel, Control.PRESET_CENTER,
+		Vector2(-320, -200), Vector2(640, 400))
+	end_panel.add_theme_stylebox_override("panel", DS.panel_style())
 	end_panel.visible = false
-	layer.add_child(end_panel)
+	layer_root.add_child(end_panel)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 16)
+	vb.add_theme_constant_override("separation", DS.SPACE_MD)
 	end_panel.add_child(vb)
-	end_label = Label.new()
-	end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_label.add_theme_font_size_override("font_size", 38)
-	vb.add_child(end_label)
-	end_stats_label = Label.new()
-	end_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_stats_label.add_theme_font_size_override("font_size", 18)
-	vb.add_child(end_stats_label)
-	var btn := Button.new()
-	btn.text = "Reprendre la mer"
-	btn.custom_minimum_size = Vector2(0, 54)
-	btn.add_theme_color_override("font_color", UI_CREAM)
-	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.08, 0.35, 0.45, 0.96), 6))
-	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.12, 0.48, 0.58, 0.98), 6))
-	btn.add_theme_font_size_override("font_size", 22)
-	btn.pressed.connect(_restart)
-	vb.add_child(btn)
-	var btn_menu := Button.new()
-	btn_menu.text = "Menu principal"
-	btn_menu.custom_minimum_size = Vector2(0, 54)
-	btn_menu.add_theme_color_override("font_color", Color(0.97, 0.93, 0.85))
-	btn_menu.add_theme_stylebox_override("normal", _ui_style(Color(0.08, 0.35, 0.45, 0.96), 10))
-	btn_menu.add_theme_stylebox_override("hover", _ui_style(Color(0.12, 0.48, 0.58, 0.98), 10))
-	btn_menu.add_theme_font_size_override("font_size", 20)
-	btn_menu.pressed.connect(_go_menu)
-	vb.add_child(btn_menu)
-	# Marqueurs de drapeaux hors ecran, un par equipe proprietaire.
+	DS.label(vb, "FIN DE LA BATAILLE", DS.TEXT_CAPTION, DS.CYAN,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	end_label = DS.label(vb, "", DS.TEXT_TITLE, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	DS.separator(vb)
+	end_stats_label = DS.label(vb, "", DS.TEXT_BODY, DS.MUTED,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(spacer)
+	DS.button(vb, "Reprendre la mer", _restart, "primary", 22)
+	DS.button(vb, "Menu principal", _go_menu, "secondary", 20)
 	for team in 2:
 		var mk := Label.new()
-		mk.add_theme_font_size_override("font_size", 16)
+		mk.add_theme_font_size_override("font_size", 15)
 		mk.add_theme_color_override("font_color", Color.WHITE)
-		var bg := StyleBoxFlat.new()
-		bg.bg_color = Color(TEAM_COLORS[team], 0.85)
-		bg.corner_radius_top_left = 8
-		bg.corner_radius_top_right = 8
-		bg.corner_radius_bottom_left = 8
-		bg.corner_radius_bottom_right = 8
-		bg.content_margin_left = 10
-		bg.content_margin_right = 10
-		bg.content_margin_top = 5
-		bg.content_margin_bottom = 5
+		DS.shadowed(mk)
+		var bg := DS.pill_style(Color(TEAM_COLORS[team], 0.88),
+			Color(DS.CREAM, 0.65))
 		mk.add_theme_stylebox_override("normal", bg)
 		mk.visible = false
-		layer.add_child(mk)
+		mk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer_root.add_child(mk)
 		flag_markers.append(mk)
 
 # ---------------------------------------------------------------------------
@@ -2684,37 +2651,12 @@ func _apply_audio_volumes() -> void:
 		AudioServer.set_bus_volume_db(si, linear_to_db(maxf(sfx_vol, 0.001)))
 		AudioServer.set_bus_mute(si, sfx_vol <= 0.01)
 
-# Design system sobre, identité d'origine rafraîchie : encre marine
-# profonde, cyan d'origine adouci, crème, or discret en filet.
-# Grille 4 px, rayons 6 a 10, bordures 1 px, aucun violet criard.
-const UI_INK := Color(0.035, 0.07, 0.11, 0.92)
-const UI_PANEL := Color(0.05, 0.10, 0.16, 0.88)
-const UI_CARD := Color(0.07, 0.13, 0.20, 0.82)
-const UI_CYAN := Color(0.25, 0.85, 0.88)
-const UI_CREAM := Color(0.96, 0.94, 0.88)
-const UI_MUTED := Color(0.72, 0.80, 0.86)
-const UI_GOLD := Color(0.82, 0.68, 0.42)
-
+# Menus fideles a la premiere version : sidebar sombre, titre cyan,
+# navigation a barre d'accent gauche, cartes HEBERGER / REJOINDRE,
+# categories JEU / CONTROLES / AUDIO. Tous les etats (normal, hover,
+# pressed, focus, selected, disabled) viennent de design.gd.
 func _ui_style(bg: Color, radius := 8) -> StyleBoxFlat:
-	var st := StyleBoxFlat.new()
-	st.bg_color = bg
-	st.corner_radius_top_left = radius
-	st.corner_radius_top_right = radius
-	st.corner_radius_bottom_left = radius
-	st.corner_radius_bottom_right = radius
-	st.border_color = Color(0.55, 0.75, 0.85, 0.28)
-	st.border_width_left = 1
-	st.border_width_right = 1
-	st.border_width_top = 1
-	st.border_width_bottom = 1
-	st.content_margin_left = 20
-	st.content_margin_right = 20
-	st.content_margin_top = 16
-	st.content_margin_bottom = 16
-	st.shadow_color = Color(0, 0, 0, 0.35)
-	st.shadow_size = 6
-	st.shadow_offset = Vector2(0, 2)
-	return st
+	return DS.style(bg, radius)
 
 func _ui_overlay(layer: CanvasLayer) -> Control:
 	var root := Control.new()
@@ -2722,137 +2664,143 @@ func _ui_overlay(layer: CanvasLayer) -> Control:
 	root.visible = false
 	layer.add_child(root)
 	var dim := ColorRect.new()
-	dim.color = Color(0.01, 0.04, 0.08, 0.42)
+	dim.color = DS.DIM
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(dim)
 	return root
 
 func _ui_panel(root: Control, size: Vector2) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.position = -size / 2.0
-	panel.custom_minimum_size = size
-	panel.add_theme_stylebox_override("panel", _ui_style(UI_INK, 10))
+	DS.place(panel, Control.PRESET_CENTER, -size / 2.0, size)
+	panel.add_theme_stylebox_override("panel", DS.panel_style())
 	root.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
 	panel.add_child(vb)
 	return vb
 
-func _ui_label(parent: Control, text: String, size: int, col := UI_CREAM) -> Label:
-	var lab := Label.new()
-	lab.text = text
-	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lab.add_theme_font_size_override("font_size", size)
-	lab.add_theme_color_override("font_color", col)
-	parent.add_child(lab)
-	return lab
+func _ui_label(parent: Control, text: String, size: int,
+		col := DS.CREAM) -> Label:
+	return DS.label(parent, text, size, col, HORIZONTAL_ALIGNMENT_CENTER)
 
-func _ui_button(parent: Control, text: String, action: Callable, size := 24) -> Button:
-	var btn := Button.new()
-	btn.text = text
-	btn.custom_minimum_size = Vector2(0, 54)
-	btn.add_theme_font_size_override("font_size", size)
-	btn.add_theme_color_override("font_color", UI_CREAM)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_stylebox_override("normal", _ui_style(Color(0.08, 0.35, 0.45, 0.96), 6))
-	btn.add_theme_stylebox_override("hover", _ui_style(Color(0.12, 0.48, 0.58, 0.98), 6))
-	btn.add_theme_stylebox_override("pressed", _ui_style(Color(0.05, 0.26, 0.34, 0.98), 6))
-	btn.pressed.connect(action)
-	parent.add_child(btn)
-	return btn
+func _ui_button(parent: Control, text: String, action: Callable,
+		size := 24, variant := "primary") -> Button:
+	return DS.button(parent, text, action, variant, size)
 
-func _option_row(parent: Control, title: String, options: Array, store: Dictionary, action: Callable) -> void:
-	_ui_label(parent, title, 18, Color(0.85, 0.80, 0.70))
+func _option_row(parent: Control, title: String, options: Array,
+		store: Dictionary, action: Callable) -> void:
+	DS.label(parent, title, DS.TEXT_BODY, DS.MUTED)
 	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 10)
 	parent.add_child(row)
 	for opt in options:
-		var btn := _ui_button(row, String(opt).capitalize(), action.bind(String(opt)), 19)
-		btn.custom_minimum_size = Vector2(128, 46)
+		var btn := DS.button(row, String(opt).capitalize(),
+			action.bind(String(opt)), "option", 19)
+		btn.custom_minimum_size = Vector2(132, 48)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.toggle_mode = true
+		btn.set_meta("ds_base_text", String(opt).capitalize())
 		store[String(opt)] = btn
 
 func _refresh_option_buttons() -> void:
 	for key in difficulty_buttons:
-		(difficulty_buttons[key] as Button).button_pressed = key == difficulty
-		(difficulty_buttons[key] as Button).modulate = Color(1.25, 1.15, 0.8) if key == difficulty else Color.WHITE
+		DS.set_selected(difficulty_buttons[key], key == difficulty)
 	for key in quality_buttons:
-		(quality_buttons[key] as Button).button_pressed = key == quality_name
-		(quality_buttons[key] as Button).modulate = Color(1.25, 1.15, 0.8) if key == quality_name else Color.WHITE
+		DS.set_selected(quality_buttons[key], key == quality_name)
 
-# Menus fidèles à la première version : barre latérale sombre de
-# 400 px, titre PIRATES cyan, navigation JOUER / OPTIONS / QUITTER,
-# panneaux HÉBERGER EXPÉDITION et REJOINDRE ÉQUIPAGE, catégories
-# GAMEPLAY / CONTRÔLES / AUDIO. Textes repris des traductions
-# d'origine. Adaptation solo et web : héberger lance l'expédition
-# solo contre les équipages bots, rejoindre explique honnêtement
-# que le multijoueur ENet d'origine n'est pas encore rebranché.
-func _sidebar_layout(root: Control, title: String) -> Array:
+func _sidebar_layout(root: Control, title: String,
+		subtitle := "") -> Array:
 	var layout := HBoxContainer.new()
 	layout.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layout.add_theme_constant_override("separation", 0)
 	root.add_child(layout)
 	var sidebar := PanelContainer.new()
-	sidebar.custom_minimum_size = Vector2(340, 0)
-	sidebar.add_theme_stylebox_override("panel",
-		_ui_style(Color(0.03, 0.07, 0.11, 0.90), 0))
+	sidebar.custom_minimum_size = Vector2(DS.SIDEBAR_W, 0)
+	sidebar.add_theme_stylebox_override("panel", DS.sidebar_style())
 	layout.add_child(sidebar)
 	var nav := VBoxContainer.new()
-	nav.add_theme_constant_override("separation", 8)
+	nav.add_theme_constant_override("separation", DS.SPACE_SM)
 	sidebar.add_child(nav)
-	var title_lab := Label.new()
-	title_lab.text = title
-	title_lab.add_theme_font_size_override("font_size", 38)
-	title_lab.add_theme_color_override("font_color", UI_CYAN)
-	nav.add_child(title_lab)
+	var title_lab := DS.label(nav, title, DS.TEXT_TITLE, DS.CYAN)
+	title_lab.add_theme_constant_override("line_spacing", 2)
+	if subtitle != "":
+		DS.label(nav, subtitle, DS.TEXT_SMALL, DS.FAINT)
+	var gold := HSeparator.new()
+	var gst := StyleBoxLine.new()
+	gst.color = DS.GOLD_SOFT
+	gst.thickness = 1
+	gold.add_theme_stylebox_override("separator", gst)
+	nav.add_child(gold)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, DS.SPACE_MD)
+	nav.add_child(spacer)
 	var content := MarginContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("margin_left", 32)
-	content.add_theme_constant_override("margin_right", 32)
-	content.add_theme_constant_override("margin_top", 40)
-	content.add_theme_constant_override("margin_bottom", 48)
+	content.add_theme_constant_override("margin_left", DS.SPACE_XL)
+	content.add_theme_constant_override("margin_right", DS.SPACE_XL)
+	content.add_theme_constant_override("margin_top", DS.SPACE_XL)
+	content.add_theme_constant_override("margin_bottom", DS.SPACE_XL)
 	layout.add_child(content)
 	return [nav, content]
 
-func _nav_button(parent: Control, text: String, action: Callable) -> Button:
-	var btn := Button.new()
-	btn.text = text
-	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn.custom_minimum_size = Vector2(0, 54)
-	btn.add_theme_font_size_override("font_size", 24)
-	btn.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	btn.add_theme_color_override("font_hover_color", UI_CYAN)
-	btn.add_theme_stylebox_override("normal", _ui_style(Color(0, 0, 0, 0), 0))
-	btn.add_theme_stylebox_override("hover",
-		_ui_style(Color(0.25, 0.85, 0.88, 0.14), 6))
-	btn.add_theme_stylebox_override("pressed",
-		_ui_style(Color(0.25, 0.85, 0.88, 0.24), 6))
-	btn.pressed.connect(action)
-	parent.add_child(btn)
+func _nav_button(parent: Control, text: String, action: Callable,
+		group := "", key := "") -> Button:
+	var btn := DS.nav_button(parent, text, action)
+	if group != "":
+		if not nav_groups.has(group):
+			nav_groups[group] = {}
+		nav_groups[group][key if key != "" else text] = btn
 	return btn
+
+func _set_nav_active(group: String, key: String) -> void:
+	if not nav_groups.has(group):
+		return
+	for k in nav_groups[group]:
+		DS.set_selected(nav_groups[group][k], k == key)
 
 func _menu_card(parent: Control, title: String, desc: String) -> VBoxContainer:
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel",
-		_ui_style(UI_CARD, 8))
+	card.add_theme_stylebox_override("panel", DS.card_style())
 	parent.add_child(card)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
 	card.add_child(vb)
-	var t := Label.new()
-	t.text = title
-	t.add_theme_font_size_override("font_size", 24)
-	vb.add_child(t)
-	var d := Label.new()
-	d.text = desc
-	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	d.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
-	vb.add_child(d)
-	vb.add_child(HSeparator.new())
+	DS.label(vb, title, DS.TEXT_H2, DS.CREAM)
+	DS.label(vb, desc, DS.TEXT_SMALL, DS.MUTED)
+	DS.separator(vb)
 	return vb
+
+func _content_card(parent: Control) -> VBoxContainer:
+	# Fond encre pour le contenu : contraste garanti sur la scene claire.
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", DS.card_style())
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	card.add_child(vb)
+	return vb
+
+func _controls_grid(parent: Control, rows: Array) -> void:
+	# Touches en pastilles, action a droite : lisible d'un coup d'oeil.
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", DS.SPACE_XL)
+	grid.add_theme_constant_override("v_separation", 6)
+	parent.add_child(grid)
+	for row in rows:
+		var cell := HBoxContainer.new()
+		cell.add_theme_constant_override("separation", 12)
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(cell)
+		DS.key_pill(cell, String(row[0]))
+		var lab := DS.label(cell, String(row[1]), 17, DS.MUTED)
+		lab.autowrap_mode = TextServer.AUTOWRAP_OFF
+		lab.custom_minimum_size = Vector2(170, 0)
+		lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 func _build_menus() -> void:
 	var layer := CanvasLayer.new()
@@ -2860,171 +2808,174 @@ func _build_menus() -> void:
 	add_child(layer)
 	# Menu principal, structure d'origine.
 	menu_root = _ui_overlay(layer)
-	var menu_parts := _sidebar_layout(menu_root, "PIRATES")
+	var menu_parts := _sidebar_layout(menu_root, "PIRATES",
+		"Capture le drapeau, à la voile et à pied.")
 	var menu_nav: VBoxContainer = menu_parts[0]
 	var menu_content: MarginContainer = menu_parts[1]
-	_nav_button(menu_nav, "JOUER", func() -> void: _play_ui("ui_switch"))
-	_nav_button(menu_nav, "OPTIONS", func() -> void: _open_settings("menu"))
-	_nav_button(menu_nav, "QUITTER", func() -> void: get_tree().quit())
-	var hint := Label.new()
-	hint.text = "Tab : roue d'objets\n1 pistolet · 2 Eye of Reach · 3 sabre"
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
-	menu_nav.add_child(hint)
+	_nav_button(menu_nav, "JOUER", func() -> void:
+		_set_nav_active("menu", "jouer")
+		_play_ui("ui_switch"), "menu", "jouer")
+	_nav_button(menu_nav, "OPTIONS", func() -> void:
+		_open_settings("menu"), "menu", "options")
+	_nav_button(menu_nav, "QUITTER", func() -> void: get_tree().quit(),
+		"menu", "quitter")
+	var nav_spacer := Control.new()
+	nav_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	menu_nav.add_child(nav_spacer)
+	DS.label(menu_nav, "Tab : roue d'objets\n1 pistolet · 2 Eye of Reach · 3 sabre",
+		DS.TEXT_CAPTION, DS.FAINT)
+	_set_nav_active("menu", "jouer")
 	var play_hbox := HBoxContainer.new()
-	play_hbox.add_theme_constant_override("separation", 24)
+	play_hbox.add_theme_constant_override("separation", DS.SPACE_LG)
 	menu_content.add_child(play_hbox)
 	var host_vb := _menu_card(play_hbox, "HÉBERGER EXPÉDITION",
-		"Créez un nouveau monde pour vos amis.")
-	var seed := LineEdit.new()
-	seed.placeholder_text = "World Seed (Optional)"
-	seed.custom_minimum_size = Vector2(0, 50)
-	host_vb.add_child(seed)
+		"Crée un nouveau monde pour ton équipage.")
+	DS.line_edit(host_vb, "Graine du monde (optionnel)")
 	_option_row(host_vb, "Difficulté des équipages",
 		["facile", "normal", "difficile"], difficulty_buttons,
 		_on_difficulty_chosen)
-	_ui_button(host_vb, "LANCER LE SERVEUR", _start_game)
-	_ui_button(host_vb, "Tutoriel", _show_tutorial, 19)
-	var solo_note := Label.new()
-	solo_note.text = "Expédition solo : capture le drapeau rouge, premier équipage à 3."
-	solo_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	solo_note.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
-	host_vb.add_child(solo_note)
+	_ui_button(host_vb, "LANCER L'EXPÉDITION", _start_game)
+	_ui_button(host_vb, "Tutoriel", _show_tutorial, 19, "secondary")
+	DS.label(host_vb,
+		"Expédition solo : capture le drapeau rouge, premier équipage à 3.",
+		DS.TEXT_SMALL, DS.FAINT)
 	var join_vb := _menu_card(play_hbox, "REJOINDRE ÉQUIPAGE",
-		"Rejoignez le serveur d'un capitaine.")
-	var addr := LineEdit.new()
-	addr.placeholder_text = "IP Address (e.g. 192.168.1.5)"
-	addr.custom_minimum_size = Vector2(0, 50)
-	join_vb.add_child(addr)
+		"Rejoins le serveur d'un capitaine.")
+	DS.line_edit(join_vb, "Adresse IP (ex. 192.168.1.5)")
 	_ui_button(join_vb, "CONNEXION", func() -> void:
 		join_msg.text = "Le multijoueur de la première version n'est pas encore rebranché. Lance une expédition solo, les équipages bots t'attendent."
-		_play_ui("ui_switch"))
-	join_msg = Label.new()
-	join_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	join_msg.add_theme_color_override("font_color", UI_CYAN)
-	join_vb.add_child(join_msg)
-	# Pause, structure d'origine.
+		_play_ui("ui_switch"), 24, "secondary")
+	join_msg = DS.label(join_vb, "", DS.TEXT_SMALL, DS.CYAN)
+	# Pause utile : objectif, score et rappels, pas un ecran vide.
 	pause_root = _ui_overlay(layer)
-	var pause_parts := _sidebar_layout(pause_root, "PAUSE")
+	var pause_parts := _sidebar_layout(pause_root, "PAUSE",
+		"La bataille t'attend, capitaine.")
 	var pause_nav: VBoxContainer = pause_parts[0]
 	var pause_content: MarginContainer = pause_parts[1]
-	_nav_button(pause_nav, "REPRENDRE", _toggle_pause)
-	_nav_button(pause_nav, "OPTIONS", func() -> void: _open_settings("paused"))
-	_nav_button(pause_nav, "DÉCONNEXION", _go_menu)
-	_nav_button(pause_nav, "QUITTER", func() -> void: get_tree().quit())
-	var pause_vb := VBoxContainer.new()
-	pause_vb.add_theme_constant_override("separation", 16)
-	pause_content.add_child(pause_vb)
-	var pause_sub := Label.new()
-	pause_sub.text = "Jeu en pause.\nSélectionnez une option."
-	pause_sub.add_theme_font_size_override("font_size", 24)
-	pause_sub.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
-	pause_vb.add_child(pause_sub)
-	_ui_button(pause_vb, "Recommencer la bataille", _restart, 21)
-	# Options, catégories d'origine.
+	_nav_button(pause_nav, "REPRENDRE", _toggle_pause, "pause", "reprendre")
+	_nav_button(pause_nav, "OPTIONS", func() -> void:
+		_open_settings("paused"), "pause", "options")
+	_nav_button(pause_nav, "MENU PRINCIPAL", _go_menu, "pause", "menu")
+	_nav_button(pause_nav, "QUITTER", func() -> void: get_tree().quit(),
+		"pause", "quitter")
+	_set_nav_active("pause", "reprendre")
+	var pause_vb := _content_card(pause_content)
+	pause_vb.add_theme_constant_override("separation", DS.SPACE_MD)
+	DS.label(pause_vb, "Bataille en cours", DS.TEXT_H1, DS.CYAN)
+	pause_info_label = DS.label(pause_vb, "", DS.TEXT_BODY, DS.MUTED)
+	DS.separator(pause_vb)
+	_controls_grid(pause_vb, [
+		["ZQSD", "Marcher"], ["Souris", "Regarder"],
+		["F", "Interagir"], ["Tab", "Roue d'objets"],
+		["1 · 2 · 3", "Pistolet · Eye of Reach · sabre"],
+		["Echap", "Reprendre"]])
+	var pause_spacer := Control.new()
+	pause_spacer.custom_minimum_size = Vector2(0, DS.SPACE_MD)
+	pause_vb.add_child(pause_spacer)
+	_ui_button(pause_vb, "Reprendre la bataille", _toggle_pause, 21)
+	_ui_button(pause_vb, "Recommencer la bataille", _restart, 20, "secondary")
+	# Options, categories d'origine, libelles en francais.
 	settings_root = _ui_overlay(layer)
-	var opt_parts := _sidebar_layout(settings_root, "OPTIONS")
+	var opt_parts := _sidebar_layout(settings_root, "OPTIONS",
+		"Réglages gardés sur cet appareil.")
 	var opt_nav: VBoxContainer = opt_parts[0]
 	var opt_content: MarginContainer = opt_parts[1]
-	_nav_button(opt_nav, "GAMEPLAY",
-		func() -> void: _show_settings_panel("Gameplay"))
-	_nav_button(opt_nav, "CONTRÔLES",
-		func() -> void: _show_settings_panel("Controls"))
-	_nav_button(opt_nav, "AUDIO",
-		func() -> void: _show_settings_panel("Audio"))
-	_nav_button(opt_nav, "RETOUR", _close_settings)
-	var gameplay_vb := VBoxContainer.new()
-	gameplay_vb.add_theme_constant_override("separation", 12)
-	opt_content.add_child(gameplay_vb)
-	settings_panels["Gameplay"] = gameplay_vb
-	_ui_label(gameplay_vb, "Paramètres de Jeu", 28, UI_CYAN)
-	_ui_label(gameplay_vb, "Champ de vision", 18, Color(0.85, 0.80, 0.70))
-	fov_slider = HSlider.new()
-	fov_slider.min_value = 60.0
-	fov_slider.max_value = 100.0
-	fov_slider.step = 1.0
-	fov_slider.value = SettingsManager.fov
-	fov_slider.custom_minimum_size = Vector2(0, 36)
+	_nav_button(opt_nav, "JEU", func() -> void:
+		_show_settings_panel("jeu"), "options", "jeu")
+	_nav_button(opt_nav, "CONTRÔLES", func() -> void:
+		_show_settings_panel("controles"), "options", "controles")
+	_nav_button(opt_nav, "AUDIO", func() -> void:
+		_show_settings_panel("audio"), "options", "audio")
+	_nav_button(opt_nav, "RETOUR", _close_settings, "options", "retour")
+	_set_nav_active("options", "jeu")
+	var gameplay_vb := _content_card(opt_content)
+	settings_panels["jeu"] = gameplay_vb.get_parent()
+	DS.label(gameplay_vb, "Paramètres de jeu", DS.TEXT_H1, DS.CYAN)
+	var fov_parts := DS.slider(gameplay_vb, "Champ de vision", 60.0, 100.0,
+		1.0, SettingsManager.fov,
+		func(v: float) -> String: return "%d°" % int(v))
+	fov_slider = fov_parts[0]
+	slider_values["fov"] = fov_parts[1]
 	fov_slider.value_changed.connect(func(v: float) -> void:
 		SettingsManager.set_fov(v)
 		SettingsManager.save_settings())
-	gameplay_vb.add_child(fov_slider)
-	_ui_label(gameplay_vb, "Sensibilité souris", 18, Color(0.85, 0.80, 0.70))
-	sens_slider = HSlider.new()
-	sens_slider.min_value = 0.0005
-	sens_slider.max_value = 0.005
-	sens_slider.step = 0.0001
-	sens_slider.value = SettingsManager.mouse_sensitivity
-	sens_slider.custom_minimum_size = Vector2(0, 36)
+	var sens_parts := DS.slider(gameplay_vb, "Sensibilité souris", 0.0005,
+		0.005, 0.0001, SettingsManager.mouse_sensitivity,
+		func(v: float) -> String: return "%.1f" % (v * 1000.0))
+	sens_slider = sens_parts[0]
+	slider_values["sens"] = sens_parts[1]
 	sens_slider.value_changed.connect(func(v: float) -> void:
 		SettingsManager.set_sensitivity(v)
 		SettingsManager.save_settings())
-	gameplay_vb.add_child(sens_slider)
 	_option_row(gameplay_vb, "Qualité graphique",
 		["basse", "normale", "haute"], quality_buttons, _on_quality_chosen)
-	var controls_vb := VBoxContainer.new()
-	controls_vb.add_theme_constant_override("separation", 8)
-	controls_vb.visible = false
-	opt_content.add_child(controls_vb)
-	settings_panels["Controls"] = controls_vb
-	_ui_label(controls_vb, "Configuration des Contrôles", 28, UI_CYAN)
-	for line in ["Avancer : Z", "Reculer : S", "Gauche : Q", "Droite : D",
-			"Sauter : Espace", "Courir : Maj", "S'accroupir : Ctrl",
-			"Interagir : F", "Roue d'objets : Tab (maintenir)",
-			"Arme 1 : 1 (Pistolet)", "Arme 2 : 2 (Eye of Reach)",
-			"Sabre : 3", "Viser : clic droit", "Recharger : R",
-			"Banane : B", "Ranger l'objet : X", "Pause : Echap"]:
-		var lab := Label.new()
-		lab.text = line
-		lab.add_theme_font_size_override("font_size", 19)
-		controls_vb.add_child(lab)
-	var audio_vb := VBoxContainer.new()
-	audio_vb.add_theme_constant_override("separation", 12)
-	audio_vb.visible = false
-	opt_content.add_child(audio_vb)
-	settings_panels["Audio"] = audio_vb
-	_ui_label(audio_vb, "Paramètres Audio", 28, UI_CYAN)
-	_ui_label(audio_vb, "Volume Principal", 18, Color(0.85, 0.80, 0.70))
-	master_slider = HSlider.new()
-	master_slider.min_value = 0.0
-	master_slider.max_value = 1.0
-	master_slider.step = 0.01
-	master_slider.value = SettingsManager.master_volume
-	master_slider.custom_minimum_size = Vector2(0, 36)
+	DS.label(gameplay_vb,
+		"La qualité basse allège l'eau et les ombres, utile sur mobile.",
+		DS.TEXT_SMALL, DS.FAINT)
+	var controls_vb := _content_card(opt_content)
+	controls_vb.get_parent().visible = false
+	settings_panels["controles"] = controls_vb.get_parent()
+	DS.label(controls_vb, "Contrôles", DS.TEXT_H1, DS.CYAN)
+	_controls_grid(controls_vb, [
+		["Z · Q · S · D", "Marcher"], ["Souris", "Regarder"],
+		["Maj", "Courir"], ["Espace", "Sauter"],
+		["Ctrl", "S'accroupir"], ["F", "Interagir"],
+		["Tab (maintenir)", "Roue d'objets"], ["1", "Pistolet"],
+		["2", "Eye of Reach"], ["3", "Sabre"],
+		["Clic droit", "Viser"], ["R", "Recharger"],
+		["B", "Manger une banane"], ["X", "Ranger l'objet"],
+		["Echap", "Pause"]])
+	DS.label(controls_vb, "Au tactile", DS.TEXT_H2, DS.CREAM)
+	_controls_grid(controls_vb, [
+		["Joystick", "Marcher"], ["Glisser", "Caméra"],
+		["ACTION", "Interagir"], ["TIRER", "Tirer"],
+		["OBJETS", "Roue d'objets"], ["II", "Pause"]])
+	var audio_vb := _content_card(opt_content)
+	audio_vb.get_parent().visible = false
+	settings_panels["audio"] = audio_vb.get_parent()
+	DS.label(audio_vb, "Audio", DS.TEXT_H1, DS.CYAN)
+	var pct := func(v: float) -> String: return "%d %%" % int(round(v * 100.0))
+	var master_parts := DS.slider(audio_vb, "Volume principal", 0.0, 1.0,
+		0.01, SettingsManager.master_volume, pct)
+	master_slider = master_parts[0]
+	slider_values["master"] = master_parts[1]
 	master_slider.value_changed.connect(func(v: float) -> void:
 		SettingsManager.set_volume("Master", v)
 		SettingsManager.save_settings())
-	audio_vb.add_child(master_slider)
-	_ui_label(audio_vb, "Volume Musique", 18, Color(0.85, 0.80, 0.70))
-	music_slider = HSlider.new()
-	music_slider.min_value = 0.0
-	music_slider.max_value = 1.0
-	music_slider.step = 0.01
-	music_slider.value = music_vol
-	music_slider.custom_minimum_size = Vector2(0, 36)
+	var music_parts := DS.slider(audio_vb, "Volume musique", 0.0, 1.0,
+		0.01, music_vol, pct)
+	music_slider = music_parts[0]
+	slider_values["musique"] = music_parts[1]
 	music_slider.value_changed.connect(_on_music_volume)
-	audio_vb.add_child(music_slider)
-	_ui_label(audio_vb, "Volume Effets", 18, Color(0.85, 0.80, 0.70))
-	sfx_slider = HSlider.new()
-	sfx_slider.min_value = 0.0
-	sfx_slider.max_value = 1.0
-	sfx_slider.step = 0.01
-	sfx_slider.value = sfx_vol
-	sfx_slider.custom_minimum_size = Vector2(0, 36)
+	var sfx_parts := DS.slider(audio_vb, "Volume effets", 0.0, 1.0,
+		0.01, sfx_vol, pct)
+	sfx_slider = sfx_parts[0]
+	slider_values["effets"] = sfx_parts[1]
 	sfx_slider.value_changed.connect(_on_sfx_volume)
-	audio_vb.add_child(sfx_slider)
-	# Tutoriel, inchangé.
+	# Tutoriel coherent avec les menus : progression, titre, actions.
 	tutorial_root = _ui_overlay(layer)
-	var tv := _ui_panel(tutorial_root, Vector2(620, 520))
-	tutorial_title = _ui_label(tv, "", 40, Color(1.0, 0.87, 0.55))
-	tutorial_label = _ui_label(tv, "", 21)
-	tutorial_label.custom_minimum_size = Vector2(0, 220)
-	_ui_button(tv, "Suivant", _tutorial_next)
-	_ui_button(tv, "Passer le tutoriel", _tutorial_done, 19)
+	var tv := _ui_panel(tutorial_root, Vector2(640, 540))
+	DS.label(tv, "TUTORIEL", DS.TEXT_CAPTION, DS.CYAN,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	tutorial_title = DS.label(tv, "", 34, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	tutorial_progress = ProgressBar.new()
+	tutorial_progress.min_value = 0
+	tutorial_progress.max_value = TUTORIAL_STEPS.size()
+	tutorial_progress.custom_minimum_size = Vector2(0, 8)
+	DS.progress(tutorial_progress, DS.CYAN)
+	tv.add_child(tutorial_progress)
+	tutorial_label = DS.label(tv, "", 20, DS.MUTED)
+	tutorial_label.custom_minimum_size = Vector2(0, 210)
+	tutorial_next_btn = _ui_button(tv, "Suivant", _tutorial_next)
+	tutorial_skip_btn = _ui_button(tv, "Passer le tutoriel",
+		_tutorial_done, 19, "ghost")
 	_refresh_option_buttons()
 
 func _show_settings_panel(panel_name: String) -> void:
 	for key in settings_panels:
 		(settings_panels[key] as Control).visible = key == panel_name
+	_set_nav_active("options", panel_name)
 	_play_ui("ui_switch")
 
 
@@ -3057,6 +3008,8 @@ func _on_sfx_volume(v: float) -> void:
 func _refresh_hud_visibility() -> void:
 	if hud_layer:
 		hud_layer.visible = game_state == "playing" or game_state == "ended"
+	if fps and fps.prompt_label and game_state != "playing":
+		fps.prompt_label.visible = false
 	_refresh_touch_visibility()
 
 func _hide_menus() -> void:
@@ -3092,6 +3045,10 @@ func _start_game() -> void:
 func _toggle_pause() -> void:
 	if game_state == "playing":
 		game_state = "paused"
+		_set_nav_active("pause", "reprendre")
+		if pause_info_label and ships.size() > 0:
+			pause_info_label.text = "Score : violets %d, rouges %d.\n%s" % [
+				logic.score[0], logic.score[1], _objective_text(ships[0])]
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_hide_menus()
 		pause_root.visible = true
@@ -3111,8 +3068,13 @@ func _open_settings(from: String) -> void:
 	settings_root.visible = true
 	if hud_layer:
 		hud_layer.visible = false
-	music_slider.value = music_vol
-	sfx_slider.value = sfx_vol
+	music_slider.set_value_no_signal(music_vol)
+	sfx_slider.set_value_no_signal(sfx_vol)
+	if slider_values.has("musique"):
+		slider_values["musique"].text = "%d %%" % int(round(music_vol * 100.0))
+	if slider_values.has("effets"):
+		slider_values["effets"].text = "%d %%" % int(round(sfx_vol * 100.0))
+	_show_settings_panel("jeu")
 	_refresh_option_buttons()
 	_play_ui("ui_switch")
 
@@ -3121,9 +3083,11 @@ func _close_settings() -> void:
 	if settings_from == "paused":
 		game_state = "paused"
 		pause_root.visible = true
+		_set_nav_active("pause", "reprendre")
 	else:
 		game_state = "menu"
 		menu_root.visible = true
+		_set_nav_active("menu", "jouer")
 	_play_ui("ui_switch")
 
 func _show_tutorial() -> void:
@@ -3137,8 +3101,13 @@ func _show_tutorial() -> void:
 
 func _tutorial_refresh() -> void:
 	var step: Array = TUTORIAL_STEPS[tutorial_step]
-	tutorial_title.text = "%s  (%d / %d)" % [step[0], tutorial_step + 1, TUTORIAL_STEPS.size()]
-	tutorial_label.text = step[1]
+	tutorial_title.text = String(step[0])
+	tutorial_label.text = String(step[1])
+	if tutorial_progress:
+		tutorial_progress.value = tutorial_step + 1
+	if tutorial_next_btn:
+		tutorial_next_btn.text = "Commencer" \
+			if tutorial_step >= TUTORIAL_STEPS.size() - 1 else "Suivant"
 
 func _tutorial_next() -> void:
 	tutorial_step += 1
@@ -3225,16 +3194,16 @@ func _update_flag_markers(player: Dictionary) -> void:
 func _draw_minimap() -> void:
 	var c := minimap.size / 2
 	var scale_f := minimap.size.x / (WORLD * 1.05)
-	minimap.draw_circle(c, c.x, Color(0.02, 0.13, 0.17, 0.86))
+	minimap.draw_circle(c, c.x, DS.HUD_PILL)
 	for ring in [0.33, 0.66, 0.98]:
-		minimap.draw_arc(c, c.x * ring, 0, TAU, 48, Color(0.75, 0.85, 0.90, 0.16), 1.0)
-	minimap.draw_arc(c, c.x - 1, 0, TAU, 48, Color(0.79, 0.66, 0.42), 2.0)
+		minimap.draw_arc(c, c.x * ring, 0, TAU, 48, Color(DS.MUTED, 0.18), 1.0)
+	minimap.draw_arc(c, c.x - 1, 0, TAU, 48, DS.GOLD, 2.0)
 	minimap.draw_string(ThemeDB.fallback_font, c + Vector2(-4, -c.x + 16), "N",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.9, 0.85, 0.7))
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, DS.SAND)
 	for isl in islands:
-		minimap.draw_circle(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), Color(0.76, 0.64, 0.42))
+		minimap.draw_circle(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), DS.GOLD)
 		minimap.draw_arc(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), 0, TAU, 24,
-			Color(0.45, 0.38, 0.25, 0.8), 1.0)
+			Color(DS.GOLD, 0.55), 1.0)
 	for team in 2:
 		var bp: Vector2 = c + bases[team] * scale_f
 		minimap.draw_rect(Rect2(bp - Vector2(6, 6), Vector2(12, 12)), TEAM_COLORS[team])
@@ -3242,8 +3211,8 @@ func _draw_minimap() -> void:
 	var wv := wind_vector()
 	var w_from := c - wv * (c.x - 14.0)
 	var w_to := c + wv * (c.x - 14.0)
-	minimap.draw_line(w_from, w_to, Color(0.75, 0.88, 0.98, 0.45), 2.0)
-	minimap.draw_circle(w_from, 4.0, Color(0.75, 0.88, 0.98, 0.9))
+	minimap.draw_line(w_from, w_to, Color(DS.CYAN, 0.55), 2.0)
+	minimap.draw_circle(w_from, 4.0, Color(DS.CYAN, 0.9))
 	for ship in ships:
 		if ship.sinking > 0.0:
 			continue
@@ -3460,7 +3429,7 @@ func _ball_trail() -> GPUParticles3D:
 	pm.scale_max = 0.8
 	pm.color = Color(0.92, 0.90, 0.85, 0.55)
 	var ramp := Gradient.new()
-	ramp.set_color(0, Color(1, 1, 1, 0.65))
+	ramp.set_color(0, Color(DS.CREAM, 0.65))
 	ramp.set_color(1, Color(1, 1, 1, 0.0))
 	var ramp_tex := GradientTexture1D.new()
 	ramp_tex.gradient = ramp
@@ -3833,6 +3802,8 @@ func _process(dt: float) -> void:
 		water_mat.set_shader_parameter("ships", water_ship_data)
 	if msg_label and msg_label.modulate.a > 0.0:
 		msg_label.modulate.a = maxf(0.0, msg_label.modulate.a - dt * 0.22)
+		if msg_label.modulate.a <= 0.0:
+			msg_label.visible = false
 	var player: Dictionary = ships[0]
 	for ship in ships:
 		for side in [-1.0, 1.0]:
@@ -3940,7 +3911,7 @@ func _process(dt: float) -> void:
 			if f.carrier == -1 and ship.pos.distance_to(f.pos) < Logic.FLAG_TOUCH_RADIUS:
 				var ev: String = logic.touch_flag(ship.id, ship.team, home)
 				if ev == "pickup":
-					_show_msg("%s %s le drapeau %s !" % ["Tu prends" if ship.player else TEAM_NAMES[ship.team] + " prennent", "", TEAM_NAMES[home].to_lower()])
+					_show_msg("%s le drapeau %s !" % ["Tu prends" if ship.player else "Les " + TEAM_NAMES[ship.team].to_lower() + " prennent", TEAM_NAMES[home].to_lower()])
 					_play("bell", Vector3(ship.pos.x, 6, ship.pos.y), -5.0)
 					if ship.player:
 						_play_ui("ui_switch")
@@ -3952,6 +3923,8 @@ func _process(dt: float) -> void:
 			_burst(Vector3(bases[ship.team].x, 14, bases[ship.team].y), TEAM_COLORS[ship.team], 60, 13.0)
 			if logic.winner != -1 and game_state == "playing":
 				end_label.text = "Victoire des %s !" % TEAM_NAMES[logic.winner].to_lower()
+				end_label.add_theme_color_override("font_color",
+					DS.CYAN if logic.winner == 0 else DS.RED)
 				var mins := int(match_time) / 60
 				var secs := int(match_time) % 60
 				var acc := 0

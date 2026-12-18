@@ -21,7 +21,7 @@ func _ready():
 	
 	# Label (will be visible via Raycast interaction in Player.gd)
 	set_meta("interact_type", "ammo")
-	set_meta("interact_text", "REPLENISH AMMO")
+	set_meta("interact_text", "Refaire les munitions")
 
 func interact(player: Node):
 	if player.has_method("refill_ammo"):

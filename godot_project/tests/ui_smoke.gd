@@ -208,6 +208,120 @@ func _run() -> void:
 	scene.fps.reset_player()
 	scene._go_menu()
 	check(not scene.touch_root.visible, "controles tactiles masques au menu")
+	# Design system : tokens, contrastes, etats sans modulate.
+	var DS = load("res://scripts/ui/design.gd")
+	var sky := Color(0.72, 0.85, 0.96)
+	check(DS.contrast(DS.CREAM, DS.over(sky, DS.HUD_PILL)) > 7.0,
+		"contraste HUD creme sur pastille encre, ciel clair")
+	check(DS.contrast(DS.MUTED, DS.INK) > 4.5,
+		"contraste texte secondaire sur encre")
+	check(DS.contrast(DS.CYAN, DS.INK) > 4.5,
+		"contraste accent cyan sur encre")
+	var opt_btn: Button = scene.difficulty_buttons[scene.difficulty]
+	check(opt_btn.button_pressed and opt_btn.text.begins_with("✓"),
+		"option selectionnee cochee")
+	check(opt_btn.modulate == Color.WHITE,
+		"selection sans modulate")
+	var nav_btn: Button = scene.nav_groups["menu"]["jouer"]
+	var nav_normal: StyleBoxFlat = nav_btn.get_theme_stylebox("normal")
+	var nav_pressed: StyleBoxFlat = nav_btn.get_theme_stylebox("pressed")
+	check(nav_btn.button_pressed and nav_pressed.border_width_left == 4
+		and nav_pressed.border_color == DS.CYAN
+		and nav_normal.border_color.a == 0.0,
+		"sidebar barre accent gauche, etat actif cyan")
+	check(nav_btn.has_theme_stylebox_override("focus")
+		and nav_btn.has_theme_stylebox_override("hover")
+		and nav_btn.has_theme_stylebox_override("disabled"),
+		"etats focus hover disabled presents")
+	scene._show_settings_panel("audio")
+	check(scene.settings_panels["audio"].visible
+		and scene.nav_groups["options"]["audio"].button_pressed
+		and not scene.nav_groups["options"]["jeu"].button_pressed,
+		"categorie options active dans la sidebar")
+	check(scene.slider_values["musique"].text.ends_with("%")
+		and scene.slider_values["fov"].text.ends_with("°"),
+		"valeurs sliders affichees")
+	scene.music_slider.value = 0.5
+	check(scene.slider_values["musique"].text == "50 %",
+		"valeur slider musique suit le reglage")
+	scene._on_music_volume(0.8)
+	var placeholders := []
+	var stack: Array = [scene.menu_root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is LineEdit:
+			placeholders.append((n as LineEdit).placeholder_text)
+		for c in n.get_children():
+			stack.append(c)
+	check(placeholders.size() == 2
+		and not String(placeholders[0]).contains("World")
+		and not String(placeholders[1]).contains("Address"),
+		"placeholders en francais")
+	# Prompt masque si vide, variante tactile, francais.
+	scene._start_game()
+	scene.fps.station = ""
+	scene.fps.mode = "deck"
+	scene.fps.local_pos = Vector3(0, scene.fps.deck_y(-1.0), -1.0)
+	scene.fps._update_hud()
+	check(scene.fps.prompt == "" and not scene.fps.prompt_label.visible,
+		"prompt masque quand il est vide")
+	check(scene.fps._touch_prompt("[F] Ramasser la banane")
+		== "ACTION Ramasser la banane",
+		"prompt tactile sans touche clavier")
+	check(not scene.fps._touch_prompt("Canon : viser · clic tirer")
+		.contains("clic"), "prompt canon tactile sans clic")
+	check(scene.fps.time_label.get_global_rect().position.x > 900.0
+		and scene.minimap.get_global_rect().position.x > 900.0
+		and scene.fps.weapon_label.get_global_rect().position.y > 400.0,
+		"ancres HUD resolues dans l'ecran")
+	# Roue : son de survol seulement au changement, rayon responsive.
+	var wheel = scene.fps.wheel
+	wheel.center = Vector2(640, 360)
+	wheel.hovered_index = -1
+	wheel.hover_sound_count = 0
+	wheel._update_hover(Vector2(740, 187))
+	wheel._update_hover(Vector2(745, 190))
+	wheel._update_hover(Vector2(740, 187))
+	check(wheel.hover_sound_count == 1,
+		"son roue une fois par secteur, pas en continu")
+	wheel._update_hover(Vector2(840, 360))
+	check(wheel.hover_sound_count == 2, "son roue au changement de secteur")
+	var small: Vector2 = wheel.wheel_radii(Vector2(640, 360))
+	var large: Vector2 = wheel.wheel_radii(Vector2(1920, 1080))
+	check(small.y < large.y and small.y * 2.0 <= 360.0
+		and large.y == 250.0, "roue responsive bornee a l'ecran")
+	# Tactile : chrome sans violet, pas de collision HUD.
+	check(scene.touch_buttons.has("OBJETS")
+		and scene.touch_buttons.has("SAUT")
+		and scene.touch_buttons.has("ARME"),
+		"boutons tactiles objets saut arme")
+	var touch_style: StyleBoxFlat = scene.touch_buttons["TIRER"] \
+		.get_theme_stylebox("normal")
+	check(touch_style.bg_color.b < 0.2 and touch_style.bg_color.r < 0.1,
+		"tactile sans violet")
+	scene.touch_mode = true
+	scene.fps._update_hud()
+	check(scene.fps.weapon_label.offset_top <= -300.0
+		and scene.fps.ship_label.offset_top <= -260.0
+		and scene.fps.prompt_label.offset_top <= -260.0,
+		"HUD tactile au-dessus des boutons et du joystick")
+	scene.touch_mode = false
+	scene.fps._update_hud()
+	# Pause utile et tutoriel coherent.
+	scene._toggle_pause()
+	check(scene.pause_info_label.text.contains("Score"),
+		"pause affiche score et objectif")
+	scene._toggle_pause()
+	scene._show_tutorial()
+	check(scene.tutorial_progress.value == 1.0
+		and scene.tutorial_next_btn.text == "Suivant",
+		"tutoriel progression et bouton suivant")
+	for i in scene.TUTORIAL_STEPS.size() - 1:
+		scene._tutorial_next()
+	check(scene.tutorial_next_btn.text == "Commencer",
+		"tutoriel dernier bouton commencer")
+	scene._tutorial_done()
+	scene._go_menu()
 	if failures == 0:
 		print("UI SMOKE OK")
 		quit(0)

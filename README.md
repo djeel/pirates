@@ -29,7 +29,7 @@ Sea of Thieves, minus the loading screens and the subscription. Two crews, two i
 - **Capture the flag** > steal, carry, drop it when you sink, return your own flag by touching it, score only while yours is home. First crew to 3 captures wins.
 - **First person, start to finish** > you live on deck, walk the ship while it sails, take the wheel, raise and trim the sails, drop anchor, serve the cannons by hand, board enemy ships, swim, and steal the flag on foot.
 - **Sailing that feels like sailing** > wind that rewards your point of sail, heel and pitch transmitted to your view, wake ribbons, bow spray, Jolt Physics barrels rolling on deck.
-- **Combat** > manual cannons aimed with the mouse, ballistic cannonballs, pistol and saber, localized damage to hull, rudder and sails, smoke, fire, deck repairs, sinking and respawn.
+- **Combat** > manual cannons aimed with the mouse, ballistic cannonballs, the original one-shot pistol and Eye of Reach, saber, item wheel with spyglass, compass, lantern, map, bucket and banana, localized damage to hull, rudder and sails, smoke, fire, deck repairs, sinking and respawn.
 - **Bot crews** > coordinated roles, attackers, defender, carrier escorts, interceptors, repair runs. Three difficulties, balanced over simulated bot matches.
 - **Menus and HUD** > main menu, pause, settings, a four step tutorial, live objective line, off-screen flag markers with distance, minimap with wind, heading wedges and flag states, end screen with your match stats.
 - **Settings that persist** > difficulty, three graphics quality levels, music and effects volume, saved between sessions.
@@ -45,7 +45,7 @@ godot --headless --path godot_project --export-release "Web" exports/web/index.h
 godot --headless --path godot_project --export-release "Linux" exports/linux/pirates.x86_64
 ```
 
-Controls: ZQSD to walk, mouse to look, Shift to run, Space to jump, F to interact (wheel, sails, anchor, cannons, repairs), 1 pistol, 2 saber, click to attack, R to reload, B to eat a banana, Esc to pause. At the wheel, Q and D steer, Z and S raise or lower the sails.
+Controls: ZQSD to walk, mouse to look, Shift to run, Space to jump, F to interact (wheel, sails, anchor, cannons, repairs), 1 pistol, 2 Eye of Reach, 3 saber, click to attack, right click to aim, R to reload, hold Tab for the item wheel, B to eat a banana, X to stow, Esc to pause. At the wheel, Q and D steer, Z and S raise or lower the sails.
 
 In the browser, on mobile or tablet, touch controls appear on their own: a virtual joystick to walk, ACTION, FIRE and JUMP / WEAPON buttons, drag to look around. The initial download is about 9 MB compressed, the soundtrack streams in the background while you play, and the 3D resolution adapts itself to hold a smooth frame rate. The `docs/` folder is the complete static site, ready for GitHub Pages or any static host, details and measurements in `docs/WEB.md`.
 

@@ -88,9 +88,21 @@ func _create_ui():
 		wheel_draw.add_child(icon)
 		icon_labels.append(icon)
 		
-		# Remove name labels or hide them (minimalist)
+		# Noms en français sous les icônes : les emoji ne rendent pas
+		# partout (web, Linux sans police emoji), le nom reste lisible.
 		var name_lbl = Label.new()
-		name_lbl.visible = false
+		var fr_names = {"spyglass": "Longue-vue", "compass": "Boussole",
+			"lantern": "Lanterne", "map": "Carte", "bucket": "Seau",
+			"fruit": "Banane"}
+		name_lbl.text = fr_names.get(items[i].name, items[i].name)
+		name_lbl.add_theme_font_size_override("font_size", 17)
+		name_lbl.add_theme_color_override("font_color", TEXT_WHITE)
+		name_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+		name_lbl.add_theme_constant_override("shadow_offset_x", 1)
+		name_lbl.add_theme_constant_override("shadow_offset_y", 1)
+		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_lbl.size = Vector2(140, 24)
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wheel_draw.add_child(name_lbl)
 		name_labels.append(name_lbl)
 	
@@ -186,6 +198,10 @@ func _on_wheel_draw():
 		icon.modulate.a = anim_progress * (1.0 if is_available else 0.3)
 		icon.scale = Vector2.ONE * (anim_progress * (1.2 if is_hovered else 0.9))
 		icon.visible = anim_progress > 0.1
+		var name_lbl = name_labels[i]
+		name_lbl.position = icon_pos + Vector2(-70, 34)
+		name_lbl.modulate.a = anim_progress * (1.0 if is_available else 0.3)
+		name_lbl.visible = anim_progress > 0.1
 		
 		# No dot indicator, we use the icon scale and inner ring line
 		if is_equipped:
@@ -299,6 +315,8 @@ func _hide_wheel():
 	if blur: blur.visible = false
 	hovered_index = -1
 	for lbl in icon_labels:
+		lbl.visible = false
+	for lbl in name_labels:
 		lbl.visible = false
 	selected_label.text = ""
 	hint_label.text = ""

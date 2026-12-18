@@ -29,7 +29,7 @@ Sea of Thieves, sans les écrans de chargement ni l'abonnement. Deux équipages,
 - **Capture the flag** > vol, transport, drapeau perdu à la mer quand tu coules, retour de ton drapeau au contact, point seulement si le tien est à la maison. Premier équipage à 3 captures.
 - **Première personne de A à Z** > tu vis sur le pont, tu marches pendant la navigation, tu prends la barre, tu hisses et bordes les voiles, tu jettes l'ancre, tu sers les canons à la main, tu abordes, tu nages, tu voles le drapeau à pied.
 - **Une navigation qui se sent** > vent qui récompense ton allure, gîte et tangage transmis à ta vue, rubans de sillage, embruns d'étrave, tonneaux physiques Jolt qui roulent sur le pont.
-- **Combat** > canons manuels visés à la souris, boulets balistiques, pistolet et sabre, dégâts localisés coque, barre et voiles, fumée, feu, réparations sur le pont, naufrage et respawn.
+- **Combat** > canons manuels visés à la souris, boulets balistiques, pistolet et Eye of Reach à un coup d'origine, sabre, roue d'objets avec longue-vue, boussole, lanterne, carte, seau et banane, dégâts localisés coque, barre et voiles, fumée, feu, réparations sur le pont, naufrage et respawn.
 - **Équipages bots** > rôles coordonnés, attaquants, défenseur, escortes du porteur, intercepteurs, retours en réparation. Trois difficultés, équilibrées sur des parties simulées entre bots.
 - **Menus et HUD** > menu principal, pause, réglages, tutoriel en quatre étapes, objectif en direct, marqueurs de drapeaux hors écran avec distance, minimap avec vent, caps et état des drapeaux, écran de fin avec tes stats de partie.
 - **Réglages persistants** > difficulté, trois niveaux de qualité graphique, volumes musique et effets, sauvegardés entre les sessions.
@@ -45,7 +45,7 @@ godot --headless --path godot_project --export-release "Web" exports/web/index.h
 godot --headless --path godot_project --export-release "Linux" exports/linux/pirates.x86_64
 ```
 
-Contrôles : ZQSD marcher, souris regarder, Maj courir, Espace sauter, F interagir (barre, voiles, ancre, canons, réparations), 1 pistolet, 2 sabre, clic attaquer, R recharger, B manger une banane, Echap pause. À la barre, Q et D gouvernent, Z et S hissent ou carguent les voiles.
+Contrôles : ZQSD marcher, souris regarder, Maj courir, Espace sauter, F interagir (barre, voiles, ancre, canons, réparations), 1 pistolet, 2 Eye of Reach, 3 sabre, clic attaquer, clic droit viser, R recharger, Tab maintenu roue d'objets, B manger une banane, X ranger l'objet, Echap pause. À la barre, Q et D gouvernent, Z et S hissent ou carguent les voiles.
 
 Dans le navigateur, sur mobile ou tablette, les contrôles tactiles apparaissent tout seuls : joystick virtuel pour naviguer, boutons bâbord et tribord, pleine voile, glisser pour la caméra, pincer pour zoomer. Le téléchargement initial fait environ 9 Mo compressés, la musique arrive en arrière-plan pendant la partie, et la résolution 3D s'adapte pour garder un framerate fluide. Le dossier `docs/` contient le site statique complet, prêt pour GitHub Pages ou tout hébergeur statique, détails et mesures dans `docs/WEB.md`.
 

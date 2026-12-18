@@ -249,6 +249,7 @@ func _build_held_items() -> void:
 		Vector3(0, 0, deg_to_rad(15)))
 	_cyl(spy, 0.04, 0.04, 0.04, Vector3(0, 0.29, 0), Color(0.6, 0.45, 0.15),
 		Vector3(0, 0, deg_to_rad(15)))
+	spy.scale = Vector3(0.6, 0.6, 0.6)  # tube d'origine trop envahissant en main
 	spy.visible = false
 	hand_anchor.add_child(spy)
 	view_nodes["spyglass"] = spy
@@ -1315,7 +1316,7 @@ func _update_camera(dt: float) -> void:
 	var sprint_dip := -1.0 if Input.is_key_pressed(KEY_SHIFT) \
 		and input_v.length() > 0.1 and station == "" and mode != "swim" else 0.0
 	hand_anchor.position = Vector3(0.35 + sway,
-		-0.25 + absf(sin(bob_t)) * 0.015 + dip + sprint_dip, -0.5)
+		-0.12 + absf(sin(bob_t)) * 0.015 + dip + sprint_dip, -0.5)
 	if item_raised and equipped in ["pistol", "sniper", "spyglass"]:
 		hand_anchor.position = Vector3(0.0, -0.16, -0.5)
 	# Recul et animation de rechargement d'origine : arme levée,

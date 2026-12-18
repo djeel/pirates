@@ -48,15 +48,15 @@ var sun_dir := Vector3(0.55, 0.62, -0.45)
 # Cycle lent sans nuit noire (palette dans logic.gd, fonction pure).
 # Qualite reglable preparee pour la passe 9 : ces variables sont les
 # seuls points d'entree a brancher sur un menu d'options.
-var quality_cloud_coverage := 0.46
+var quality_cloud_coverage := 0.34
 var quality_cloud_scale := 1.35
 var quality_shadow_distance := 380.0
 var quality_shadow_blur := 1.6
-var quality_glow_intensity := 0.28
-var quality_vignette := 0.32
-var quality_fog_end := 980.0
-var day_cycle_seconds := 480.0
-var day_phase := 0.30  # matin clair, pas le crepuscule
+var quality_glow_intensity := 0.22
+var quality_vignette := 0.16
+var quality_fog_end := 1100.0
+var day_cycle_seconds := 600.0  # comme la premiere version
+var day_phase := 0.12  # matin clair franc, soleil deja haut
 var sky_mat: ShaderMaterial
 var env_ref: Environment
 var sun_light: DirectionalLight3D
@@ -249,32 +249,34 @@ func _build_environment() -> void:
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.85
+	# Ambient couleur pilote par la palette (esprit DAY_AMBIENT
+	# d'origine) : les nuages du ciel ne salissent plus les ombres.
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.6, 0.7, 0.9)
 	env.ambient_light_energy = 0.84
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# Etalonnage : ACES, glow dose (seuil haut, seuls lanternes, reflets
 	# d'eau et disque solaire depassent), contraste doux.
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.06
-	env.tonemap_white = 1.12
+	env.tonemap_exposure = 1.09
+	env.tonemap_white = 1.15
 	env.glow_enabled = true
 	env.glow_intensity = quality_glow_intensity
-	env.glow_strength = 0.75
-	env.glow_bloom = 0.14
+	env.glow_strength = 0.65
+	env.glow_bloom = 0.08
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	# Brouillard approche : fondu de profondeur vers la couleur d'horizon
 	# du moment, ciel partiellement affecte pour souder mer et ciel.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_depth_begin = 230.0
+	env.fog_depth_begin = 320.0
 	env.fog_depth_end = quality_fog_end
-	env.fog_depth_curve = 1.15
-	env.fog_sky_affect = 0.42
-	env.fog_light_color = Color(0.70, 0.80, 0.90)
+	env.fog_depth_curve = 1.30
+	env.fog_sky_affect = 0.25
+	env.fog_light_color = Color(0.62, 0.80, 0.94)
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.11
-	env.adjustment_contrast = 1.04
+	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.03
 	env.adjustment_brightness = 1.0
 	we.environment = env
 	add_child(we)
@@ -294,13 +296,13 @@ func _build_environment() -> void:
 	sun_light.shadow_bias = 0.06
 	sun_light.shadow_normal_bias = 1.4
 	sun_light.shadow_blur = quality_shadow_blur
-	sun_light.shadow_opacity = 0.88
+	sun_light.shadow_opacity = 0.82
 	add_child(sun_light)
 	# Fill light opposee au soleil, sans ombre : corrige les faces trop
 	# sombres cote oppose signalees en passe 3, teinte ciel froide.
 	fill_light = DirectionalLight3D.new()
 	fill_light.light_color = Color(0.62, 0.74, 0.92)
-	fill_light.light_energy = 0.30
+	fill_light.light_energy = 0.22
 	fill_light.shadow_enabled = false
 	add_child(fill_light)
 	_build_vignette()
@@ -319,7 +321,7 @@ func _build_vignette() -> void:
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vignette_mat = ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = "shader_type canvas_item;\nuniform float strength = 0.32;\nvoid fragment() {\n\tvec2 d = UV - vec2(0.5);\n\td.x *= 1.25;\n\tfloat v = smoothstep(0.42, 0.92, length(d));\n\tCOLOR = vec4(vec3(0.02, 0.02, 0.05), v * strength);\n}"
+	sh.code = "shader_type canvas_item;\nuniform float strength = 0.16;\nvoid fragment() {\n\tvec2 d = UV - vec2(0.5);\n\td.x *= 1.25;\n\tfloat v = smoothstep(0.42, 0.92, length(d));\n\tCOLOR = vec4(vec3(0.02, 0.02, 0.05), v * strength);\n}"
 	vignette_mat.shader = sh
 	vignette_mat.set_shader_parameter("strength", quality_vignette)
 	rect.material = vignette_mat
@@ -332,7 +334,9 @@ func _update_sky(dt: float) -> void:
 	var pal: Dictionary = Logic.day_palette(day_phase)
 	var elev := deg_to_rad(float(pal.elevation_deg))
 	# Azimut continu sur le cycle complet, pas de saut au bouclage.
-	var azim := -0.85 + day_phase * TAU
+	# Matin : soleil nord-est, faces visibles en cap a l'est.
+	# Midi sud-est haut, soir ouest : course complete sans saut.
+	var azim := 0.15 + day_phase * TAU
 	sun_dir = Vector3(cos(elev) * sin(azim), sin(elev), cos(elev) * cos(azim)).normalized()
 	if sun_light:
 		sun_light.basis = Basis.looking_at(-sun_dir, Vector3.UP)
@@ -342,7 +346,7 @@ func _update_sky(dt: float) -> void:
 		var fill_dir := Vector3(-sun_dir.x, 0.85, -sun_dir.z).normalized()
 		fill_light.basis = Basis.looking_at(-fill_dir, Vector3.UP)
 		# Plus de fill quand le soleil est bas : faces opposees lisibles.
-		fill_light.light_energy = lerpf(0.34, 0.20, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0))
+		fill_light.light_energy = lerpf(0.28, 0.16, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0))
 		fill_light.light_color = (pal.sky_top as Color).lerp(Color(0.85, 0.88, 0.95), 0.45)
 	if sky_mat:
 		sky_mat.set_shader_parameter("sky_time", time)
@@ -354,10 +358,15 @@ func _update_sky(dt: float) -> void:
 		sky_mat.set_shader_parameter("cloud_shadow", pal.cloud_shadow)
 		sky_mat.set_shader_parameter("star_strength", float(pal.star_strength))
 		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, 0.62, -sun_dir.z).normalized())
+		sky_mat.set_shader_parameter("sun_height", sun_dir.y)
+		sky_mat.set_shader_parameter("ground_color", (pal.water_deep as Color).lerp(pal.fog_color, 0.35))
 	if env_ref:
 		env_ref.ambient_light_energy = float(pal.ambient_energy)
+		env_ref.ambient_light_color = pal.ambient_color
 		env_ref.fog_light_color = pal.fog_color
 		env_ref.adjustment_saturation = float(pal.saturation)
+		env_ref.adjustment_contrast = float(pal.contrast)
+		env_ref.tonemap_exposure = float(pal.exposure)
 	if vignette_mat:
 		vignette_mat.set_shader_parameter("strength",
 			quality_vignette + float(pal.star_strength) * 0.14)
@@ -367,6 +376,8 @@ func _update_sky(dt: float) -> void:
 		water_mat.set_shader_parameter("sun_color", pal.sun_color)
 		water_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
 		water_mat.set_shader_parameter("sky_zenith", pal.sky_top)
+		water_mat.set_shader_parameter("deep_color", pal.water_deep)
+		water_mat.set_shader_parameter("shallow_color", pal.water_shallow)
 	# Lanternes et phares montent au crepuscule doux.
 	var lamp_energy := lerpf(0.85, 2.1, float(pal.star_strength))
 	for lamp in dusk_lamps:
@@ -2384,29 +2395,29 @@ func _apply_quality() -> void:
 	match quality_name:
 		"basse":
 			water_subdiv = 160
-			quality_cloud_coverage = 0.36
+			quality_cloud_coverage = 0.28
 			quality_shadow_distance = 0.0
 			quality_shadow_blur = 1.0
 			quality_glow_intensity = 0.0
-			quality_vignette = 0.18
-			quality_fog_end = 720.0
+			quality_vignette = 0.10
+			quality_fog_end = 820.0
 		"haute":
 			water_subdiv = 256
-			quality_cloud_coverage = 0.52
+			quality_cloud_coverage = 0.42
 			quality_shadow_distance = 520.0
 			quality_shadow_blur = 2.2
-			quality_glow_intensity = 0.40
-			quality_vignette = 0.38
-			quality_fog_end = 1150.0
+			quality_glow_intensity = 0.30
+			quality_vignette = 0.20
+			quality_fog_end = 1250.0
 		_:
 			quality_name = "normale"
 			water_subdiv = 256
-			quality_cloud_coverage = 0.46
+			quality_cloud_coverage = 0.34
 			quality_shadow_distance = 380.0
 			quality_shadow_blur = 1.6
-			quality_glow_intensity = 0.28
-			quality_vignette = 0.32
-			quality_fog_end = 980.0
+			quality_glow_intensity = 0.22
+			quality_vignette = 0.16
+			quality_fog_end = 1100.0
 
 func _apply_quality_runtime() -> void:
 	_apply_quality()

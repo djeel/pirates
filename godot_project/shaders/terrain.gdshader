@@ -33,14 +33,17 @@ void fragment() {
 	float n_fine = noise(xz * 1.35);
 	float grain = noise(xz * 5.5);
 
-	vec3 sand_dry = vec3(0.90, 0.78, 0.54);
-	vec3 sand_wet = vec3(0.62, 0.50, 0.34);
-	vec3 sand_under = vec3(0.30, 0.42, 0.36);
-	vec3 grass_a = vec3(0.10, 0.40, 0.17);
-	vec3 grass_b = vec3(0.30, 0.56, 0.22);
-	vec3 grass_dry = vec3(0.55, 0.58, 0.28);
-	vec3 rock = vec3(0.42, 0.40, 0.38);
-	vec3 rock_dark = vec3(0.28, 0.27, 0.26);
+	// Esprit origine poli : sable (0.9, 0.85, 0.65), herbe
+	// (0.15, 0.7, 0.1) desaturee, roche (0.45, 0.47, 0.5).
+	// Fond immerge turquoise pour la transparence de plage.
+	vec3 sand_dry = vec3(0.92, 0.83, 0.60);
+	vec3 sand_wet = vec3(0.70, 0.58, 0.40);
+	vec3 sand_under = vec3(0.36, 0.58, 0.52);
+	vec3 grass_a = vec3(0.13, 0.48, 0.16);
+	vec3 grass_b = vec3(0.32, 0.62, 0.20);
+	vec3 grass_dry = vec3(0.58, 0.62, 0.30);
+	vec3 rock = vec3(0.48, 0.49, 0.50);
+	vec3 rock_dark = vec3(0.33, 0.33, 0.34);
 	vec3 dirt = vec3(0.55, 0.42, 0.28);
 
 	vec3 col = mix(sand_under, sand_wet, smoothstep(-2.6, -0.15, h));

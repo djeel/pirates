@@ -16,22 +16,42 @@ func _init() -> void:
 	# Passe 5 : cycle de lumiere, jamais de nuit noire, boucle continue.
 	var min_elev := 999.0
 	var max_star := 0.0
-	for i in 200:
-		var pal = Logic.day_palette(float(i) / 200.0)
+	var day_share := 0
+	var dusk_share := 0
+	for i in 400:
+		var pal = Logic.day_palette(float(i) / 400.0)
 		min_elev = minf(min_elev, pal.elevation_deg)
 		max_star = maxf(max_star, pal.star_strength)
-		assert(pal.sun_energy > 0.7 and pal.ambient_energy > 0.45)
+		if pal.elevation_deg > 30.0:
+			day_share += 1
+		if pal.star_strength > 0.05:
+			dusk_share += 1
+		assert(pal.sun_energy > 0.85 and pal.ambient_energy > 0.35)
 		assert(pal.star_strength >= 0.0 and pal.star_strength <= 1.0)
-	assert(min_elev >= 7.9, "elevation min trop basse: %f" % min_elev)
+		assert(pal.water_shallow.g > pal.water_deep.g, "eau claire plus turquoise que le profond")
+		assert(pal.exposure > 1.0 and pal.exposure < 1.15)
+	assert(min_elev >= 8.9, "elevation min trop basse: %f" % min_elev)
 	assert(max_star > 0.4, "crepuscule doux sans etoiles")
-	assert(Logic.day_palette(0.30).sky_top.b > 0.9, "matin bleu clair origine")
-	assert(Logic.day_palette(0.30).elevation_deg > 40.0, "depart matin, pas crepuscule")
-	assert(Logic.day_palette(0.42).elevation_deg > 50.0, "midi doit etre haut")
-	assert(Logic.day_palette(0.42).star_strength == 0.0, "pas d'etoiles a midi")
+	# Jour franc long, crepuscule court : pas de crepuscule permanent.
+	assert(day_share > 240, "jour franc trop court: %d/400" % day_share)
+	assert(dusk_share < 60, "crepuscule trop long: %d/400" % dusk_share)
+	var matin = Logic.day_palette(0.12)
+	assert(matin.sky_top.b > 0.95 and matin.sky_horizon.b > 0.95, "matin bleu franc origine")
+	assert(matin.elevation_deg > 40.0, "depart matin clair, pas crepuscule")
+	assert(matin.sun_color.r > 0.99 and matin.sun_color.g > 0.9, "soleil matin proche origine")
+	assert(matin.water_shallow.g > 0.45 and matin.water_shallow.b > 0.55, "eau matin turquoise claire")
+	assert(matin.star_strength == 0.0, "pas d'etoiles le matin")
+	var midi = Logic.day_palette(0.30)
+	assert(midi.elevation_deg > 60.0, "midi doit etre haut")
+	assert(midi.star_strength == 0.0, "pas d'etoiles a midi")
+	assert(midi.water_shallow.g > matin.water_shallow.g, "midi plus turquoise que le matin")
+	var soir = Logic.day_palette(0.82)
+	assert(soir.sky_horizon.r > 0.9 and soir.sun_color.g < 0.7, "heure doree chaude")
+	assert(soir.elevation_deg > 12.0, "soir encore jouable")
 	var wrap_a = Logic.day_palette(0.999)
 	var wrap_b = Logic.day_palette(0.001)
 	assert(absf(wrap_a.elevation_deg - wrap_b.elevation_deg) < 1.0, "boucle du cycle discontinue")
-	print("DAY CYCLE min_elev=%.1f max_star=%.2f" % [min_elev, max_star])
+	print("DAY CYCLE min_elev=%.1f max_star=%.2f jour_franc=%d/400 crepuscule=%d/400" % [min_elev, max_star, day_share, dusk_share])
 	# Passe 6 : vent, allures mesurees (vitesse de base joueur 19,
 	# pleine voile 27, force de vent 1.0). Chiffres imprimes tels quels.
 	var wind_to := PI / 2.0

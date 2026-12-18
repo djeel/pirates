@@ -7,16 +7,17 @@ shader_type sky;
 // Les couleurs viennent de la palette du cycle (logic.gd) via main.gd,
 // en coherence avec l'eau de la passe 4 (memes teintes horizon/zenith).
 
-uniform vec3 sky_top : source_color = vec3(0.35, 0.59, 1.0);
-uniform vec3 sky_horizon : source_color = vec3(0.72, 0.85, 0.96);
+uniform vec3 sky_top : source_color = vec3(0.22, 0.50, 1.0);
+uniform vec3 sky_horizon : source_color = vec3(0.38, 0.70, 1.0);
 uniform vec3 ground_color : source_color = vec3(0.10, 0.38, 0.62);
 uniform vec3 sun_dir = vec3(0.55, 0.62, -0.45);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.82, 0.58);
 uniform vec3 moon_dir = vec3(-0.45, 0.55, 0.55);
 uniform vec3 cloud_lit : source_color = vec3(1.0, 0.90, 0.78);
-uniform vec3 cloud_shadow : source_color = vec3(0.42, 0.48, 0.60);
+uniform vec3 cloud_shadow : source_color = vec3(0.68, 0.74, 0.86);
 uniform float sky_time = 0.0;
-uniform float cloud_coverage = 0.46;
+uniform float cloud_coverage = 0.34;
+uniform float sun_height = 0.7;
 uniform float cloud_scale = 1.35;
 uniform float cloud_drift = 0.006;
 uniform float star_strength = 0.0;
@@ -47,12 +48,20 @@ void sky() {
 	vec3 sd = normalize(sun_dir);
 	float sun_amount = max(dot(dir, sd), 0.0);
 
-	// Degrade principal, horizon chaud qui monte vers le zenith.
-	float grad = pow(clamp(h, 0.0, 1.0), 0.52);
+	// Degrade principal : horizon bleu franc, esprit de l'ancien
+	// bottom_color (0.0, 0.33, 0.97) poli, qui monte vite vers le
+	// zenith. Bande claire fine au ras de l'horizon pour souder
+	// ciel et mer sans delaver tout le ciel.
+	float grad = pow(clamp(h, 0.0, 1.0), 0.38);
 	vec3 col = mix(sky_horizon, sky_top, grad);
-	// Halo chaud autour du soleil, plus fort pres de l'horizon.
-	col += sun_color * (pow(sun_amount, 6.0) * 0.28 + pow(sun_amount, 40.0) * 0.55)
-		* (1.0 - clamp(h, 0.0, 1.0) * 0.55);
+	col = mix(col, mix(sky_horizon, vec3(1.0), 0.35),
+		smoothstep(0.10, 0.0, abs(h - 0.012)) * 0.25);
+	// Halo du soleil : discret en plein jour, chaud seulement quand
+	// le soleil descend. Avant, le voile chaud permanent participait
+	// a l'impression de crepuscule constant.
+	float warmth = clamp(1.15 - sun_height * 1.6, 0.12, 1.0);
+	col += sun_color * (pow(sun_amount, 6.0) * 0.20 + pow(sun_amount, 40.0) * 0.45)
+		* (1.0 - clamp(h, 0.0, 1.0) * 0.55) * warmth;
 	// Sous l'horizon : mer lointaine sombre, pas de trou noir.
 	col = mix(ground_color, col, smoothstep(-0.08, 0.015, h));
 
@@ -82,11 +91,11 @@ void sky() {
 		float horizon_fade = smoothstep(-0.02, 0.10, h);
 		float density = cover * horizon_fade;
 		if (density > 0.003) {
-			float lit = clamp(0.35 + 0.65 * pow(sun_amount, 2.0)
-				+ (n - 0.5) * 0.9, 0.0, 1.0);
+			float lit = clamp(0.58 + 0.42 * pow(sun_amount, 2.0)
+				+ (n - 0.5) * 0.7, 0.0, 1.0);
 			vec3 cloud_col = mix(cloud_shadow, cloud_lit, lit);
-			cloud_col += sun_color * pow(sun_amount, 10.0) * 0.35;
-			col = mix(col, cloud_col, density * 0.88);
+			cloud_col += sun_color * pow(sun_amount, 10.0) * 0.30 * warmth;
+			col = mix(col, cloud_col, density * 0.82);
 		}
 	}
 

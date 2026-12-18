@@ -45,9 +45,9 @@ godot --headless --path godot_project --export-release "Web" exports/web/index.h
 godot --headless --path godot_project --export-release "Linux" exports/linux/pirates.x86_64
 ```
 
-Controls: ZQSD to walk, mouse to look, Shift to run, Space to jump, F to interact (wheel, sails, anchor, cannons, repairs), 1 pistol, 2 Eye of Reach, 3 saber, click to attack, right click to aim, R to reload, hold Tab for the item wheel, B to eat a banana, X to stow, Esc to pause. At the wheel, Q and D steer, Z and S raise or lower the sails.
+Controls: ZQSD to walk, mouse to look, Shift to run, Space to jump, F to interact (wheel, sail winch, anchor capstan, cannons, repair hatch, ladders), G at a cannon to launch yourself as a human cannonball, Ctrl to dive while swimming, 1 pistol, 2 Eye of Reach, 3 saber, click to attack, right click to aim, R to reload, hold Tab for the item wheel, B to eat a banana, X to stow, Esc to pause. At the wheel, Q and D steer, Z and S raise or lower the sails.
 
-In the browser, on mobile or tablet, touch controls appear on their own: a virtual joystick to walk, ACTION, FIRE and JUMP / WEAPON buttons, drag to look around. The initial download is about 9 MB compressed, the soundtrack streams in the background while you play, and the 3D resolution adapts itself to hold a smooth frame rate. The `docs/` folder is the complete static site, ready for GitHub Pages or any static host, details and measurements in `docs/WEB.md`.
+In the browser, on mobile or tablet, touch controls appear on their own: a virtual joystick to walk, ACTION, FIRE, JUMP / WEAPON, CANNON G and DIVE buttons, drag to look around. The initial download is about 9 MB compressed, the soundtrack streams in the background while you play, and the 3D resolution adapts itself to hold a smooth frame rate. The `docs/` folder is the complete static site, ready for GitHub Pages or any static host, details and measurements in `docs/WEB.md`.
 
 ## How it works
 

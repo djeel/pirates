@@ -156,9 +156,9 @@ var music_idx := 0
 var music_cache := {}
 const TUTORIAL_STEPS := [
 	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage a 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
-	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, voiles, ancre, canons. Relève l'ancre, hisse les voiles, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
-	["Combattre", "Sers un canon à la main : F près d'un canon, vise à la souris, clic pour tirer.\n\n1 pistolet, 2 Eye of Reach, 3 sabre, clic droit viser, Tab roue d'objets : longue-vue, boussole, lanterne, carte, seau, banane. B mange une banane, X range l'objet."],
-	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRépare la coque près des caisses du pont. Echap pause. Bonne chasse, capitaine."],
+	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, treuil des voiles, cabestan d'ancre, canons, trappe de reparation, echelles. Releve l'ancre au cabestan, hisse les voiles au treuil, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
+	["Combattre", "Sers un canon a la main : F pres d'un canon, vise a la souris, clic pour tirer, G pour te propulser en canon humain. Echelle du grand mat vers la vigie, escaliers vers le toit du chateau arriere.\n\n1 pistolet, 2 Eye of Reach, 3 sabre, clic droit viser, Tab roue d'objets : longue-vue, boussole, lanterne, carte, seau, banane. B mange une banane, X range l'objet."],
+	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRepare a la trappe tribord, ecope l'eau de cale au seau, remonte de la mer par les echelles de coque a mi-navire. Nage : Espace surface, Ctrl plonger. Echap pause. Bonne chasse, capitaine."],
 ]
 
 func set_difficulty(name: String) -> void:

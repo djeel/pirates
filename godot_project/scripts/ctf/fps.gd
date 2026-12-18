@@ -299,6 +299,41 @@ func _add_wheel(ship: Dictionary) -> void:
 	(ship.node as Node3D).add_child(root)
 	ship["wheel"] = root
 
+var _mat_cache := {}
+
+func _cached_mat(col: Color) -> Material:
+	var key := str(col)
+	if not _mat_cache.has(key):
+		_mat_cache[key] = m.mat(col, 0.85)
+	return _mat_cache[key]
+
+func _merge_props(root: Node3D) -> void:
+	# Fusion des props de station par materiau : quelques draw calls
+	# par navire au lieu d'une soixantaine de petites pieces.
+	var groups := {}
+	var doomed: Array = []
+	for child in root.get_children():
+		if not child is MeshInstance3D:
+			continue
+		var mi := child as MeshInstance3D
+		var material: Material = mi.mesh.surface_get_material(0)
+		if not groups.has(material):
+			groups[material] = []
+		groups[material].append(mi)
+		doomed.append(mi)
+	for material in groups:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for mi in groups[material]:
+			st.append_from(mi.mesh, 0, mi.transform)
+		var node := MeshInstance3D.new()
+		node.mesh = st.commit()
+		node.material_override = material
+		root.add_child(node)
+	for mi in doomed:
+		root.remove_child(mi)
+		mi.queue_free()
+
 func _beam_local(parent: Node3D, a: Vector3, b: Vector3, r: float, col: Color) -> void:
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -306,7 +341,7 @@ func _beam_local(parent: Node3D, a: Vector3, b: Vector3, r: float, col: Color) -
 	cm.bottom_radius = r
 	cm.height = a.distance_to(b)
 	cm.radial_segments = 6
-	cm.material = m.mat(col, 0.9)
+	cm.material = _cached_mat(col)
 	mi.mesh = cm
 	mi.position = (a + b) * 0.5
 	mi.basis = Basis(Quaternion(Vector3.UP, (b - a).normalized()))
@@ -366,12 +401,14 @@ func _add_station_props(ship: Dictionary) -> void:
 			_beam_local(root, a1.lerp(top, t), a2.lerp(top, t), 0.022,
 				Color(0.45, 0.36, 0.24))
 
+	_merge_props(root)
+
 func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color,
 		rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
-	bm.material = m.mat(col, 0.75)
+	bm.material = _cached_mat(col)
 	mi.mesh = bm
 	mi.position = pos
 	mi.rotation = rot
@@ -385,7 +422,7 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float,
 	cm.top_radius = r_top
 	cm.bottom_radius = r_bot
 	cm.height = h
-	cm.material = m.mat(col, 0.7)
+	cm.material = _cached_mat(col)
 	mi.mesh = cm
 	mi.position = pos
 	mi.rotation = rot

@@ -1,6 +1,7 @@
 extends Control
 class_name ScopeOverlay
-## Spyglass scope overlay — draws a circular vignette (telescope look)
+## Viseur longue-vue : vignette circulaire, accent cyan du design system.
+const DS := preload("res://scripts/ui/design.gd")
 
 var intensity: float = 0.0
 
@@ -35,21 +36,21 @@ func _draw():
 		if ring_pts.size() >= 3:
 			draw_polygon(ring_pts, PackedColorArray([Color(0, 0, 0, alpha)]))
 
-	# AAA Cyan Tech Rim
-	var cyan_glow = Color(0.2, 0.9, 0.9, 0.8 * intensity)
-	var cyan_low = Color(0.2, 0.9, 0.9, 0.3 * intensity)
+	# Filet cyan sobre
+	var cyan_glow = Color(DS.CYAN, 0.8 * intensity)
+	var cyan_low = Color(DS.CYAN, 0.3 * intensity)
 	
 	draw_arc(Vector2(cx, cy), radius, 0, TAU, segments, cyan_glow, 2.0)
 	draw_arc(Vector2(cx, cy), radius + 2, 0, TAU, segments, cyan_low, 1.0)
 	draw_arc(Vector2(cx, cy), radius - 4, 0, TAU, segments, Color(1, 1, 1, 0.1 * intensity), 0.5)
 
-	# Cross-hair lines (thinner, more technical)
+	# Croix fine
 	var ch_len = radius * 0.1
-	var ch_color = Color(0.2, 1.0, 1.0, 0.5 * intensity)
+	var ch_color = Color(DS.CYAN, 0.55 * intensity)
 	draw_line(Vector2(cx - ch_len, cy), Vector2(cx + ch_len, cy), ch_color, 1.0)
 	draw_line(Vector2(cx, cy - ch_len), Vector2(cx, cy + ch_len), ch_color, 1.0)
 	
-	# Small tick markers (AAA Detail)
+	# Reperes
 	for i in range(4):
 		var angle = i * PI / 2.0
 		var p1 = Vector2(cx + cos(angle) * (radius - 15), cy + sin(angle) * (radius - 15))

@@ -134,6 +134,38 @@ func _run() -> void:
 	for i in 61:
 		scene._update_dynamic_resolution(1.0 / 30.0)
 	check(scene.dyn_scale < 1.0, "resolution dynamique baisse a 30 fps")
+	# Playtest 23h31 : collisions, audio spatial, echelle, canon, nage.
+	check(scene.colliders.size() > 200, "colliders arbres rochers forts presents")
+	var c0: Dictionary = scene.colliders[0]
+	var inside := Vector3(c0.pos.x, 1.0, c0.pos.y)
+	var pushed: Vector3 = scene.resolve_colliders(inside)
+	check(Vector2(pushed.x, pushed.z).distance_to(c0.pos) >= float(c0.r),
+		"collision pousse le joueur hors d'un arbre ou rocher")
+	check(scene.wave_emitters.size() >= 12
+		and scene.wave_emitters[0] is AudioStreamPlayer3D
+		and scene.wave_emitters[0].max_distance > 0.0,
+		"vagues spatialisees AudioStreamPlayer3D")
+	check(scene.fps.deck_half_width(0.0) > 3.4, "pont agrandi en largeur")
+	scene.fps.mode = "climb"
+	scene.fps.local_pos = Vector3(0, scene.fps.deck_y(0.85), 0.85)
+	scene.fps._move_player(0.1)
+	check(scene.fps.mode == "climb", "mode grimpe au mat actif")
+	scene.fps.mode = "deck"
+	scene.fps.station = "cannon"
+	scene.fps.station_ship = 0
+	scene.fps.cannon_side = 1.0
+	scene.fps.cannon_gz = 0.0
+	scene.fps.yaw = 0.0
+	scene.fps.pitch = 0.35
+	scene.fps.launch_from_cannon()
+	check(scene.fps.mode == "fly" and scene.fps.fly_vel.length() > 30.0,
+		"canon humain propulse le joueur")
+	scene.fps.mode = "swim"
+	scene.fps.world_pos = Vector3(30, -0.5, 30)
+	scene.fps.breath = 12.0
+	scene.fps._move_player(0.1)
+	check(scene.fps.mode == "swim", "nage active en pleine mer")
+	scene.fps.reset_player()
 	scene._go_menu()
 	check(not scene.touch_root.visible, "controles tactiles masques au menu")
 	if failures == 0:

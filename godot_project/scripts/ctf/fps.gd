@@ -767,43 +767,6 @@ func ground_height(p: Vector2) -> float:
 	return best
 
 func player_world_pos() -> Vector3:
-	if mode == "climb":
-		var climb_v := 0.0
-		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W):
-			climb_v += 1.0
-		if Input.is_key_pressed(KEY_S):
-			climb_v -= 1.0
-		if m.touch_mode:
-			climb_v += -m.joy_value.y
-		local_pos.y = clampf(local_pos.y + climb_v * 3.2 * dt,
-			deck_y(0.85), 11.45)
-		local_pos.x = 0.0
-		local_pos.z = 0.85
-		if jump:
-			mode = "deck"
-			vel_y = 4.5
-			local_pos.x = 1.1
-		return climb_v != 0.0
-	if mode == "fly":
-		fly_vel.y -= GRAVITY * 0.72 * dt
-		world_pos += fly_vel * dt
-		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
-		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
-		if world_pos.y <= wy + 0.2 and gy < wy:
-			mode = "swim"
-			world_pos.y = wy - 0.4
-			m._play("splash", world_pos, -6.0)
-			m._burst(world_pos + Vector3(0, 0.6, 0), Color(0.82, 0.94, 0.98), 26, 9.0)
-			m._show_msg("Plouf. Approche une échelle de coque, F pour monter.")
-		elif world_pos.y <= gy:
-			world_pos.y = gy
-			if fly_vel.y < -16.0:
-				damage_player((-fly_vel.y - 16.0) * 1.6)
-			mode = "world"
-			vel_y = 0.0
-		else:
-			_try_board()
-		return true
 	if mode == "deck" or mode == "climb":
 		var ship: Dictionary = m.ships[deck_ship]
 		return (ship.node as Node3D).to_global(local_pos)
@@ -1165,11 +1128,7 @@ func interact() -> void:
 			station_ship = int(st[1])
 			cannon_side = float(st[2])
 			cannon_gz = float(st[3])
-			if mode == "climb":
-		prompt = "Mât : Z monter · S descendre · F lâcher · Espace sauter"
-	elif mode == "fly":
-		prompt = "Canon humain !"
-	elif station == "helm":
+			if station == "helm":
 				local_pos = Vector3(0, deck_y(4.25), 4.25)
 			if station == "cannon":
 				local_pos = Vector3(cannon_side * 1.85, deck_y(cannon_gz), cannon_gz)
@@ -1496,43 +1455,6 @@ func _update_camera(dt: float) -> void:
 	eye.y += sin(bob_t) * 0.04
 	m.cam.position = eye
 	m.cam.rotation = Vector3(pitch, yaw, 0)
-	if mode == "climb":
-		var climb_v := 0.0
-		if Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W):
-			climb_v += 1.0
-		if Input.is_key_pressed(KEY_S):
-			climb_v -= 1.0
-		if m.touch_mode:
-			climb_v += -m.joy_value.y
-		local_pos.y = clampf(local_pos.y + climb_v * 3.2 * dt,
-			deck_y(0.85), 11.45)
-		local_pos.x = 0.0
-		local_pos.z = 0.85
-		if jump:
-			mode = "deck"
-			vel_y = 4.5
-			local_pos.x = 1.1
-		return climb_v != 0.0
-	if mode == "fly":
-		fly_vel.y -= GRAVITY * 0.72 * dt
-		world_pos += fly_vel * dt
-		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
-		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
-		if world_pos.y <= wy + 0.2 and gy < wy:
-			mode = "swim"
-			world_pos.y = wy - 0.4
-			m._play("splash", world_pos, -6.0)
-			m._burst(world_pos + Vector3(0, 0.6, 0), Color(0.82, 0.94, 0.98), 26, 9.0)
-			m._show_msg("Plouf. Approche une échelle de coque, F pour monter.")
-		elif world_pos.y <= gy:
-			world_pos.y = gy
-			if fly_vel.y < -16.0:
-				damage_player((-fly_vel.y - 16.0) * 1.6)
-			mode = "world"
-			vel_y = 0.0
-		else:
-			_try_board()
-		return true
 	if mode == "deck" or mode == "climb":
 		var ship: Dictionary = m.ships[deck_ship]
 		m.cam.rotation.z = -float(ship.heel) * 0.55

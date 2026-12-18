@@ -32,8 +32,8 @@ render_mode depth_draw_never, diffuse_lambert, specular_schlick_ggx;
 // la plus petite vague devient surtout un detail de normale), ou
 // detail_strength a 0 pour couper le bruit de normale. Aucun asset.
 
-uniform vec3 deep_color : source_color = vec3(0.05, 0.25, 0.45);  # origine TerrainGenerator, poli
-uniform vec3 shallow_color : source_color = vec3(0.22, 0.65, 0.85);  # origine, esprit turquoise clair
+uniform vec3 deep_color : source_color = vec3(0.05, 0.25, 0.45);  // origine TerrainGenerator, poli
+uniform vec3 shallow_color : source_color = vec3(0.22, 0.65, 0.85);  // origine, esprit turquoise clair
 uniform vec3 foam_color : source_color = vec3(0.93, 0.97, 0.96);
 uniform vec3 sky_horizon : source_color = vec3(0.72, 0.85, 0.96);
 uniform vec3 sky_zenith : source_color = vec3(0.35, 0.59, 1.0);

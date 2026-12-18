@@ -52,6 +52,7 @@ var fly_vel := Vector3.ZERO
 var breath := 12.0
 var walk_player: AudioStreamPlayer
 var under_player: AudioStreamPlayer
+var underwater_audio_on := false
 var hand_anchor: Node3D
 var view_nodes := {}  # nom > Node3D en main (armes et objets)
 var compass_needle: Node3D
@@ -611,8 +612,19 @@ func _setup_audio() -> void:
 	if us: us.loop = true
 	under_player.stream = us
 	under_player.bus = "SFX"
-	under_player.volume_db = -10.0
+	under_player.volume_db = -40.0
 	add_child(under_player)
+
+# Menu, pause, fin : les boucles pas et sous l'eau ne restent pas
+# bloquees, le ducking ambiance repasse a l'air libre.
+func stop_loop_audio() -> void:
+	if walk_player and walk_player.playing:
+		walk_player.stop()
+	if under_player and under_player.playing:
+		under_player.stop()
+	underwater_audio_on = false
+	if m and m.has_method("set_underwater_audio"):
+		m.set_underwater_audio(false)
 
 # --- Équipages bots ---------------------------------------------------
 
@@ -695,8 +707,9 @@ func _update_crew(dt: float) -> void:
 					rng.randf_range(-6.2, 3.0))
 			else:
 				var bp: Vector2 = m.bases[c.fort]
-				c.target = Vector3(bp.x + rng.randf_range(-7, 7), 0,
+				c.target = Vector3(bp.x + rng.randf_range(-7, 7), 5.95,
 					bp.y + rng.randf_range(-7, 7))
+				c.target = m.resolve_colliders(c.target, 0.42)
 		var speed := 1.7
 		if c.ship >= 0:
 			var d: Vector3 = c.target - c.local
@@ -720,13 +733,18 @@ func _update_crew(dt: float) -> void:
 				c.world += d2.normalized() * speed * dt
 				node.rotation.y = atan2(-d2.x, -d2.z)
 			c.world.y = ground_height(Vector2(c.world.x, c.world.z))
+			# Gardes solides : donjon, batiments et murs les arretent,
+			# le navmesh disque seul les laissait traverser.
+			c.world = m.resolve_colliders(c.world, 0.42)
 			node.position = c.world
 			pos = c.world
 		# Tir sur le joueur si ennemi, à portée, pas dans le menu.
 		c.shoot_t -= dt
 		if c.team == 1 and m.game_state == "playing" and dead_t <= 0.0:
 			var dist := pos.distance_to(ppos)
-			if dist < 48.0 and c.shoot_t <= 0.0:
+			# Ligne de vue reelle : pas de tir a travers mur ou arbre.
+			if dist < 48.0 and c.shoot_t <= 0.0 and not m.segment_blocked_colliders(
+					pos + Vector3(0, 1.4, 0), ppos + Vector3(0, 1.2, 0)):
 				var diff: Dictionary = m.difficulty_params()
 				c.shoot_t = rng.randf_range(2.2, 3.6) / float(diff.reaction)
 				m._play("cannon", pos + Vector3(0, 1.4, 0), -13.0)
@@ -764,6 +782,12 @@ func ground_height(p: Vector2) -> float:
 		var bp: Vector2 = m.bases[team]
 		if p.distance_to(bp) < 12.5:
 			best = maxf(best, 5.95)
+		# Quai praticable : u vers le centre, v lateral, plancher 1,95.
+		var dir_c := 1.0 if team == 0 else -1.0
+		var u := dir_c * (p.x - bp.x)
+		var v := p.y - bp.y
+		if u > 13.0 and u < 45.5 and absf(v - 15.0) < 3.8:
+			best = maxf(best, 1.95)
 	return best
 
 func player_world_pos() -> Vector3:
@@ -962,6 +986,10 @@ func _fire_weapon(w_name: String) -> void:
 		if (from + dir * t).distance_to(center) < 0.62:
 			best = c
 			best_t = t
+	# Occlusion monde : un mur, un arbre ou un rocher arrete la balle.
+	if not best.is_empty() and m.segment_blocked_colliders(
+			from, from + dir * best_t):
+		best = {}
 	if not best.is_empty():
 		damage_crew(best, float(stats.damage))
 	else:
@@ -971,7 +999,8 @@ func _fire_weapon(w_name: String) -> void:
 			var c3 := Vector3(ship.pos.x, 3.2, ship.pos.y)
 			var t2 := (c3 - from).dot(dir)
 			if t2 > 0.5 and t2 < float(stats.ray_dist) \
-					and (from + dir * t2).distance_to(c3) < 5.5:
+					and (from + dir * t2).distance_to(c3) < 5.5 \
+					and not m.segment_blocked_colliders(from, from + dir * t2):
 				m._damage(ship, "hull", from + dir * t2, 0)
 				break
 	# Rechargement automatique après le tir, son décalé de 0,4 s,
@@ -1238,19 +1267,34 @@ func update(dt: float) -> void:
 	if station == "":
 		moving = _move_player(dt)
 	_update_flag(dt)
-	# Sons de pas et sous l'eau.
+	# Sons de pas : fondu court, pas de coupure nette.
 	if walk_player:
-		if moving and mode != "swim":
-			if not walk_player.playing:
-				walk_player.play()
-		elif walk_player.playing:
+		var walk_target := -16.0 if (moving and mode != "swim") else -40.0
+		if walk_target > -40.0 and not walk_player.playing:
+			walk_player.play()
+		walk_player.volume_db = lerpf(walk_player.volume_db,
+			walk_target, clampf(dt * 10.0, 0.0, 1.0))
+		if walk_target <= -40.0 and walk_player.volume_db < -38.0 \
+				and walk_player.playing:
 			walk_player.stop()
-	var underwater: bool = eye_pos().y < m.wave_height(
-		Vector2(eye_pos().x, eye_pos().z), m.time)
+	# Sous l'eau : hysteresis 0,25 m autour de la houle (la surface
+	# oscille, l'ancien seuil unique faisait redemarrer la boucle),
+	# fondu, et ducking vent, vagues, musique cote main.
+	var eye := eye_pos()
+	var water_y: float = m.wave_height(Vector2(eye.x, eye.z), m.time)
+	if underwater_audio_on and eye.y > water_y + 0.25:
+		underwater_audio_on = false
+	elif not underwater_audio_on and eye.y < water_y - 0.25:
+		underwater_audio_on = true
+	m.set_underwater_audio(underwater_audio_on)
 	if under_player:
-		if underwater and not under_player.playing:
+		if underwater_audio_on and not under_player.playing:
 			under_player.play()
-		elif not underwater and under_player.playing:
+		under_player.volume_db = lerpf(under_player.volume_db,
+			-10.0 if underwater_audio_on else -40.0,
+			clampf(dt * 4.0, 0.0, 1.0))
+		if not underwater_audio_on and under_player.volume_db < -38.0 \
+				and under_player.playing:
 			under_player.stop()
 	_update_camera(dt)
 	_update_hud()
@@ -1289,6 +1333,9 @@ func _move_player(dt: float) -> bool:
 	if mode == "fly":
 		fly_vel.y -= GRAVITY * 0.72 * dt
 		world_pos += fly_vel * dt
+		# Vol solide : murs, tours et arbres arretent le canon humain
+		# sous leur top, on passe au-dessus sinon.
+		world_pos = m.resolve_colliders(world_pos, 0.42)
 		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
 		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
 		if world_pos.y <= wy + 0.2 and gy < wy:

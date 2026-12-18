@@ -20,8 +20,16 @@ const WATER_SUBDIV := 256
 
 var bases := [Vector2(-190, 0), Vector2(190, 0)]
 var islands: Array = []  # {pos:Vector2, r:float}
-var colliders: Array = []  # {pos:Vector2, r, top} cercles monde, arbres rochers forts
+var colliders: Array = []  # cercles {pos,r,top,bottom} et murs {a,b,r,top,bottom}
+var collider_grid := {}  # Vector2i cellule 16 m > indices dans colliders
+var collider_grid_count := -1
+var collider_query_stamp := 0
+var ship_obstacles: Array = []  # {a,b,r} quais et bouees, pour les coques
 var wave_emitters: Array = []  # AudioStreamPlayer3D vagues spatialisees
+var shore_emitters: Array = []  # {node, pos:Vector2, r} rivage le plus proche
+var wind_player: AudioStreamPlayer
+var underwater_audio := false
+var ambience_timer := 0.0
 var ships: Array = []
 var balls: Array = []
 var logic: RefCounted
@@ -212,6 +220,7 @@ func _ready() -> void:
 	_build_islands()
 	_build_bases()
 	_build_navigation()
+	_build_collider_grid()
 	_update_water_shore()
 	for team in 2:
 		for i in 3:
@@ -802,7 +811,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		if too_close:
 			continue
 		placed_palms.append(p)
-		colliders.append({"pos": cfg.pos + p, "r": 0.48, "top": y + 7.0, "kind": "palmier"})
+		colliders.append({"pos": cfg.pos + p, "r": 0.48, "top": y + 7.0, "bottom": y - 0.5, "kind": "palmier"})
 		_palm_into(b, Vector3(p.x, y - 0.15, p.y), lrng, lrng.randf_range(0.85, 1.2))
 	# Arbres feuillus, buissons, herbe en touffes : dense mais fusionne.
 	var trees := int(r / 5.0)
@@ -811,7 +820,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.72
 		var y := _island_height(cfg, p)
 		if y > 1.0 and _path_mask(cfg, p) < 0.3 and (flat_r == 0.0 or p.length() > flat_r + 3.0):
-			colliders.append({"pos": cfg.pos + p, "r": 0.52, "top": y + 5.0, "kind": "arbre"})
+			colliders.append({"pos": cfg.pos + p, "r": 0.52, "top": y + 5.0, "bottom": y - 0.5, "kind": "arbre"})
 			_tree_into(b, Vector3(p.x, y - 0.1, p.y), lrng)
 	var bushes := int(r * 1.7)
 	for i in bushes:
@@ -852,7 +861,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		var y := _island_height(cfg, p)
 		var rad := lrng.randf_range(1.2, 3.4) if shore else lrng.randf_range(0.9, 2.2)
 		var col := Color(0.40, 0.39, 0.37).lerp(Color(0.56, 0.53, 0.48), lrng.randf())
-		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "kind": "rocher"})
+		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "bottom": y - rad * 0.65, "kind": "rocher"})
 		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
 
 func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
@@ -984,13 +993,14 @@ func _build_bases() -> void:
 		_add_wall(b, P.call(-10.5, -9.5, 0), P.call(10.5, -9.5, 0), wy, 4.2)
 		_add_wall(b, P.call(-10.5, 9.5, 0), P.call(10.5, 9.5, 0), wy, 4.2)
 		_add_wall(b, P.call(-10.5, -9.5, 0), P.call(-10.5, 9.5, 0), wy, 4.2)
-		_add_wall(b, P.call(10.5, -9.5, 0), P.call(10.5, -7.6, 0), wy, 4.2)
-		_add_wall(b, P.call(10.5, -3.4, 0), P.call(10.5, 9.5, 0), wy, 4.2)
-		# Linteau et tours de porte.
-		_add_box(b, "stone", P.call(10.5, -5.5, wy + 4.35), Vector3(1.5, 1.7, 5.6), Color.WHITE)
-		_add_box(b, "team", P.call(10.5, -5.5, wy + 5.45), Vector3(1.7, 0.55, 6.0), Color.WHITE)
-		_add_tower(b, P.call(10.5, -8.2, 0), wy, 1.9, 6.4, "team_dark")
-		_add_tower(b, P.call(10.5, -2.8, 0), wy, 1.9, 6.4, "team_dark")
+		_add_wall(b, P.call(10.5, -9.5, 0), P.call(10.5, -8.0, 0), wy, 4.2)
+		_add_wall(b, P.call(10.5, -3.0, 0), P.call(10.5, 9.5, 0), wy, 4.2)
+		# Linteau et tours de porte. Ouverture 5 m, tours decalees :
+		# le couloir libre joueur fait plus de 1,1 m (voir smoke dedie).
+		_add_box(b, "stone", P.call(10.5, -5.5, wy + 4.35), Vector3(1.5, 1.7, 6.8), Color.WHITE)
+		_add_box(b, "team", P.call(10.5, -5.5, wy + 5.45), Vector3(1.7, 0.55, 7.2), Color.WHITE)
+		_add_tower(b, P.call(10.5, -8.6, 0), wy, 1.9, 6.4, "team_dark")
+		_add_tower(b, P.call(10.5, -2.4, 0), wy, 1.9, 6.4, "team_dark")
 		# Tours d'angle a toit conique aux couleurs.
 		var corner_tops: Array = []
 		for cu in [-10.5, 10.5]:
@@ -1081,22 +1091,46 @@ func _build_bases() -> void:
 		_add_lantern_post(b, P.call(44.6, 12.2, deck_y + 0.25), 3.6)
 		_add_lantern_post(b, P.call(44.6, 17.8, deck_y + 0.25), 3.6)
 		_add_lantern_post(b, P.call(17.0, 17.2, deck_y + 0.2), 3.2)
-		# Collisions du fort : tours, donjon, batiments, murs, phare.
-		for cc in [[10.5, -8.2, 2.1], [10.5, -2.8, 2.1], [-10.5, -9.5, 2.9],
-				[-10.5, 9.5, 2.9], [10.5, -9.5, 2.9], [10.5, 9.5, 2.9],
-				[-6.0, -4.2, 5.0], [3.5, -6.2, 3.4], [4.2, 6.0, 3.1],
-				[-2.2, 7.0, 2.7], [-8.6, 5.6, 2.5], [19.0, -14.0, 2.4]]:
+		# Collisions du fort : tops reels par ouvrage, pas de bouclier
+		# invisible au-dessus des toits. [u, v, r, top relatif a wy]
+		for cc in [[10.5, -8.6, 2.1, 10.0], [10.5, -2.4, 2.1, 10.0],
+				[-10.5, -9.5, 2.9, 11.2], [-10.5, 9.5, 2.9, 11.2],
+				[10.5, -9.5, 2.9, 11.2], [10.5, 9.5, 2.9, 11.2],
+				[-6.0, -4.2, 5.0, 11.6]]:
 			var lp: Vector3 = P.call(cc[0], cc[1], 0)
 			colliders.append({"pos": bp + Vector2(lp.x, lp.z),
-				"r": float(cc[2]), "top": wy + 12.0, "kind": "fort"})
+				"r": float(cc[2]), "top": wy + float(cc[3]),
+				"bottom": wy - 1.0, "kind": "fort"})
+		var lh_lp: Vector3 = P.call(19.0, -14.0, 0)
+		colliders.append({"pos": bp + Vector2(lh_lp.x, lh_lp.z), "r": 2.4,
+			"top": lh_top + 3.0, "bottom": lh_ground - 1.0, "kind": "phare"})
+		# Batiments : segment le long du grand axe, rayon = demi-largeur.
+		for bd in [[3.5, -6.2, 7.2, 4.6, 0.0], [4.2, 6.0, 6.0, 4.4, 0.0],
+				[-2.2, 7.0, 4.6, 3.8, 0.35], [-8.6, 5.6, 4.0, 3.4, -0.3]]:
+			var half_len := maxf((float(bd[2]) - float(bd[3])) * 0.5, 0.0)
+			var axis := Vector2(cos(float(bd[4])), -sin(float(bd[4]))) * half_len
+			var c_local: Vector3 = P.call(bd[0], bd[1], 0)
+			var center2 := bp + Vector2(c_local.x, c_local.z)
+			axis.x *= dir_c
+			colliders.append({"a": center2 - axis, "b": center2 + axis,
+				"r": float(bd[3]) * 0.5, "top": wy + 5.6,
+				"bottom": wy - 1.0, "kind": "batiment"})
+		# Socle du mat du drapeau : solide, prise a 4,2 m toujours libre.
+		colliders.append({"pos": bp + Vector2(10, 0), "r": 1.9,
+			"top": g + 1.8, "bottom": g - 0.5, "kind": "mat"})
 		for seg in [[-10.5, -9.5, 10.5, -9.5], [-10.5, 9.5, 10.5, 9.5],
-				[-10.5, -9.5, -10.5, 9.5], [10.5, -9.5, 10.5, -7.6],
-				[10.5, -3.4, 10.5, 9.5]]:
+				[-10.5, -9.5, -10.5, 9.5], [10.5, -9.5, 10.5, -8.0],
+				[10.5, -3.0, 10.5, 9.5]]:
 			var pa: Vector3 = P.call(seg[0], seg[1], 0)
 			var pb: Vector3 = P.call(seg[2], seg[3], 0)
 			colliders.append({"a": bp + Vector2(pa.x, pa.z),
 				"b": bp + Vector2(pb.x, pb.z), "r": 0.85,
-				"top": wy + 4.2, "kind": "mur"})
+				"top": wy + 4.2, "bottom": wy - 1.0, "kind": "mur"})
+		# Quai : obstacle coques seulement, le joueur marche dessus.
+		var dock_a: Vector3 = P.call(14.0, 15.0, 0)
+		var dock_b: Vector3 = P.call(45.0, 15.0, 0)
+		ship_obstacles.append({"a": bp + Vector2(dock_a.x, dock_a.z),
+			"b": bp + Vector2(dock_b.x, dock_b.z), "r": 2.8})
 		_bld_finish(b, root, mats)
 		# Drapeau capturable agrandi et bannieres sur les tours cote centre.
 		var flag := _make_flag(TEAM_COLORS[team], 7.2)
@@ -1130,6 +1164,8 @@ func _build_navigation() -> void:
 			_add_tube(b, "veg", p + Vector3(0, 2.1, 0), p + Vector3(0, 3.9, 0), 0.09, 0.09, Color(0.25, 0.20, 0.15), 6)
 			_add_sphere(b, "emissive", p + Vector3(0, 4.25, 0), Vector3.ONE * 0.36, Color.WHITE, 9, 6)
 			_add_cyl(b, "foam", p + Vector3(0, 0.10, 0), 2.3, 2.3, 0.10, Color.WHITE, 18, Vector3.ZERO, false)
+			ship_obstacles.append({"a": Vector2(p.x, p.z),
+				"b": Vector2(p.x, p.z), "r": 1.4})
 	# Rochers marquants : obstacles circulaires ajoutes a la collision.
 	for cfgp in [[-48.0, 58.0], [56.0, 48.0], [-58.0, -48.0], [62.0, -22.0]]:
 		var p := Vector2(cfgp[0], cfgp[1])
@@ -1138,7 +1174,7 @@ func _build_navigation() -> void:
 			var off := Vector3(lrng.randf_range(-3.4, 3.4), 0, lrng.randf_range(-3.4, 3.4))
 			var rad := lrng.randf_range(2.2, 4.2)
 			var col := Color(0.42, 0.41, 0.39).lerp(Color(0.58, 0.55, 0.50), lrng.randf())
-			colliders.append({"pos": p + Vector2(off.x, off.z), "r": rad * 0.85, "top": rad * 1.6, "kind": "rocher marin"})
+			colliders.append({"pos": p + Vector2(off.x, off.z), "r": rad * 0.85, "top": rad * 1.6, "bottom": -rad * 0.7, "kind": "rocher marin"})
 			_add_sphere(b, "veg", Vector3(p.x, 0, p.y) + off + Vector3(0, rad * 0.55, 0), Vector3(rad, rad * lrng.randf_range(0.9, 1.5), rad * 0.85), col, 7, 5, 0.36, lrng, lrng.randf() * TAU)
 	# Arche rocheuse au nord de l'ile centrale : on peut passer dessous.
 	var arch_z := -40.0
@@ -1848,32 +1884,119 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.wake_points.clear()
 	(ship.node as Node3D).visible = true
 
+# --- Collisions monde : grille spatiale 16 m, requetes locales ---
+# Avant : chaque boulet testait les ~450 colliders avec sqrt. La grille
+# ne rend que les cellules touchees, distances au carre, sqrt seulement
+# en penetration reelle. resolve itere 3 fois : pousser hors d'un
+# collider ne doit pas enfoncer dans le precedent (porte, grappes).
+
+func _build_collider_grid() -> void:
+	collider_grid.clear()
+	for i in colliders.size():
+		var c: Dictionary = colliders[i]
+		var lo: Vector2
+		var hi: Vector2
+		if c.has("a"):
+			lo = Vector2(minf(c.a.x, c.b.x), minf(c.a.y, c.b.y))
+			hi = Vector2(maxf(c.a.x, c.b.x), maxf(c.a.y, c.b.y))
+		else:
+			lo = c.pos
+			hi = c.pos
+		var pad := float(c.r) + 1.0
+		lo -= Vector2(pad, pad)
+		hi += Vector2(pad, pad)
+		for cx in range(floori(lo.x / 16.0), floori(hi.x / 16.0) + 1):
+			for cy in range(floori(lo.y / 16.0), floori(hi.y / 16.0) + 1):
+				var key := Vector2i(cx, cy)
+				if not collider_grid.has(key):
+					collider_grid[key] = []
+				collider_grid[key].append(i)
+	collider_grid_count = colliders.size()
+
+func _collider_candidates(lo: Vector2, hi: Vector2) -> Array:
+	if collider_grid_count != colliders.size():
+		_build_collider_grid()
+	collider_query_stamp += 1
+	var out: Array = []
+	for cx in range(floori(lo.x / 16.0), floori(hi.x / 16.0) + 1):
+		for cy in range(floori(lo.y / 16.0), floori(hi.y / 16.0) + 1):
+			for i in collider_grid.get(Vector2i(cx, cy), []):
+				var c: Dictionary = colliders[i]
+				if int(c.get("_q", -1)) == collider_query_stamp:
+					continue
+				c["_q"] = collider_query_stamp
+				out.append(c)
+	return out
+
+func _collider_center(c: Dictionary, p2: Vector2) -> Vector2:
+	if c.has("a"):
+		var a: Vector2 = c.a
+		var ab: Vector2 = c.b - a
+		var t := clampf((p2 - a).dot(ab) / maxf(ab.length_squared(), 0.01), 0.0, 1.0)
+		return a + ab * t
+	return c.pos
+
 # Pousse un point hors des colliders circulaires et des murs segment.
-# Analytique et bon marche : centaines de colliders, test par distance
-# au carre, aucun corps physique a simuler pour le joueur.
+# pos.y = pieds : ignore si pieds au-dessus du top, ou tete (pieds+1,7)
+# sous le bottom (nage profonde sous un rocher de rivage).
 func resolve_colliders(pos: Vector3, radius := 0.42) -> Vector3:
 	var p2 := Vector2(pos.x, pos.z)
-	for c in colliders:
-		if pos.y > float(c.top):
-			continue
-		var center: Vector2
-		if c.has("a"):
-			var a: Vector2 = c.a
-			var b: Vector2 = c.b
-			var ab := b - a
-			var t := clampf((p2 - a).dot(ab) / maxf(ab.length_squared(), 0.01), 0.0, 1.0)
-			center = a + ab * t
-		else:
-			center = c.pos
-		var min_d: float = float(c.r) + radius
-		var d := p2 - center
-		var dist := d.length()
-		if dist < min_d:
+	for _pass in 3:
+		var moved := false
+		for c in _collider_candidates(p2 - Vector2(2, 2), p2 + Vector2(2, 2)):
+			if pos.y > float(c.top) or pos.y + 1.7 < float(c.get("bottom", -999.0)):
+				continue
+			var center := _collider_center(c, p2)
+			var min_d: float = float(c.r) + radius
+			var d := p2 - center
+			if d.length_squared() >= min_d * min_d:
+				continue
+			var dist := d.length()
 			if dist < 0.001:
 				d = Vector2(1, 0)
 				dist = 1.0
 			p2 = center + d / dist * min_d
+			moved = true
+		if not moved:
+			break
 	return Vector3(p2.x, pos.y, p2.y)
+
+# Vrai si le segment 3D traverse un collider (tir hitscan, ligne de
+# vue des gardes, boulet balaye). Hauteur interpolee au point proche.
+func segment_blocked_colliders(from: Vector3, to: Vector3, pad := 0.0) -> bool:
+	var a2 := Vector2(from.x, from.z)
+	var b2 := Vector2(to.x, to.z)
+	var lo := Vector2(minf(a2.x, b2.x), minf(a2.y, b2.y)) - Vector2(2, 2)
+	var hi := Vector2(maxf(a2.x, b2.x), maxf(a2.y, b2.y)) + Vector2(2, 2)
+	var ab := b2 - a2
+	var len2 := maxf(ab.length_squared(), 0.0001)
+	for c in _collider_candidates(lo, hi):
+		var center: Vector2
+		var t: float
+		if c.has("a"):
+			# Distance segment-segment approchee par echantillons des
+			# deux segments : exact pour les murs droits du fort.
+			var best := 1.0e9
+			t = 0.0
+			for k in 9:
+				var q: Vector2 = c.a + (c.b - c.a) * (float(k) / 8.0)
+				var tk := clampf((q - a2).dot(ab) / len2, 0.0, 1.0)
+				var dk := q.distance_squared_to(a2 + ab * tk)
+				if dk < best:
+					best = dk
+					t = tk
+					center = q
+			if best >= pow(float(c.r) + pad, 2.0):
+				continue
+		else:
+			center = c.pos
+			t = clampf((center - a2).dot(ab) / len2, 0.0, 1.0)
+			if center.distance_squared_to(a2 + ab * t) >= pow(float(c.r) + pad, 2.0):
+				continue
+		var y := lerpf(from.y, to.y, t)
+		if y <= float(c.top) and y >= float(c.get("bottom", -999.0)):
+			return true
+	return false
 
 func _setup_audio() -> void:
 	# Vrais fichiers audio du repo d'origine (assets/music, assets/sounds).
@@ -1898,54 +2021,119 @@ func _setup_audio() -> void:
 	add_child(music_player)
 	music_player.finished.connect(_play_next_track)
 	_play_next_track()
-	# Vent global discret, volumes d'origine de l'AmbianceManager.
-	var wind := AudioStreamPlayer.new()
+	# Vent global, reference gardee : volume suit wind_strength et
+	# plonge sous l'eau (ducking dans _update_ambience).
+	wind_player = AudioStreamPlayer.new()
 	var wind_stream: AudioStreamMP3 = load("res://assets/sounds/ambiance/wind.mp3")
 	if wind_stream:
 		wind_stream.loop = true
-	wind.stream = wind_stream
-	wind.bus = "SFX"
-	wind.volume_db = -25.0
-	add_child(wind)
-	wind.play()
-	# Vagues spatialisees : AudioStreamPlayer3D positionnels, doc Godot
-	# 4.4, attenuation inverse, unit_size pilote la portee, max_distance
-	# coupe le mixage au loin. Emetteurs sur chaque coque (proue et
-	# poupe, suivent le navire) et sur chaque rivage d'ile. On entend
-	# donc la mer du cote ou elle se trouve, plus fort pres d'une coque
-	# ou d'une plage, au lieu d'une boucle plate partout.
+	wind_player.stream = wind_stream
+	wind_player.bus = "SFX"
+	wind_player.volume_db = -25.0
+	add_child(wind_player)
+	if wind_stream:
+		wind_player.play()
+	# Vagues spatialisees, attenuation inverse. Volumes mesures :
+	# coque -17 dB unit 5 > environ -21 dB sur le pont par emetteur,
+	# rivage -14 dB unit 9 > plein pres de la plage, -27 dB a 40 m.
+	# max_distance coupe a -44 / -37 dB effectifs : pas de pop audible.
+	# Doppler en IDLE_STEP : navires et camera bougent dans _process,
+	# pas en physique. Phases decalees et pitch varie par emetteur :
+	# 23 boucles identiques en phase donnaient un effet de peigne.
 	var waves_stream: AudioStreamMP3 = load("res://assets/sounds/ambiance/waves.mp3")
-	if waves_stream:
-		waves_stream.loop = true
+	if not waves_stream:
+		return
+	waves_stream.loop = true
+	var wave_len := maxf(waves_stream.get_length(), 1.0)
+	var em_index := 0
 	for ship in ships:
 		for local in [Vector3(0, 0.6, -6.5), Vector3(0, 0.6, 5.8)]:
 			var em := AudioStreamPlayer3D.new()
 			em.stream = waves_stream
 			em.bus = "SFX"
-			em.volume_db = -13.0
-			em.unit_size = 7.0
-			em.max_distance = 95.0
+			em.volume_db = -17.0
+			em.unit_size = 5.0
+			em.max_distance = 110.0
 			em.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-			em.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+			em.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP
+			em.pitch_scale = 0.96 + 0.08 * fposmod(float(em_index) * 0.618, 1.0)
 			em.position = local
+			em.set_meta("base_volume_db", -17.0)
+			em.set_meta("kind", "coque")
 			(ship.node as Node3D).add_child(em)
-			em.play()
+			em.play(fposmod(float(em_index) * 0.618, 1.0) * wave_len)
 			wave_emitters.append(em)
+			em_index += 1
+	# Rivages : un emetteur par ile, replace sur le point du cercle
+	# le plus proche de la camera (avant : centre de l'ile, enterre
+	# sous le terrain, vagues plus fortes dans le fort qu'a la plage).
 	for isl in islands:
 		if not isl.has("cfg"):
 			continue
 		var em2 := AudioStreamPlayer3D.new()
 		em2.stream = waves_stream
 		em2.bus = "SFX"
-		em2.volume_db = -11.0
-		em2.unit_size = 16.0
-		em2.max_distance = 150.0
+		em2.volume_db = -14.0
+		em2.unit_size = 9.0
+		em2.max_distance = 120.0
 		em2.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-		em2.position = Vector3(isl.pos.x, 0.4, isl.pos.y)
+		em2.pitch_scale = 0.96 + 0.08 * fposmod(float(em_index) * 0.618, 1.0)
+		em2.position = Vector3(isl.pos.x + isl.r, 0.4, isl.pos.y)
+		em2.set_meta("base_volume_db", -14.0)
+		em2.set_meta("kind", "rivage")
 		add_child(em2)
-		em2.play()
+		em2.play(fposmod(float(em_index) * 0.618, 1.0) * wave_len)
 		wave_emitters.append(em2)
+		shore_emitters.append({"node": em2, "pos": isl.pos, "r": float(isl.r)})
+		em_index += 1
+	_update_shore_emitters()
 
+# Replace les emetteurs de rivage sur le bord le plus proche camera.
+func _update_shore_emitters() -> void:
+	if not cam:
+		return
+	var cp := Vector2(cam.position.x, cam.position.z)
+	for se in shore_emitters:
+		var dir: Vector2 = cp - se.pos
+		if dir.length() < 1.0:
+			dir = Vector2(1, 0)
+		dir = dir.normalized()
+		var p2: Vector2 = se.pos + dir * float(se.r) * 0.98
+		(se.node as Node3D).position = Vector3(p2.x, 0.4, p2.y)
+
+func set_underwater_audio(on: bool) -> void:
+	underwater_audio = on
+
+# Ambiance continue : vent selon force reelle, ducking sous l'eau
+# (vent -12, vagues -10, musique -9), rivages suivent la camera.
+# Appelee aussi en menu et pause (volumes seulement en pause).
+func _update_ambience(dt: float, duck_all := false) -> void:
+	ambience_timer -= dt
+	if ambience_timer <= 0.0:
+		ambience_timer = 0.25
+		_update_shore_emitters()
+	var k := clampf(dt * 3.0, 0.0, 1.0)
+	if wind_player:
+		var target := -27.0 + clampf(wind_strength - 0.72, 0.0, 0.5) * 10.0
+		if underwater_audio:
+			target -= 12.0
+		if duck_all:
+			target -= 14.0
+		wind_player.volume_db = lerpf(wind_player.volume_db, target, k)
+	for em in wave_emitters:
+		var target2 := float(em.get_meta("base_volume_db", -16.0))
+		if underwater_audio:
+			target2 -= 10.0
+		if duck_all:
+			target2 -= 14.0
+		em.volume_db = lerpf(em.volume_db, target2, k)
+	if music_player:
+		var target3 := -15.0
+		if underwater_audio:
+			target3 -= 9.0
+		if duck_all:
+			target3 -= 8.0
+		music_player.volume_db = lerpf(music_player.volume_db, target3, k)
 
 # Musique : sur le web, les 4 pistes de Jules sont servies en fichiers
 # separes a cote du jeu (dossier music/) et telechargees en arriere
@@ -2053,7 +2241,12 @@ func _play(name: String, pos: Vector3, vol := -6.0) -> void:
 	p.position = pos
 	p.volume_db = vol
 	p.bus = "SFX"
-	p.max_distance = 320.0
+	# unit_size par son : le defaut 1.0 rendait un canon ennemi a
+	# 40 m a -36 dB effectifs, inaudible malgre max_distance 320.
+	p.unit_size = float({"cannon": 16.0, "bell": 14.0, "shoot": 10.0,
+		"splash": 8.0, "hit": 6.0, "reload": 5.0}.get(name, 8.0))
+	p.max_distance = 320.0 if name in ["cannon", "bell"] else 170.0
+	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 	add_child(p)
 	p.play()
 	p.finished.connect(p.queue_free)
@@ -3596,13 +3789,23 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 
 func _process(dt: float) -> void:
 	if game_state == "paused":
+		_update_ambience(dt, true)
+		if fps and fps.has_method("stop_loop_audio"):
+			fps.stop_loop_audio()
 		return
 	if game_state == "menu" or game_state == "ended":
 		_menu_camera(dt)
+		_update_ambience(dt)
+		if fps and fps.has_method("stop_loop_audio"):
+			fps.stop_loop_audio()
 		return
 	if game_state == "tutorial":
 		_menu_camera(dt * 0.35)
+		_update_ambience(dt)
+		if fps and fps.has_method("stop_loop_audio"):
+			fps.stop_loop_audio()
 		return
+	_update_ambience(dt)
 	match_time += dt
 	time += dt
 	_update_dynamic_resolution(dt)
@@ -3699,6 +3902,26 @@ func _process(dt: float) -> void:
 			if d.length() < min_d and d.length() > 0.01:
 				ship.pos = isl.pos + d.normalized() * min_d
 				ship.speed *= 0.55
+		# Quais et bouees : les coques ne les traversent plus.
+		for ob in ship_obstacles:
+			var oc := _collider_center(ob, ship.pos)
+			var od: Vector2 = ship.pos - oc
+			var omin: float = float(ob.r) + 4.5
+			if od.length() < omin and od.length() > 0.01:
+				ship.pos = oc + od.normalized() * omin
+				ship.speed *= 0.6
+		# Separation douce entre coques : pas de fusion de navires.
+		for other in ships:
+			if other.id <= ship.id or other.sinking > 0.0:
+				continue
+			var sd: Vector2 = other.pos - ship.pos
+			var sdist := sd.length()
+			if sdist < 12.0 and sdist > 0.01:
+				var push := sd / sdist * (12.0 - sdist) * 0.5
+				ship.pos -= push
+				other.pos += push
+				ship.speed *= 0.99
+				other.speed *= 0.99
 		# CTF interactions
 		for home in 2:
 			var f: Dictionary = logic.flags[home]
@@ -3779,44 +4002,53 @@ func _process(dt: float) -> void:
 			(ship.bow_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 7.0) / 16.0, 0.0, 1.0) * (0.45 + 0.55 * crest)
 			(ship.stern_spray as GPUParticles3D).amount_ratio = clampf((absf(ship.speed) - 4.0) / 18.0, 0.0, 0.8)
 			_update_wake(ship, dt)
-	# Cannonballs
+	# Cannonballs : balayage segment prev > pos, pas d'echantillon
+	# ponctuel. A 52-62 m/s et 30 fps le pas fait 1,7-2,1 m, plus
+	# large qu'un tronc (1,0 m) ou un mur (1,7 m) : tunneling avant.
 	for i in range(balls.size() - 1, -1, -1):
 		var b: Dictionary = balls[i]
 		b.life -= dt
+		b["age"] = float(b.get("age", 0.0)) + dt
 		b.vel.y -= 22.0 * dt
 		var node := b.node as MeshInstance3D
+		var prev: Vector3 = node.position
 		node.position += b.vel * dt
 		var dead: bool = b.life <= 0.0
 		var sp := Vector2(node.position.x, node.position.z)
-		if node.position.y < 0.2:
-			# Gerbe d'eau : colonne blanche-bleue, distincte des eclats.
-			_burst(Vector3(sp.x, 0.7, sp.y), Color(0.82, 0.94, 0.98), 20, 8.5)
-			_play("splash", node.position, -12.0)
-			dead = true
-		if not dead:
-			# Les iles arretent les boulets : pas de tir a travers.
+		var prev2 := Vector2(prev.x, prev.z)
+		if not dead and float(b.age) > 0.05:
+			# Iles : segment contre disque, hauteur au point proche.
+			var ab := sp - prev2
+			var len2 := maxf(ab.length_squared(), 0.0001)
 			for isl in islands:
-				if sp.distance_to(isl.pos) < float(isl.r) * 0.92 \
-						and node.position.y < float(isl.get("h", 4.0)) * 0.85:
+				var t := clampf((isl.pos - prev2).dot(ab) / len2, 0.0, 1.0)
+				if isl.pos.distance_to(prev2 + ab * t) < float(isl.r) * 0.92 \
+						and lerpf(prev.y, node.position.y, t) < float(isl.get("h", 4.0)) * 0.85:
 					_burst(node.position, Color(0.62, 0.55, 0.44), 12, 6.0)
 					dead = true
 					break
+		if not dead and float(b.age) > 0.05:
+			# Arbres, rochers, murs, batiments : meme balayage.
+			if segment_blocked_colliders(prev, node.position, 0.30):
+				_burst(node.position, Color(0.55, 0.48, 0.38), 10, 5.0)
+				dead = true
 		if not dead:
-			# Arbres, rochers et murs arretent aussi les boulets.
-			for c in colliders:
-				if node.position.y > float(c.top):
-					continue
-				var center: Vector2
-				if c.has("a"):
-					var ab: Vector2 = c.b - c.a
-					var tt := clampf((sp - c.a).dot(ab) / maxf(ab.length_squared(), 0.01), 0.0, 1.0)
-					center = c.a + ab * tt
-				else:
-					center = c.pos
-				if sp.distance_to(center) < float(c.r):
-					_burst(node.position, Color(0.55, 0.48, 0.38), 10, 5.0)
-					dead = true
-					break
+			# Equipages et joueur a pied : le boulet ne traverse plus.
+			if fps and not player_is_bot:
+				if int(b.team) == 1 and fps.dead_t <= 0.0:
+					var pp: Vector3 = fps.player_world_pos() + Vector3(0, 1.0, 0)
+					if node.position.distance_to(pp) < 1.0:
+						fps.damage_player(18.0)
+						dead = true
+				if not dead:
+					for c in fps.crew:
+						if c.hp <= 0.0 or int(c.team) == int(b.team):
+							continue
+						var cp: Vector3 = fps.crew_world_pos(c) + Vector3(0, 1.0, 0)
+						if node.position.distance_to(cp) < 1.0:
+							fps.damage_crew(c, 50.0)
+							dead = true
+							break
 		if not dead:
 			for ship in ships:
 				if ship.team == b.team or ship.sinking > 0.0:
@@ -3831,14 +4063,24 @@ func _process(dt: float) -> void:
 					_damage(ship, zone, node.position, b.owner)
 					dead = true
 					break
+		if not dead:
+			# Eau : surface de houle reelle, pas y=0,2 fixe. Volume
+			# selon vitesse d'impact verticale.
+			var water_y := wave_height(sp, time)
+			if node.position.y < water_y + 0.05:
+				_burst(Vector3(sp.x, water_y + 0.5, sp.y),
+					Color(0.82, 0.94, 0.98), 20, 8.5)
+				_play("splash", Vector3(sp.x, water_y + 0.3, sp.y),
+					clampf(-17.0 + absf(b.vel.y) * 0.7, -17.0, -7.0))
+				dead = true
 		if dead:
 			# La trainee finit de se dissiper apres la mort du boulet.
 			var trail := b.trail as GPUParticles3D
 			if trail != null:
 				node.remove_child(trail)
 				trail.position = node.position
-				add_child(trail)
 				trail.emitting = false
+				add_child(trail)
 				get_tree().create_timer(0.5).timeout.connect(trail.queue_free)
 			node.queue_free()
 			balls.remove_at(i)

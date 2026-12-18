@@ -1019,11 +1019,11 @@ func _build_bases() -> void:
 		_add_pennants(b, corner_tops[3], keep + Vector3(0, keep_top + 1.6, 0), team)
 		# Mat du drapeau capturable : position historique (base + 10 en x),
 		# drapeau agrandi, tres visible de loin.
-		_add_cyl(b, "stone", Vector3(10, g + 0.9, 0), 1.7, 2.1, 1.8, Color.WHITE, 12)
-		_add_tube(b, "wood", Vector3(10, g + 1.2, 0), Vector3(10, 21.5, 0), 0.20, 0.13, Color.WHITE, 8)
-		_add_sphere(b, "gold", Vector3(10, 21.85, 0), Vector3.ONE * 0.38, Color.WHITE, 9, 6)
-		_add_lantern_post(b, Vector3(10, g + 0.3, 2.6), 3.0)
-		_add_lantern_post(b, Vector3(10, g + 0.3, -2.6), 3.0)
+		_add_cyl(b, "stone", Vector3(dir_c * 10, g + 0.9, 0), 1.7, 2.1, 1.8, Color.WHITE, 12)
+		_add_tube(b, "wood", Vector3(dir_c * 10, g + 1.2, 0), Vector3(dir_c * 10, 21.5, 0), 0.20, 0.13, Color.WHITE, 8)
+		_add_sphere(b, "gold", Vector3(dir_c * 10, 21.85, 0), Vector3.ONE * 0.38, Color.WHITE, 9, 6)
+		_add_lantern_post(b, Vector3(dir_c * 10, g + 0.3, 2.6), 3.0)
+		_add_lantern_post(b, Vector3(dir_c * 10, g + 0.3, -2.6), 3.0)
 		# Phare repere de navigation, sur la pointe cote centre.
 		var lh: Vector3 = P.call(19.0, -14.0, 0)
 		var lh_ground := _island_height(cfg, Vector2(lh.x, lh.z))
@@ -1089,7 +1089,7 @@ func _build_bases() -> void:
 		_bld_finish(b, root, mats)
 		# Drapeau capturable agrandi et bannieres sur les tours cote centre.
 		var flag := _make_flag(TEAM_COLORS[team], 7.2)
-		flag.position = Vector3(bp.x + 10, 16.2, bp.y)
+		flag.position = Vector3(bp.x + dir_c * 10, 16.2, bp.y)
 		add_child(flag)
 		flag_nodes.append(flag)
 		for cv in [-9.5, 9.5]:
@@ -1633,7 +1633,7 @@ func _build_ship_mesh(team: int) -> Node3D:
 	for side in [-1.0, 1.0]:
 		for i in 3:
 			var gz := -3.5 + i * 3.5
-			_part(root, port_mesh, Vector3(side * 3.58, 3.22, gz), m.dark)
+			_part(root, port_mesh, Vector3(side * [3.40, 3.66, 3.57][i], 3.22, gz), m.dark)
 			var carriage := _part(root, carriage_mesh, Vector3(side * 2.75, 3.22, gz), m.wood)
 			var barrel := _part(root, barrel_mesh, Vector3(side * 3.45, 3.58, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
 			cannons[side].append({"barrel": barrel, "carriage": carriage, "gz": gz})
@@ -1653,8 +1653,8 @@ func _build_ship_mesh(team: int) -> Node3D:
 		b.size = Vector3(0.95, 0.95, 0.95)
 		return b)
 	_part(root, crate_mesh, Vector3(2.2, 3.52, -7.0), m.deck, Vector3(0, 0.4, 0))
-	_part(root, crate_mesh, Vector3(-2.4, 3.42, 2.6), m.deck, Vector3(0, -0.3, 0))
-	_part(root, figure_mesh, Vector3(-2.0, 3.25, -1.7), m.dark, Vector3.ZERO, Vector3(1.5, 0.72, 1.5))
+	_part(root, crate_mesh, Vector3(2.45, 3.62, -5.6), m.deck, Vector3(0, -0.3, 0))
+	_part(root, figure_mesh, Vector3(2.55, 3.25, 1.75), m.dark, Vector3.ZERO, Vector3(1.5, 0.72, 1.5))
 	# Trois mats, vergues et voiles (shader toile, embleme d'equipe).
 	# mz, base y, sommet y, voiles [largeur, hauteur, centre y]
 	var masts := [
@@ -2162,11 +2162,21 @@ func _build_touch_ui() -> void:
 		Vector2(140, 92), Control.PRESET_BOTTOM_RIGHT)
 	fire_r.pressed.connect(func() -> void: if fps: fps.attack())
 	var sail := _touch_btn(touch_root, "SAUT / ARME", Vector2(-316, -292),
-		Vector2(296, 76), Control.PRESET_BOTTOM_RIGHT)
+		Vector2(144, 76), Control.PRESET_BOTTOM_RIGHT)
 	sail.pressed.connect(func() -> void:
 		if fps:
 			fps.touch_jump = true
-			fps.weapon = "saber" if fps.weapon == "pistol" else "pistol")
+			fps.equip("saber" if fps.equipped == "pistol" else "pistol"))
+	var cannon_btn := _touch_btn(touch_root, "CANON G", Vector2(-160, -292),
+		Vector2(140, 76), Control.PRESET_BOTTOM_RIGHT)
+	cannon_btn.pressed.connect(func() -> void:
+		if fps and fps.station == "cannon":
+			fps.launch_from_cannon())
+	var dive_btn := _touch_btn(touch_root, "PLONGER", Vector2(-316, -380),
+		Vector2(144, 64), Control.PRESET_BOTTOM_RIGHT)
+	dive_btn.pressed.connect(func() -> void:
+		if fps:
+			fps.touch_dive = not fps.touch_dive)
 	var pause_btn := _touch_btn(touch_root, "II", Vector2(16, 14),
 		Vector2(64, 56), Control.PRESET_TOP_LEFT)
 	pause_btn.pressed.connect(_toggle_pause)
@@ -3197,8 +3207,8 @@ func _update_cannons(ship: Dictionary) -> void:
 			var u := (t - 0.12) / (Logic.RELOAD_TIME - 0.12)
 			k = 1.0 - u * u * (3.0 - 2.0 * u)
 		for c in ship.cannons[side]:
-			var bbase: Vector3 = c.get("barrel_base", Vector3(side * 2.45, 3.38, c.gz))
-			var cbase: Vector3 = c.get("carriage_base", Vector3(side * 1.95, 3.02, c.gz))
+			var bbase: Vector3 = c.get("barrel_base", Vector3(side * 3.45, 3.58, c.gz))
+			var cbase: Vector3 = c.get("carriage_base", Vector3(side * 2.75, 3.22, c.gz))
 			(c.barrel as Node3D).position = bbase + Vector3(-side * 0.62 * k, 0.05 * k, 0)
 			(c.carriage as Node3D).position = cbase + Vector3(-side * 0.42 * k, 0, 0)
 
@@ -3298,7 +3308,7 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	var spread: float = (0.010 if ship.player else Logic.aim_spread_rad(ship.skill)) * diff_spread
 	var vy_spread: float = (0.8 if ship.player else 1.1) * diff_spread
 	for i in 3:
-		var origin: Vector2 = ship.pos + beam * Logic.BALL_ORIGIN_X + fwd * (-3.5 + i * 3.5)
+		var origin: Vector2 = ship.pos + beam * Logic.BALL_ORIGIN_X + fwd * (3.5 - i * 3.5)
 		var node := MeshInstance3D.new()
 		var sph := SphereMesh.new()
 		sph.radius = 0.42
@@ -3635,7 +3645,8 @@ func _process(dt: float) -> void:
 				ship.role_timer = float(difficulty_params().decision)
 				_refresh_roles()
 			var bot_speed: float = 22.0 * ship.skill * float(difficulty_params().speed) \
-				* Logic.sail_speed_factor(ship.sail_hp)
+				* Logic.sail_speed_factor(ship.sail_hp) \
+				* clampf(1.0 - float(ship.get("water", 0.0)) / 260.0, 0.55, 1.0)
 			if String(ship.role) == "porteur":
 				bot_speed *= 1.14
 			_steer(ship, _bot_target(ship), dt, bot_speed)
@@ -3844,7 +3855,7 @@ func _process(dt: float) -> void:
 				node.position = Vector3(c.pos.x, 15.6, c.pos.y)
 				f.pos = c.pos
 		else:
-			node.position = Vector3(f.pos.x + (10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
+			node.position = Vector3(f.pos.x + ((1.0 if home == 0 else -1.0) * 10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
 	if fps and not player_is_bot:
 		fps.update(dt)
 	if player_is_bot:

@@ -25,7 +25,7 @@ func _ready():
 	set_meta("interact_type", "food")
 	set_meta("interact_text", "PICK UP BANANA")
 
-func interact(player: CharacterBody3D):
+func interact(player: Node):
 	if player.has_method("add_banana"):
 		player.add_banana(1)
 		queue_free() # Remove from world

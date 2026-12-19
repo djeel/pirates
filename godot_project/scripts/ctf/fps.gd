@@ -2138,16 +2138,7 @@ func _update_flag(dt: float) -> void:
 			m._play("bell", ppos + Vector3(0, 8, 0), -2.0)
 			m._burst(Vector3(m.bases[0].x, 14, m.bases[0].y),
 				m.TEAM_COLORS[0], 60, 13.0)
-			if m.logic.winner != -1 and m.game_state == "playing":
-				m.end_label.text = "Victoire des violets !"
-				m.end_stats_label.text = "Score %d : %d · bataille de %d min %02d s%s" % [
-					m.logic.score[0], m.logic.score[1],
-					int(m.match_time) / 60, int(m.match_time) % 60,
-					m.butin.end_suffix() if m.butin else ""]
-				m.end_panel.visible = true
-				m.game_state = "ended"
-				m._refresh_hud_visibility()
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			m.renommee_on_capture(0)
 
 func flag_carrier_pos() -> Vector3:
 	return player_world_pos() + Vector3(0, 2.6, 0)

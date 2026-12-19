@@ -3,6 +3,7 @@ extends Node3D
 
 const Logic := preload("res://scripts/ctf/logic.gd")
 const Butin := preload("res://scripts/ctf/butin.gd")
+const Renommee := preload("res://scripts/ctf/renommee.gd")
 const DS := preload("res://scripts/ui/design.gd")
 const WORLD := 520.0
 const TEAM_COLORS := [Color(0.49, 0.23, 0.93), Color(0.85, 0.22, 0.16)]
@@ -35,6 +36,7 @@ var ambience_timer := 0.0
 var ships: Array = []
 var balls: Array = []
 var logic: RefCounted
+var renommee: RefCounted  # or, renommée, titres, temps de manche
 var fps: Node3D  # module première personne (fps.gd)
 var butin: Node3D  # module butin et renommee (butin.gd)
 var cam: Camera3D
@@ -55,6 +57,9 @@ var minimap_enabled := false  # option reglages, masquee par defaut
 var minimap_buttons := {}
 var end_panel: PanelContainer
 var end_label: Label
+var end_title_label: Label  # titre pirate gagné, écran de fin
+var context_label: Label  # or et renommée, bannière seulement
+var map_overlay: Control  # carte en main lisible, croix du coffre
 var rng := RandomNumberGenerator.new()
 var flag_nodes: Array = []
 var sounds := {}
@@ -190,10 +195,10 @@ var music_tracks: Array = []
 var music_idx := 0
 var music_cache := {}
 const TUTORIAL_STEPS := [
-	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage à 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
+	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage à 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison. La manche dure 8 minutes : au temps écoulé, les points décident, captures et or livré."],
 	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, treuil des voiles, cabestan d'ancre, canons, trappe de reparation, echelles. Releve l'ancre au cabestan, hisse les voiles au treuil, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
 	["Combattre", "Sers un canon a la main : F pres d'un canon, vise a la souris, clic pour tirer, G pour te propulser en canon humain. Echelle du grand mat vers la vigie, escaliers vers le toit du chateau arriere.\n\n1 pistolet, 2 Eye of Reach, 3 sabre, clic droit viser, Tab roue d'objets : longue-vue, boussole, lanterne, carte, seau, banane. B mange une banane, X range l'objet."],
-	["Butin", "Des coffres au trésor brillent sur les îles neutres, les rochers et l'épave. F pour prendre : mains pleines, pas de sprint ni d'arme, X pour lâcher. Rapporte le coffre à ton fort pour l'or et la renommée. Le coffre maudit vaut cher, mais il murmure et te ralentit.\n\nLâché en mer, un coffre flotte puis coule lentement : récupère-le avant qu'il disparaisse."],
+	["Butin et renommée", "Des coffres au trésor brillent sur les îles neutres, les rochers et l'épave. Sors ta carte avec la roue Tab, lève-la au clic droit : la croix rouge marque le coffre actif le plus proche. F pour prendre : mains pleines, pas de sprint ni d'arme, X pour lâcher.\n\nRapporte le coffre à ton fort : l'or compte dans les points, la renommée fait ton titre, de Mousse à Légende. Le coffre maudit vaut cher, mais il murmure et te ralentit. Lâché en mer, un coffre flotte puis coule lentement : récupère-le avant qu'il disparaisse."],
 	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRepare a la trappe tribord, ecope l'eau de cale au seau, remonte de la mer par les echelles de coque a mi-navire. Nage : Espace surface, Ctrl plonger. Echap pause. Bonne chasse, capitaine."],
 ]
 
@@ -243,9 +248,13 @@ func _ready() -> void:
 		_detect_touch_and_quality()
 	_apply_quality()
 	logic = Logic.new(bases)
+	renommee = Renommee.new()
+	if not player_is_bot:
+		renommee.load_persistence()
 	_build_environment()
 	_build_ocean()
 	_build_islands()
+	renommee.seed_rumors(islands)
 	_build_bases()
 	_build_navigation()
 	_build_collider_grid()
@@ -2834,7 +2843,7 @@ func _build_hud() -> void:
 	# contexte (voir _show_hud_banner), invisible au repos.
 	top_panel = PanelContainer.new()
 	DS.place(top_panel, Control.PRESET_CENTER_TOP,
-		Vector2(-230, 14), Vector2(460, 66))
+		Vector2(-230, 14), Vector2(460, 92))
 	top_panel.add_theme_stylebox_override("panel",
 		DS.style(DS.HUD_PILL, 14, DS.LINE, 1, 20, 10))
 	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2849,6 +2858,9 @@ func _build_hud() -> void:
 	objective_label = DS.label(top, "", 15, DS.SAND,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(objective_label)
+	context_label = DS.label(top, "", 14, DS.GOLD,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	DS.shadowed(context_label)
 	# Message monde : texte seul, ombre portee, pas de pastille.
 	msg_label = DS.hud_label(layer_root, "", 22, DS.CREAM,
 		HORIZONTAL_ALIGNMENT_CENTER, false)
@@ -2865,10 +2877,20 @@ func _build_hud() -> void:
 	minimap.visible = minimap_enabled
 	minimap.draw.connect(_draw_minimap)
 	layer_root.add_child(minimap)
+	# Carte en main enrichie : parchemin lisible seulement quand la
+	# carte est levée (roue Tab > Carte, clic droit). Pas de minimap
+	# permanente : la croix du coffre vit ici, avec or, renommée et
+	# temps restant, lus en contexte.
+	map_overlay = Control.new()
+	map_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_overlay.visible = false
+	map_overlay.draw.connect(_draw_hand_map)
+	layer_root.add_child(map_overlay)
 	# Fin de partie : meme panneau, meme boutons que les menus.
 	end_panel = PanelContainer.new()
 	DS.place(end_panel, Control.PRESET_CENTER,
-		Vector2(-320, -200), Vector2(640, 400))
+		Vector2(-340, -230), Vector2(680, 460))
 	end_panel.add_theme_stylebox_override("panel", DS.panel_style())
 	end_panel.visible = false
 	layer_root.add_child(end_panel)
@@ -2878,6 +2900,8 @@ func _build_hud() -> void:
 	DS.label(vb, "FIN DE LA BATAILLE", DS.TEXT_CAPTION, DS.CYAN,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	end_label = DS.label(vb, "", DS.TEXT_TITLE, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	end_title_label = DS.label(vb, "", DS.TEXT_H1, DS.GOLD,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	DS.separator(vb)
 	end_stats_label = DS.label(vb, "", DS.TEXT_BODY, DS.MUTED,
@@ -3194,6 +3218,9 @@ func _build_menus() -> void:
 	DS.label(host_vb,
 		"Expédition solo : capture le drapeau rouge, premier équipage à 3.",
 		DS.TEXT_SMALL, DS.FAINT)
+	DS.label(host_vb,
+		"Butin : la croix de ta carte mène au coffre, livre-le à ton fort, l'or et la renommée font ton titre.",
+		DS.TEXT_SMALL, DS.GOLD)
 	var join_vb := _menu_card(play_hbox, "REJOINDRE ÉQUIPAGE",
 		"Rejoins le serveur d'un capitaine.")
 	DS.line_edit(join_vb, "Adresse IP (ex. 192.168.1.5)")
@@ -3427,9 +3454,9 @@ func _toggle_pause() -> void:
 		game_state = "paused"
 		_set_nav_active("pause", "reprendre")
 		if pause_info_label and ships.size() > 0:
-			pause_info_label.text = "Score : violets %d, rouges %d.\n%s%s" % [
+			pause_info_label.text = "Score : violets %d, rouges %d.\n%s\n%s" % [
 				logic.score[0], logic.score[1], _objective_text(ships[0]),
-				butin.pause_suffix() if butin else ""]
+				renommee.context_line(logic.score)]
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_hide_menus()
 		pause_root.visible = true
@@ -3620,6 +3647,15 @@ func _draw_minimap() -> void:
 		minimap.draw_colored_polygon(wedge, TEAM_COLORS[ship.team])
 		if ship.player:
 			minimap.draw_arc(sp, 8.0, 0, TAU, 24, Color.WHITE, 1.6)
+	# Coffre visé : croix rouge, comme sur la carte en main.
+	if ships.size() > 0:
+		var target: Dictionary = renommee.chest_target(ships[0].pos)
+		if not target.is_empty():
+			var xp: Vector2 = c + target.pos * scale_f
+			minimap.draw_line(xp + Vector2(-5, -5), xp + Vector2(5, 5),
+				Color(0.92, 0.30, 0.24), 2.4)
+			minimap.draw_line(xp + Vector2(5, -5), xp + Vector2(-5, 5),
+				Color(0.92, 0.30, 0.24), 2.4)
 	# Drapeaux : losange plein, anneau pulsant si porte, croix si à la mer.
 	for team in 2:
 		var f: Dictionary = logic.flags[team]
@@ -3636,8 +3672,180 @@ func _draw_minimap() -> void:
 			minimap.draw_line(fp + Vector2(-6, -6), fp + Vector2(6, 6), Color.WHITE, 2.0)
 			minimap.draw_line(fp + Vector2(6, -6), fp + Vector2(-6, 6), Color.WHITE, 2.0)
 
+# ---------------------------------------------------------------------------
+# Update « Butin et renommée » : hooks minimaux vers renommee.gd.
+# Le bloc butin (coffres physiques) branche ici, sans toucher au HUD :
+#   butin_clear_chests() retire les rumeurs par défaut, puis
+#   butin_register_chest(id, pos, valeur, marque) par coffre actif,
+#   butin_deliver_chest(team, id) à la livraison au fort (bannière),
+#   butin_add_gold(team, montant, renommee) pour tout autre gain.
+# ---------------------------------------------------------------------------
+
+func butin_clear_chests() -> void:
+	renommee.clear_chests()
+
+
+func butin_register_chest(id: String, pos: Vector2, value := 100,
+		marked := false) -> void:
+	renommee.register_chest(id, pos, value, marked)
+
+
+func butin_add_gold(team: int, amount: int, renown_gain := 0) -> void:
+	renommee.add_gold(team, amount, renown_gain)
+	_show_hud_banner(3.5)
+
+
+func butin_deliver_chest(team: int, id: String) -> Dictionary:
+	var detail: Dictionary = renommee.deliver_chest(team, id)
+	if detail.is_empty():
+		return detail
+	_show_msg(renommee.delivery_banner(team, detail))
+	_show_hud_banner(4.5)
+	_play("bell", Vector3(bases[team].x, 10, bases[team].y), -4.0)
+	_burst(Vector3(bases[team].x, 12, bases[team].y), DS.GOLD, 40, 10.0)
+	return detail
+
+
+# Capture comptée : renommée d'équipe, puis fin si 3 captures.
+func renommee_on_capture(team: int) -> void:
+	renommee.on_capture(team)
+	_show_hud_banner(4.5)
+	if logic.winner != -1 and game_state == "playing":
+		_finish_match(logic.winner, "captures")
+
+
+# Fin de manche unique : 3 captures, ou temps écoulé aux points
+# combinés (captures pondérées + or), égalité dite proprement.
+# Titre gagné selon la renommée du joueur, persistance locale.
+func _finish_match(winner: int, by: String) -> void:
+	if game_state != "playing":
+		return
+	renommee.finish(winner, by)
+	var persist: Dictionary = renommee.commit_persistence(0)
+	if winner == Renommee.TIE:
+		end_label.text = "Égalité, la mer n'a pas tranché."
+		end_label.add_theme_color_override("font_color", DS.CREAM)
+	elif by == "temps":
+		end_label.text = "Temps écoulé : les %s gagnent aux points." % \
+			TEAM_NAMES[winner].to_lower()
+		end_label.add_theme_color_override("font_color",
+			DS.CYAN if winner == 0 else DS.RED)
+	else:
+		end_label.text = "Victoire des %s !" % TEAM_NAMES[winner].to_lower()
+		end_label.add_theme_color_override("font_color",
+			DS.CYAN if winner == 0 else DS.RED)
+	var title: String = Renommee.title_for(renommee.renown[0])
+	end_title_label.text = "Titre gagné : %s · renommée %d" % [
+		title, renommee.renown[0]]
+	if bool(persist.new_best):
+		end_title_label.text += " · nouveau meilleur titre"
+	var mins := int(match_time) / 60
+	var secs := int(match_time) % 60
+	var acc := 0
+	if stat_shots > 0:
+		acc = int(100.0 * float(stat_hits) / float(maxi(1, stat_shots * 3)))
+	var lines: Array = renommee.end_lines(logic.score)
+	end_stats_label.text = "%s\n%s\nBataille de %d min %02d s · difficulté %s\nTes bordées : %d · impacts : %d (%d %%) · navires coulés par toi : %d\nMeilleur titre : %s · or total livré : %d" % [
+		lines[0], lines[1], mins, secs, difficulty,
+		stat_shots, stat_hits, acc, stat_sunk,
+		String(persist.best_title), int(persist.lifetime_gold)]
+	end_panel.visible = true
+	game_state = "ended"
+	_refresh_hud_visibility()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_play_ui("ui_open")
+
+
+# Carte en main : parchemin centré, îles sable, forts, drapeaux,
+# navire du joueur, croix rouge du coffre visé, pied or, renommée
+# et temps restant. Nord en haut, comme la minimap optionnelle.
+func _draw_hand_map() -> void:
+	var vp := map_overlay.size
+	var side := minf(vp.x, vp.y) * 0.78
+	var rect := Rect2((vp - Vector2(side, side)) / 2.0, Vector2(side, side))
+	var parchment := Color(0.93, 0.85, 0.66, 0.96)
+	var ink := Color(0.23, 0.16, 0.10)
+	map_overlay.draw_rect(rect.grow(6), Color(0.35, 0.24, 0.14, 0.95))
+	map_overlay.draw_rect(rect, parchment)
+	map_overlay.draw_rect(rect, ink, false, 2.0)
+	var head_h := 44.0
+	var foot_h := 58.0
+	var plot := Rect2(rect.position + Vector2(18, head_h),
+		Vector2(side - 36, side - head_h - foot_h))
+	var sea := Color(0.62, 0.78, 0.80)
+	map_overlay.draw_rect(plot, sea)
+	map_overlay.draw_rect(plot, ink, false, 1.5)
+	var scale_f := plot.size.x / (WORLD * 1.02)
+	var c := plot.get_center()
+	var font := ThemeDB.fallback_font
+	map_overlay.draw_string(font, rect.position + Vector2(22, 30), "CARTE",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, ink)
+	map_overlay.draw_string(font,
+		rect.position + Vector2(side - 52, 30), "N",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, ink)
+	map_overlay.draw_line(rect.position + Vector2(side - 44, 36),
+		rect.position + Vector2(side - 44, head_h + 14), ink, 2.0)
+	for isl in islands:
+		var ip: Vector2 = c + isl.pos * scale_f
+		map_overlay.draw_circle(ip, maxf(4.0, isl.r * scale_f),
+			Color(0.85, 0.74, 0.50))
+		map_overlay.draw_arc(ip, maxf(4.0, isl.r * scale_f), 0, TAU, 28,
+			Color(ink, 0.55), 1.2)
+	for team in 2:
+		var bp: Vector2 = c + bases[team] * scale_f
+		map_overlay.draw_rect(Rect2(bp - Vector2(8, 8), Vector2(16, 16)),
+			TEAM_COLORS[team])
+		map_overlay.draw_rect(Rect2(bp - Vector2(8, 8), Vector2(16, 16)),
+			ink, false, 1.6)
+		var f: Dictionary = logic.flags[team]
+		var fp: Vector2 = c + f.pos * scale_f
+		var diamond := PackedVector2Array([fp + Vector2(0, -8),
+			fp + Vector2(6, 0), fp + Vector2(0, 8), fp + Vector2(-6, 0)])
+		map_overlay.draw_colored_polygon(diamond, TEAM_COLORS[team])
+		map_overlay.draw_polyline(PackedVector2Array([diamond[0],
+			diamond[1], diamond[2], diamond[3], diamond[0]]), ink, 1.4)
+	# Croix du coffre : marqué d'abord, sinon actif le plus proche.
+	var player: Dictionary = ships[0]
+	var target: Dictionary = renommee.chest_target(player.pos)
+	var foot_y := rect.position.y + side - foot_h + 24.0
+	if target.is_empty():
+		map_overlay.draw_string(font, Vector2(rect.position.x + 22, foot_y),
+			"Aucun coffre signalé.", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, ink)
+	else:
+		var xp: Vector2 = c + target.pos * scale_f
+		var pulse := 15.0 + sin(time * 4.0) * 3.0
+		map_overlay.draw_arc(xp, pulse, 0, TAU, 32,
+			Color(0.78, 0.14, 0.10, 0.8), 2.0)
+		map_overlay.draw_line(xp + Vector2(-11, -11), xp + Vector2(11, 11),
+			Color(0.78, 0.14, 0.10), 5.0)
+		map_overlay.draw_line(xp + Vector2(11, -11), xp + Vector2(-11, 11),
+			Color(0.78, 0.14, 0.10), 5.0)
+		var label := "Coffre %s à %d m · environ %d or" % [
+			"marqué" if target.marked else "le plus proche",
+			int(target.dist), int(target.value)]
+		map_overlay.draw_string(font, Vector2(rect.position.x + 22, foot_y),
+			label, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, ink)
+	# Navire du joueur, cap lu d'un coup d'œil.
+	var sp: Vector2 = c + player.pos * scale_f
+	var fwd := Vector2(sin(player.heading), -cos(player.heading))
+	var wedge := PackedVector2Array([sp + fwd * 11.0,
+		sp + fwd.rotated(2.5) * 7.0, sp + fwd.rotated(-2.5) * 7.0])
+	map_overlay.draw_colored_polygon(wedge, Color.WHITE)
+	map_overlay.draw_polyline(PackedVector2Array([wedge[0], wedge[1],
+		wedge[2], wedge[0]]), ink, 1.6)
+	# Pied : or, renommée, titre en cours, temps restant. Le minuteur
+	# ne vit que sur la carte et en dernière minute de manche.
+	var foot2 := "Or %d : %d · Renommée %d : %d · %s · reste %s" % [
+		renommee.gold[0], renommee.gold[1], renommee.renown[0],
+		renommee.renown[1], Renommee.title_for(renommee.renown[0]),
+		Renommee.format_clock(renommee.time_left())]
+	map_overlay.draw_string(font, Vector2(rect.position.x + 22, foot_y + 26),
+		foot2, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(ink, 0.85))
+
 func _restart() -> void:
 	logic = Logic.new(bases)
+	renommee.reset_match()
+	renommee.seed_rumors(islands)
 	match_time = 0.0
 	day_phase = DAY_START_PHASE
 	_update_sky(0.0)
@@ -4190,6 +4398,14 @@ func _process(dt: float) -> void:
 	_update_ambience(dt)
 	match_time += dt
 	time += dt
+	if not player_is_bot:
+		match renommee.check_clock(match_time):
+			"derniere_minute":
+				_show_msg("Dernière minute : les points vont décider.")
+				_show_hud_banner(6.0)
+			"temps":
+				_finish_match(renommee.decide(logic.score), "temps")
+				return
 	_update_dynamic_resolution(dt)
 	if not player_is_bot:
 		# Pas fixe de 0,1 s avant : à 24 fps le cycle perdait 20 %
@@ -4329,23 +4545,7 @@ func _process(dt: float) -> void:
 			_show_msg("Capture pour les %s ! %d : %d" % [TEAM_NAMES[ship.team].to_lower(), logic.score[0], logic.score[1]])
 			_play("bell", Vector3(ship.pos.x, 8, ship.pos.y), -2.0)
 			_burst(Vector3(bases[ship.team].x, 14, bases[ship.team].y), TEAM_COLORS[ship.team], 60, 13.0)
-			if logic.winner != -1 and game_state == "playing":
-				end_label.text = "Victoire des %s !" % TEAM_NAMES[logic.winner].to_lower()
-				end_label.add_theme_color_override("font_color",
-					DS.CYAN if logic.winner == 0 else DS.RED)
-				var mins := int(match_time) / 60
-				var secs := int(match_time) % 60
-				var acc := 0
-				if stat_shots > 0:
-					acc = int(100.0 * float(stat_hits) / float(maxi(1, stat_shots * 3)))
-				end_stats_label.text = "Score %d : %d · bataille de %d min %02d s · difficulté %s%s\nTes bordees : %d · impacts : %d (%d %%) · navires coulés par toi : %d" % [
-					logic.score[0], logic.score[1], mins, secs, difficulty,
-					butin.end_suffix() if butin else "",
-					stat_shots, stat_hits, acc, stat_sunk]
-				end_panel.visible = true
-				game_state = "ended"
-				_refresh_hud_visibility()
-				_play_ui("ui_open")
+			renommee_on_capture(ship.team)
 		# Reparation a la base d'origine : coque et voiles remontent,
 		# barre reparee plus vite. Pas de touche dediee, pas d'abordage.
 		ship.repairing = ship.pos.distance_to(bases[ship.team]) < Logic.REPAIR_RADIUS \
@@ -4536,6 +4736,10 @@ func _update_hud_epure(dt: float, player: Dictionary) -> void:
 				logic.score[0], logic.score[1],
 				butin.banner_suffix() if butin else ""]
 			objective_label.text = _objective_text(player)
+			context_label.text = renommee.context_line(logic.score)
+			if renommee.in_final_minute():
+				context_label.text += " · reste %s" % \
+					Renommee.format_clock(renommee.time_left())
 		var target := 1.0 if hud_banner_t > 0.0 else 0.0
 		top_panel.modulate.a = DS.fade_toward(
 			top_panel.modulate.a, target, dt)
@@ -4545,6 +4749,14 @@ func _update_hud_epure(dt: float, player: Dictionary) -> void:
 		msg_label.modulate.a = clampf(msg_t / 0.8, 0.0, 1.0)
 		msg_label.visible = msg_label.modulate.a > 0.01
 	_update_flag_markers(player)
+	if map_overlay:
+		var map_up: bool = fps != null and fps.equipped == "map" \
+			and fps.item_raised and game_state == "playing"
+		map_overlay.visible = map_up
+		if map_up:
+			map_overlay.queue_redraw()
+			if top_panel:
+				top_panel.visible = false  # la carte dit déjà tout
 	if minimap and minimap.visible:
 		minimap_timer -= dt
 		if minimap_timer <= 0.0:

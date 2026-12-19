@@ -64,8 +64,13 @@ var quality_shadow_blur := 1.6
 var quality_glow_intensity := 0.22
 var quality_vignette := 0.16
 var quality_fog_end := 1100.0
-var day_cycle_seconds := 600.0  # comme la premiere version
-var day_phase := 0.12  # matin clair franc, soleil deja haut
+# Cycle 270 s (retour Jules 2026-12-19 : 600 s = quasi figé).
+# Départ phase 0,08 matin clair, midi vers 60 s, coucher vers 200 s,
+# nuit étoilée pleine vers 227-248 s, aube puis matin à 270 s.
+const DAY_START_PHASE := 0.08
+var day_cycle_seconds := 270.0
+var day_phase := DAY_START_PHASE
+var night_factor := 0.0  # 0 jour, 1 nuit pleine, calculé dans _update_sky
 var quality_particle_ratio := 0.75
 var quality_wake_interval := 0.11
 var quality_dyn_floor := 0.55
@@ -353,9 +358,38 @@ func _build_vignette() -> void:
 
 # Applique la palette du cycle : soleil, fill, ciel, fog, eau, lanternes.
 # Appelee chaque frame, cout faible (lerps de couleurs et uniforms).
+# 0 le jour, 1 en nuit pleine : monte au coucher (phase 0,84 > 0,92),
+# pleine jusqu'au bouclage, redescend à l'aube (0,005 > 0,07) pour
+# retrouver le matin clair de départ à 0,08 sans saut.
+func _night_factor(p: float) -> float:
+	if p >= 0.84 and p < 0.92:
+		return smoothstep(0.84, 0.92, p)
+	if p >= 0.92 or p < 0.005:
+		return 1.0
+	if p < 0.07:
+		return 1.0 - smoothstep(0.005, 0.07, p)
+	return 0.0
+
 func _update_sky(dt: float) -> void:
 	day_phase = fposmod(day_phase + dt / day_cycle_seconds, 1.0)
 	var pal: Dictionary = Logic.day_palette(day_phase)
+	# La palette d'origine ne descend qu'à un crépuscule doux
+	# (étoiles 0,45 max) : on creuse la nuit ici, avec planchers
+	# pour ne jamais tomber en nuit noire. Lanterne utile, pas vitale.
+	night_factor = _night_factor(day_phase)
+	var night := night_factor
+	var stars := maxf(float(pal.star_strength), night * 0.7)
+	var sky_top: Color = (pal.sky_top as Color).lerp(Color(0.03, 0.07, 0.22), night * 0.78)
+	var sky_horizon: Color = (pal.sky_horizon as Color).lerp(Color(0.09, 0.15, 0.33), night * 0.68)
+	var sun_color: Color = (pal.sun_color as Color).lerp(Color(0.78, 0.85, 1.0), night * 0.75)
+	var sun_energy := maxf(float(pal.sun_energy) * (1.0 - 0.62 * night), 0.38)
+	var ambient_energy := maxf(float(pal.ambient_energy) * (1.0 - 0.28 * night), 0.34)
+	var ambient_color: Color = (pal.ambient_color as Color).lerp(Color(0.42, 0.52, 0.78), night * 0.6)
+	var fog_color: Color = (pal.fog_color as Color).lerp(Color(0.10, 0.16, 0.32), night * 0.65)
+	var cloud_lit: Color = (pal.cloud_lit as Color).lerp(Color(0.22, 0.28, 0.48), night * 0.8)
+	var cloud_shadow: Color = (pal.cloud_shadow as Color).lerp(Color(0.08, 0.11, 0.24), night * 0.75)
+	var water_deep: Color = (pal.water_deep as Color).lerp(Color(0.01, 0.05, 0.16), night * 0.55)
+	var water_shallow: Color = (pal.water_shallow as Color).lerp(Color(0.02, 0.14, 0.30), night * 0.55)
 	var elev := deg_to_rad(float(pal.elevation_deg))
 	# Azimut continu sur le cycle complet, pas de saut au bouclage.
 	# Matin : soleil nord-est, faces visibles en cap a l'est.
@@ -364,46 +398,46 @@ func _update_sky(dt: float) -> void:
 	sun_dir = Vector3(cos(elev) * sin(azim), sin(elev), cos(elev) * cos(azim)).normalized()
 	if sun_light:
 		sun_light.basis = Basis.looking_at(-sun_dir, Vector3.UP)
-		sun_light.light_color = pal.sun_color
-		sun_light.light_energy = float(pal.sun_energy)
+		sun_light.light_color = sun_color
+		sun_light.light_energy = sun_energy
 	if fill_light:
 		var fill_dir := Vector3(-sun_dir.x, 0.85, -sun_dir.z).normalized()
 		fill_light.basis = Basis.looking_at(-fill_dir, Vector3.UP)
 		# Plus de fill quand le soleil est bas : faces opposees lisibles.
-		fill_light.light_energy = lerpf(0.28, 0.16, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0))
-		fill_light.light_color = (pal.sky_top as Color).lerp(Color(0.85, 0.88, 0.95), 0.45)
+		fill_light.light_energy = lerpf(0.28, 0.16, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0)) + night * 0.06
+		fill_light.light_color = sky_top.lerp(Color(0.85, 0.88, 0.95), 0.45)
 	if sky_mat:
 		sky_mat.set_shader_parameter("sky_time", time)
 		sky_mat.set_shader_parameter("sun_dir", sun_dir)
-		sky_mat.set_shader_parameter("sun_color", pal.sun_color)
-		sky_mat.set_shader_parameter("sky_top", pal.sky_top)
-		sky_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
-		sky_mat.set_shader_parameter("cloud_lit", pal.cloud_lit)
-		sky_mat.set_shader_parameter("cloud_shadow", pal.cloud_shadow)
-		sky_mat.set_shader_parameter("star_strength", float(pal.star_strength))
-		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, 0.62, -sun_dir.z).normalized())
+		sky_mat.set_shader_parameter("sun_color", sun_color)
+		sky_mat.set_shader_parameter("sky_top", sky_top)
+		sky_mat.set_shader_parameter("sky_horizon", sky_horizon)
+		sky_mat.set_shader_parameter("cloud_lit", cloud_lit)
+		sky_mat.set_shader_parameter("cloud_shadow", cloud_shadow)
+		sky_mat.set_shader_parameter("star_strength", stars)
+		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, lerpf(0.62, 0.85, night), -sun_dir.z).normalized())
 		sky_mat.set_shader_parameter("sun_height", sun_dir.y)
-		sky_mat.set_shader_parameter("ground_color", (pal.water_deep as Color).lerp(pal.fog_color, 0.35))
+		sky_mat.set_shader_parameter("ground_color", water_deep.lerp(fog_color, 0.35))
 	if env_ref:
-		env_ref.ambient_light_energy = float(pal.ambient_energy)
-		env_ref.ambient_light_color = pal.ambient_color
-		env_ref.fog_light_color = pal.fog_color
+		env_ref.ambient_light_energy = ambient_energy
+		env_ref.ambient_light_color = ambient_color
+		env_ref.fog_light_color = fog_color
 		env_ref.adjustment_saturation = float(pal.saturation)
 		env_ref.adjustment_contrast = float(pal.contrast)
-		env_ref.tonemap_exposure = float(pal.exposure)
+		env_ref.tonemap_exposure = float(pal.exposure) + night * 0.03
 	if vignette_mat:
 		vignette_mat.set_shader_parameter("strength",
-			quality_vignette + float(pal.star_strength) * 0.14)
+			quality_vignette + stars * 0.06)
 	# Eau de la passe 4 : memes teintes que le ciel du moment.
 	if water_mat:
 		water_mat.set_shader_parameter("sun_dir", sun_dir)
-		water_mat.set_shader_parameter("sun_color", pal.sun_color)
-		water_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
-		water_mat.set_shader_parameter("sky_zenith", pal.sky_top)
-		water_mat.set_shader_parameter("deep_color", pal.water_deep)
-		water_mat.set_shader_parameter("shallow_color", pal.water_shallow)
-	# Lanternes et phares montent au crepuscule doux.
-	var lamp_energy := lerpf(0.85, 2.1, float(pal.star_strength))
+		water_mat.set_shader_parameter("sun_color", sun_color)
+		water_mat.set_shader_parameter("sky_horizon", sky_horizon)
+		water_mat.set_shader_parameter("sky_zenith", sky_top)
+		water_mat.set_shader_parameter("deep_color", water_deep)
+		water_mat.set_shader_parameter("shallow_color", water_shallow)
+	# Lanternes et phares montent avec la nuit : repères lisibles.
+	var lamp_energy := lerpf(0.85, 2.6, stars)
 	for lamp in dusk_lamps:
 		(lamp as OmniLight3D).light_energy = lamp_energy
 
@@ -891,7 +925,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		var y := _island_height(cfg, p)
 		var rad := lrng.randf_range(1.2, 3.4) if shore else lrng.randf_range(0.9, 2.2)
 		var col := Color(0.40, 0.39, 0.37).lerp(Color(0.56, 0.53, 0.48), lrng.randf())
-		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "bottom": y - rad * 0.65, "kind": "rocher"})
+		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "bottom": y - rad * 0.65, "base": y, "climb": true, "kind": "rocher"})
 		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
 
 func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
@@ -1223,7 +1257,7 @@ func _build_navigation() -> void:
 			var off := Vector3(lrng.randf_range(-3.4, 3.4), 0, lrng.randf_range(-3.4, 3.4))
 			var rad := lrng.randf_range(2.2, 4.2)
 			var col := Color(0.42, 0.41, 0.39).lerp(Color(0.58, 0.55, 0.50), lrng.randf())
-			colliders.append({"pos": p + Vector2(off.x, off.z), "r": rad * 0.85, "top": rad * 1.6, "bottom": -rad * 0.7, "kind": "rocher marin"})
+			colliders.append({"pos": p + Vector2(off.x, off.z), "r": rad * 0.85, "top": rad * 1.6, "bottom": -rad * 0.7, "base": 0.0, "climb": true, "kind": "rocher marin"})
 			_add_sphere(b, "veg", Vector3(p.x, 0, p.y) + off + Vector3(0, rad * 0.55, 0), Vector3(rad, rad * lrng.randf_range(0.9, 1.5), rad * 0.85), col, 7, 5, 0.36, lrng, lrng.randf() * TAU)
 	# Arche rocheuse au nord de l'ile centrale : on peut passer dessous.
 	var arch_z := -40.0
@@ -2010,6 +2044,38 @@ func _collider_center(c: Dictionary, p2: Vector2) -> Vector2:
 		return a + ab * t
 	return c.pos
 
+# Rochers franchissables (retour Jules 2026-12-19 : impossible de
+# monter dessus, ça repoussait). Avant : cylindre plein, poussée
+# horizontale pure, et le sol ne connaissait jamais le sommet, donc
+# même en sautant dessus on était éjecté de côté en retombant.
+# Maintenant : surface en dôme (base au bord, top au centre, profil
+# adouci au bord), support_height donne le sol sur le rocher, et
+# resolve laisse entrer si les pieds sont à step-up près de la
+# surface sous le bord du corps. Pente type île : hauteur/rayon
+# environ 1,28, franchissable en marchant ; le glissement tangentiel
+# de la poussée circulaire reste pour les obstacles raides.
+const ROCK_STEP_UP := 0.9
+
+func rock_surface(c: Dictionary, p2: Vector2) -> float:
+	var base := float(c.get("base", float(c.get("bottom", 0.0))))
+	var t := clampf(p2.distance_to(c.pos) / maxf(float(c.r), 0.01), 0.0, 1.0)
+	return base + (float(c.top) - base) * pow(sqrt(maxf(0.0, 1.0 - t * t)), 1.8)
+
+# Hauteur de sol offerte par les rochers sous p2, -999 si aucune.
+# Acceptée si la surface est à step-up au-dessus des pieds ou plus
+# bas (debout dessus, chute dessus, sortie de nage sur le bord).
+func support_height(p2: Vector2, feet_y: float) -> float:
+	var best := -999.0
+	for c in _collider_candidates(p2 - Vector2(2, 2), p2 + Vector2(2, 2)):
+		if not bool(c.get("climb", false)) or c.has("a"):
+			continue
+		if p2.distance_squared_to(c.pos) > float(c.r) * float(c.r):
+			continue
+		var surf := rock_surface(c, p2)
+		if surf <= feet_y + ROCK_STEP_UP:
+			best = maxf(best, surf)
+	return best
+
 # Pousse un point hors des colliders circulaires et des murs segment.
 # pos.y = pieds : ignore si pieds au-dessus du top, ou tete (pieds+1,7)
 # sous le bottom (nage profonde sous un rocher de rivage).
@@ -2020,6 +2086,18 @@ func resolve_colliders(pos: Vector3, radius := 0.42) -> Vector3:
 		for c in _collider_candidates(p2 - Vector2(2, 2), p2 + Vector2(2, 2)):
 			if pos.y > float(c.top) or pos.y + 1.7 < float(c.get("bottom", -999.0)):
 				continue
+			if bool(c.get("climb", false)) and not c.has("a"):
+				# Surface sous le bord du corps, pas sous le centre :
+				# on enjambe le bord bas du dôme, puis le support
+				# fait monter. Trop raide ou trop haut : bloqué.
+				var edge := p2 + (Vector2(c.pos) - p2).normalized() * -radius \
+					if p2.distance_squared_to(c.pos) > 0.0001 else p2
+				# Garde anti-traversée : si la surface sous le centre
+				# est très au-dessus des pieds (terrain en contrebas),
+				# on bloque au lieu de laisser traverser le rocher.
+				if pos.y >= rock_surface(c, edge) - ROCK_STEP_UP \
+						and rock_surface(c, p2) <= pos.y + ROCK_STEP_UP + 0.35:
+					continue
 			var center := _collider_center(c, p2)
 			var min_d: float = float(c.r) + radius
 			var d := p2 - center
@@ -3079,6 +3157,9 @@ func _start_game() -> void:
 	if not tutorial_seen:
 		_show_tutorial()
 		return
+	# Le menu fait tourner le cycle en fond, la partie part le matin.
+	day_phase = DAY_START_PHASE
+	_update_sky(0.0)
 	_hide_menus()
 	game_state = "playing"
 	if not touch_mode:
@@ -3164,6 +3245,8 @@ func _tutorial_next() -> void:
 func _tutorial_done() -> void:
 	tutorial_seen = true
 	_save_settings()
+	day_phase = DAY_START_PHASE
+	_update_sky(0.0)
 	_hide_menus()
 	game_state = "playing"
 	_refresh_hud_visibility()
@@ -3286,6 +3369,8 @@ func _draw_minimap() -> void:
 func _restart() -> void:
 	logic = Logic.new(bases)
 	match_time = 0.0
+	day_phase = DAY_START_PHASE
+	_update_sky(0.0)
 	stat_shots = 0
 	stat_hits = 0
 	stat_sunk = 0
@@ -3830,10 +3915,14 @@ func _process(dt: float) -> void:
 	time += dt
 	_update_dynamic_resolution(dt)
 	if not player_is_bot:
-		sky_timer -= dt
-		if sky_timer <= 0.0:
-			_update_sky(0.1)
-			sky_timer = 0.1
+		# Pas fixe de 0,1 s avant : à 24 fps le cycle perdait 20 %
+		# du temps réel (dépassement jeté à chaque mise à jour).
+		# Accumulateur : on avance du temps réellement écoulé.
+		# dt = 0 force l'application (scripts de capture).
+		sky_timer += dt
+		if sky_timer >= 0.1 or dt == 0.0:
+			_update_sky(sky_timer)
+			sky_timer = 0.0
 	_update_wind()
 	if wake_mat and not player_is_bot:
 		wake_mat.set_shader_parameter("wake_time", time)

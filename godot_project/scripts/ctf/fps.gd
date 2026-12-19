@@ -1278,7 +1278,7 @@ func _update_crew(dt: float) -> void:
 			elif c.target_kind != "":
 				node.rotation.y = atan2(-(c.target_pos.x - c.world.x),
 					-(c.target_pos.z - c.world.z))
-			c.world.y = ground_height(Vector2(c.world.x, c.world.z))
+			c.world.y = ground_height_at(Vector2(c.world.x, c.world.z), c.world.y)
 			# Gardes solides : donjon, batiments et murs les arretent,
 			# le navmesh disque seul les laissait traverser.
 			c.world = m.resolve_colliders(c.world, 0.42)
@@ -1364,6 +1364,12 @@ func ground_height(p: Vector2) -> float:
 		if u > 13.0 and u < 45.5 and absf(v - 15.0) < 3.8:
 			best = maxf(best, 1.95)
 	return best
+
+# Sol complet : terrain/fort/quai plus sommet des rochers
+# franchissables (support_height dans main.gd). Sans ça le joueur
+# était repoussé des rochers et ne pouvait jamais tenir dessus.
+func ground_height_at(p: Vector2, feet_y: float) -> float:
+	return maxf(ground_height(p), m.support_height(p, feet_y))
 
 func player_world_pos() -> Vector3:
 	if mode == "deck" or mode == "climb":
@@ -2107,7 +2113,7 @@ func _move_player(dt: float) -> bool:
 		# sous leur top, on passe au-dessus sinon.
 		world_pos = m.resolve_colliders(world_pos, 0.42)
 		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
-		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
+		var gy := ground_height_at(Vector2(world_pos.x, world_pos.z), world_pos.y)
 		if world_pos.y <= wy + 0.2 and gy < wy:
 			mode = "swim"
 			world_pos.y = wy - 0.45
@@ -2162,12 +2168,16 @@ func _move_player(dt: float) -> bool:
 			mode = "world"
 		return input_v.length() > 0.1
 	# Monde : iles, forts, nage.
-	var ground_w := ground_height(Vector2(world_pos.x, world_pos.z))
+	var ground_w := ground_height_at(Vector2(world_pos.x, world_pos.z), world_pos.y)
 	var water_y: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
 	if mode == "swim":
 		world_pos += wish * speed * dt
 		world_pos = m.resolve_colliders(world_pos, 0.5)
 		world_pos = _push_out_of_hulls(world_pos)
+		# Sol recalculé après déplacement : le bord d'un rocher
+		# marin monte vite, la fenêtre de sortie se ratait.
+		ground_w = maxf(ground_w, ground_height_at(
+			Vector2(world_pos.x, world_pos.z), world_pos.y))
 		# Surface, plongee Ctrl ou bouton tactile, remontee Espace,
 		# souffle limite, fond marin respecte.
 		var dive := Input.is_key_pressed(KEY_CTRL) or touch_dive
@@ -2187,8 +2197,9 @@ func _move_player(dt: float) -> bool:
 				m._show_msg("Tu manques d'air, remonte avec Espace !")
 		else:
 			breath = minf(12.0, breath + dt * 7.0)
-		# Sortie de l'eau seulement sur une pente douce, pas un mur.
-		if ground_w > water_y - 0.45 and ground_w < water_y + 0.55 \
+		# Sortie de l'eau seulement sur une pente douce ou le bord
+		# bas d'un rocher (step-up), pas un mur de quai ou de fort.
+		if ground_w > water_y - 0.45 and ground_w < water_y + 0.9 \
 				and world_pos.y < ground_w + 0.55:
 			mode = "world"
 			world_pos.y = ground_w
@@ -2197,6 +2208,8 @@ func _move_player(dt: float) -> bool:
 	world_pos += wish * speed * dt
 	world_pos = m.resolve_colliders(world_pos)
 	world_pos = _push_out_of_hulls(world_pos)
+	ground_w = maxf(ground_w, ground_height_at(
+		Vector2(world_pos.x, world_pos.z), world_pos.y))
 	if jump and world_pos.y <= ground_w + 0.08:
 		vel_y = JUMP_VELOCITY
 	vel_y -= GRAVITY * dt

@@ -1419,6 +1419,65 @@ func _fuse_anonymous_static(ship_root: Node3D) -> void:
 				child.remove_child(mi)
 				mi.queue_free()
 
+
+# Fusion generique des pieces statiques refaites (stations, items,
+# personnages) par materiau, en preservant les sous-arbres animes
+# nommes : rotor de barre, treuil, cabestan, trappe, anse et eau du
+# seau, flamme, aiguille, bras et jambes des personnages.
+const ANIMATED_NODES := ["wheel_rotor", "winch_rotor", "capstan_rotor",
+	"hatch_lid", "handle", "water", "flame", "needle",
+	"arm_l", "arm_r", "leg_l", "leg_r", "body", "head"]
+
+func _fuse_static_pieces(root: Node3D) -> void:
+	var buckets := {}
+	var stack: Array = [[root, root]]
+	while not stack.is_empty():
+		var entry: Array = stack.pop_back()
+		var node: Node = entry[0]
+		var bucket_root: Node3D = entry[1]
+		for child in node.get_children():
+			var child_root := bucket_root
+			if String(child.name) in ANIMATED_NODES and child is Node3D:
+				child_root = child
+			if child is MeshInstance3D and child.get_script() == null:
+				var mi := child as MeshInstance3D
+				var material: Material = mi.material_override
+				if material == null and mi.mesh \
+						and mi.mesh.get_surface_count() > 0:
+					material = mi.mesh.surface_get_material(0)
+				if material != null and not material is ShaderMaterial \
+						and mi.get_child_count() == 0:
+					var key := "%d|%d|%d" % [child_root.get_instance_id(),
+						material.get_instance_id(), mi.cast_shadow]
+					if not buckets.has(key):
+						buckets[key] = {"root": child_root,
+							"material": material, "pieces": []}
+					buckets[key].pieces.append(mi)
+					continue
+			if child is RigidBody3D:
+				continue
+			stack.append([child, child_root])
+	for key in buckets:
+		var bucket: Dictionary = buckets[key]
+		var pieces: Array = bucket.pieces
+		if pieces.size() < 4:
+			continue
+		var broot := bucket.root as Node3D
+		var inv := broot.global_transform.affine_inverse()
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for mi in pieces:
+			for surf in mi.mesh.get_surface_count():
+				st.append_from(mi.mesh, surf, inv * mi.global_transform)
+		var fused := MeshInstance3D.new()
+		fused.mesh = st.commit()
+		fused.material_override = bucket.material
+		fused.cast_shadow = pieces[0].cast_shadow
+		broot.add_child(fused)
+		for mi in pieces:
+			mi.get_parent().remove_child(mi)
+			mi.queue_free()
+
 func _optimize_static_scene() -> void:
 	var seen := {}
 	for ship in ships:
@@ -1427,6 +1486,7 @@ func _optimize_static_scene() -> void:
 		# suffisent, les primitives par defaut en ont 64.
 		_clamp_primitive_segments(ship_node, 10, 12, 8, 12, seen)
 		_fuse_anonymous_static(ship_node)
+		_fuse_static_pieces(ship_node)
 		# Fenetres et lanternes emissives fusionnees du navire :
 		# ombre invisible, hors des splits d'ombre.
 		for child in ship_node.get_children():
@@ -1440,6 +1500,26 @@ func _optimize_static_scene() -> void:
 		# Viewmodel vu de tres pres : plafond plus doux, toujours
 		# loin des 64 segments par defaut.
 		_clamp_primitive_segments(cam, 20, 16, 8, 16, seen)
+		_fuse_static_pieces(cam)
+	if fps:
+		for c in fps.crew:
+			_fuse_static_pieces(c.node)
+	# Viewmodel et equipages : pas d'ombres portees, gain splits.
+	var no_shadow_roots: Array = []
+	if cam:
+		no_shadow_roots.append(cam)
+	if fps:
+		for c in fps.crew:
+			no_shadow_roots.append(c.node)
+	for r in no_shadow_roots:
+		var stack2: Array = [r]
+		while not stack2.is_empty():
+			var n: Node = stack2.pop_back()
+			if n is MeshInstance3D:
+				(n as MeshInstance3D).cast_shadow = \
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for ch in n.get_children():
+				stack2.append(ch)
 
 
 func _make_flag(color: Color, w: float) -> Node3D:

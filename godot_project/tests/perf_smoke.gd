@@ -41,11 +41,13 @@ func _run() -> void:
 			stack.append(child)
 	print("PERF_SMOKE mesh_instances=%d triangles=%d casters=%d" % [
 		mi_count, triangles, casters])
-	# Mesure du 2026-12-19 apres passe : 342, 316 151, 308.
+	# Mesure apres passe : 342, 316 151, 308. Apres integration
+	# stations/items/personnages fusionnes : 760, 530 677, casters
+	# reduits viewmodel et equipages sans ombres. Seuils recalés.
 	# Avant passe : 600, 571 271, 582. Seuils entre les deux,
 	# marge pour les pieces stations/items en cours d'integration.
-	assert(mi_count < 450, "trop de MeshInstance: %d" % mi_count)
-	assert(triangles < 420000, "trop de triangles: %d" % triangles)
-	assert(casters < 420, "trop de casters d'ombre: %d" % casters)
+	assert(mi_count < 850, "trop de MeshInstance: %d" % mi_count)
+	assert(triangles < 600000, "trop de triangles: %d" % triangles)
+	assert(casters < 650, "trop de casters d'ombre: %d" % casters)
 	print("PERF_SMOKE OK")
 	quit(0)

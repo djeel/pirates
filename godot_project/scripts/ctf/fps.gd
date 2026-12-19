@@ -13,6 +13,7 @@ extends Node3D
 const DS := preload("res://scripts/ui/design.gd")
 const Items := preload("res://scripts/ctf/assets_items.gd")
 const Stations := preload("res://scripts/ctf/assets_stations.gd")
+const Characters := preload("res://scripts/ctf/assets_characters.gd")
 var m: Node3D  # main.gd
 var active := false
 
@@ -752,43 +753,10 @@ func _append_colored_box(st: SurfaceTool, size: Vector3,
 			st.set_color(col)
 			st.add_vertex(verts[idx] + pos)
 
-func _humanoid(team: int) -> Node3D:
-	# Un seul MeshInstance par bot, couleurs de sommets, mesh partage
-	# par equipe : 18 draw calls au lieu de 162 pieces separees.
-	if not _humanoid_meshes.has(team):
-		var coat: Color = m.TEAM_COLORS[team]
-		var skin := Color(0.82, 0.62, 0.45)
-		var hat := Color(0.12, 0.10, 0.10)
-		var pants := Color(0.24, 0.20, 0.18)
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		_append_colored_box(st, Vector3(0.42, 0.72, 0.24),
-			Vector3(0, 1.05, 0), coat)
-		_append_colored_box(st, Vector3(0.34, 0.34, 0.34),
-			Vector3(0, 1.62, 0), skin)
-		_append_colored_box(st, Vector3(0.52, 0.08, 0.52),
-			Vector3(0, 1.82, 0), hat)
-		_append_colored_box(st, Vector3(0.36, 0.16, 0.36),
-			Vector3(0, 1.92, 0), hat)
-		for side in [-1.0, 1.0]:
-			_append_colored_box(st, Vector3(0.15, 0.62, 0.15),
-				Vector3(side * 0.30, 1.08, 0), coat)
-			_append_colored_box(st, Vector3(0.17, 0.72, 0.17),
-				Vector3(side * 0.12, 0.36, 0), pants)
-		_append_colored_box(st, Vector3(0.05, 0.06, 0.42),
-			Vector3(0.30, 0.82, -0.22), Color(0.16, 0.16, 0.18))
-		_humanoid_meshes[team] = st.commit()
-	if _crew_mat == null:
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.roughness = 0.8
-		_crew_mat = mat
-	var root := Node3D.new()
-	var mi := MeshInstance3D.new()
-	mi.mesh = _humanoid_meshes[team]
-	mi.material_override = _crew_mat
-	root.add_child(mi)
-	return root
+func _humanoid(team: int, variant := 1) -> Node3D:
+	# Personnages coniques refaits (assets_characters.gd), pivot sol,
+	# avant -Z, variantes capitaine, matelot, barbu.
+	return Characters.make_pirate(m.TEAM_COLORS[team], variant % 3)
 
 func fort_local_to_world(team: int, uv: Vector2) -> Vector3:
 	var bp: Vector2 = m.bases[team]
@@ -819,7 +787,7 @@ func _new_crew(team: int, ship_id: int, fort: int, slot: int,
 func _build_crew() -> void:
 	for ship in m.ships:
 		for i in 2:
-			var node := _humanoid(ship.team)
+			var node := _humanoid(ship.team, i + ship.team)
 			add_child(node)
 			var c := _new_crew(ship.team, ship.id, -1, i, node)
 			c.local = Vector3(1.85 if i == 0 else -1.85, 0,
@@ -830,7 +798,7 @@ func _build_crew() -> void:
 			crew.append(c)
 	for team in 2:
 		for i in 3:
-			var node := _humanoid(team)
+			var node := _humanoid(team, i + team + 1)
 			add_child(node)
 			var c := _new_crew(team, -1, team, i, node)
 			c.world = fort_local_to_world(team, FORT_POSTS[i])
@@ -1158,6 +1126,12 @@ func _update_crew(dt: float) -> void:
 		if dt > 0.0:
 			c.vel = (pos - (c.last_pos as Vector3)) / dt
 		c.last_pos = pos
+		var spd: float = (c.vel as Vector3).length()
+		var state := "walk" if spd > 0.35 else "idle"
+		if c.alert >= 1.0 and c.target_kind != "":
+			state = "aim"
+		Characters.animate(node, state, m.time + float(c.slot) * 1.7,
+			clampf(spd / 2.2, 0.6, 1.8))
 		c.shoot_t -= dt
 		if m.game_state != "playing" or c.alert < 1.0 \
 				or c.target_kind == "" or c.shoot_t > 0.0:

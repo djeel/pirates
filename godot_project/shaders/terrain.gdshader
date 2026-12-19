@@ -37,16 +37,16 @@ void fragment() {
 	float grain = noise(xz * 5.5);
 	float dry = COLOR.a;
 
-	vec3 sand_dry = vec3(0.93, 0.84, 0.60);
-	vec3 sand_wet = vec3(0.72, 0.60, 0.41);
-	vec3 sand_shallow = vec3(0.48, 0.63, 0.52);
-	vec3 sand_deep = vec3(0.16, 0.34, 0.38);
-	vec3 grass_a = vec3(0.10, 0.42, 0.15);
-	vec3 grass_b = vec3(0.27, 0.58, 0.19);
-	vec3 grass_dry = vec3(0.58, 0.60, 0.29);
-	vec3 rock = vec3(0.52, 0.50, 0.47);
-	vec3 rock_dark = vec3(0.32, 0.31, 0.30);
-	vec3 dirt = vec3(0.55, 0.42, 0.28);
+	vec3 sand_dry = vec3(0.96, 0.84, 0.57);
+	vec3 sand_wet = vec3(0.74, 0.60, 0.40);
+	vec3 sand_shallow = vec3(0.48, 0.65, 0.52);
+	vec3 sand_deep = vec3(0.16, 0.36, 0.38);
+	vec3 grass_a = vec3(0.12, 0.44, 0.16);
+	vec3 grass_b = vec3(0.30, 0.56, 0.20);
+	vec3 grass_dry = vec3(0.58, 0.58, 0.28);
+	vec3 rock = vec3(0.53, 0.50, 0.46);
+	vec3 rock_dark = vec3(0.36, 0.34, 0.32);
+	vec3 dirt = vec3(0.60, 0.45, 0.29);
 
 	// Profondeur lisible : le sable immerge passe du turquoise pale
 	// du lagon au bleu-vert sombre du fond, sans marche.
@@ -94,11 +94,10 @@ void fragment() {
 		col += vec3(0.55, 0.78, 0.72) * web * caustic_mask * 0.42;
 	}
 	// Ligne d'ecume statique au ras de l'eau sur le sable mouille.
-	float foam_line = smoothstep(0.22, 0.02, abs(h - 0.06))
-		* (0.45 + 0.55 * n_fine);
-	col = mix(col, vec3(0.94, 0.97, 0.95), foam_line * 0.5);
+	float foam_line = smoothstep(0.22, 0.02, abs(h - 0.06)) * (0.45 + 0.55 * n_fine);
+	col = mix(col, vec3(0.97, 0.97, 0.92), foam_line * 0.5);
 
 	ALBEDO = col;
-	ROUGHNESS = 0.96;
-	SPECULAR = 0.18;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.24;
 }

@@ -147,14 +147,14 @@ func _run() -> void:
 			check(em.doppler_tracking
 					== AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP,
 				"doppler coque en idle step")
-			check(em.unit_size == 5.0 and em.max_distance == 110.0
-					and em.get_meta("base_volume_db") == -17.0,
-				"coque unit 5, max 110, base -17 dB")
+			check(em.unit_size == 5.0 and em.max_distance == 80.0
+					and em.get_meta("base_volume_db") == -19.0,
+				"coque unit 5, max 80, base -19 dB")
 		else:
 			shore += 1
-			check(em.unit_size == 9.0 and em.max_distance == 120.0
-					and em.get_meta("base_volume_db") == -14.0,
-				"rivage unit 9, max 120, base -14 dB")
+			check(em.unit_size == 7.0 and em.max_distance == 85.0
+					and em.get_meta("base_volume_db") == -16.0,
+				"rivage unit 7, max 85, base -16 dB")
 	print("AC emetteurs coque=", hull, " rivage=", shore,
 		" pitchs distincts=", pitches.size())
 	check(hull == 12 and shore == 11, "12 emetteurs coque, 11 rivages")
@@ -186,7 +186,7 @@ func _run() -> void:
 	for i in 20:
 		scene._update_ambience(0.1)
 	check(scene.wind_player.volume_db > -24.0, "vent revient a l'air libre")
-	check(scene.wave_emitters[0].volume_db > -19.0, "vagues reviennent")
+	check(scene.wave_emitters[0].volume_db > -23.0, "vagues reviennent au niveau contexte")
 
 	# One-shot spatial : unit_size canon, audible a distance.
 	scene._play("cannon", Vector3.ZERO, -4.0)

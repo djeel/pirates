@@ -7,14 +7,14 @@ shader_type sky;
 // Les couleurs viennent de la palette du cycle (logic.gd) via main.gd,
 // en coherence avec l'eau de la passe 4 (memes teintes horizon/zenith).
 
-uniform vec3 sky_top : source_color = vec3(0.22, 0.50, 1.0);
-uniform vec3 sky_horizon : source_color = vec3(0.38, 0.70, 1.0);
+uniform vec3 sky_top : source_color = vec3(0.16, 0.46, 0.98);
+uniform vec3 sky_horizon : source_color = vec3(0.42, 0.72, 0.98);
 uniform vec3 ground_color : source_color = vec3(0.10, 0.38, 0.62);
 uniform vec3 sun_dir = vec3(0.55, 0.62, -0.45);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.82, 0.58);
 uniform vec3 moon_dir = vec3(-0.45, 0.55, 0.55);
-uniform vec3 cloud_lit : source_color = vec3(1.0, 0.90, 0.78);
-uniform vec3 cloud_shadow : source_color = vec3(0.68, 0.74, 0.86);
+uniform vec3 cloud_lit : source_color = vec3(1.02, 0.97, 0.88);
+uniform vec3 cloud_shadow : source_color = vec3(0.64, 0.68, 0.86);
 uniform float sky_time = 0.0;
 uniform float cloud_coverage = 0.34;
 uniform float sun_height = 0.7;
@@ -52,15 +52,18 @@ void sky() {
 	// bottom_color (0.0, 0.33, 0.97) poli, qui monte vite vers le
 	// zenith. Bande claire fine au ras de l'horizon pour souder
 	// ciel et mer sans delaver tout le ciel.
-	float grad = pow(clamp(h, 0.0, 1.0), 0.38);
+	float grad = pow(clamp(h, 0.0, 1.0), 0.32);
 	vec3 col = mix(sky_horizon, sky_top, grad);
-	col = mix(col, mix(sky_horizon, vec3(1.0), 0.35),
-		smoothstep(0.10, 0.0, abs(h - 0.012)) * 0.25);
+	// Bande creme chaude au ras de l'horizon, signature Caraibes :
+	// soude ciel et mer sans delaver le bleu au dessus.
+	col = mix(col, mix(sky_horizon, vec3(1.0, 0.90, 0.74), 0.55),
+		smoothstep(0.14, 0.0, abs(h - 0.012)) * 0.42);
 	// Halo du soleil : discret en plein jour, chaud seulement quand
 	// le soleil descend. Avant, le voile chaud permanent participait
 	// a l'impression de crepuscule constant.
-	float warmth = clamp(1.15 - sun_height * 1.6, 0.12, 1.0);
-	col += sun_color * (pow(sun_amount, 6.0) * 0.20 + pow(sun_amount, 40.0) * 0.45)
+	// Halo dore present meme a midi, il monte quand le soleil descend.
+	float warmth = clamp(1.25 - sun_height * 1.35, 0.38, 1.0);
+	col += sun_color * (pow(sun_amount, 6.0) * 0.24 + pow(sun_amount, 40.0) * 0.50)
 		* (1.0 - clamp(h, 0.0, 1.0) * 0.55) * warmth;
 	// Sous l'horizon : mer lointaine sombre, pas de trou noir.
 	col = mix(ground_color, col, smoothstep(-0.08, 0.015, h));
@@ -95,13 +98,13 @@ void sky() {
 				+ (n - 0.5) * 0.7, 0.0, 1.0);
 			vec3 cloud_col = mix(cloud_shadow, cloud_lit, lit);
 			cloud_col += sun_color * pow(sun_amount, 10.0) * 0.30 * warmth;
-			col = mix(col, cloud_col, density * 0.82);
+			col = mix(col, cloud_col, density * 0.68);
 		}
 	}
 
 	// Disque solaire par dessus les nuages fins, bord adouci.
 	float disc = smoothstep(0.99955, 0.99985, sun_amount);
-	col = mix(col, sun_color * 2.6, disc * 0.92);
+	col = mix(col, sun_color * 2.8, disc * 0.92);
 
 	COLOR = col * energy;
 }

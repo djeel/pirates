@@ -3,7 +3,7 @@ render_mode cull_disabled, diffuse_lambert;
 
 // Toile procedurale : gonflement courbe, coutures, emblème d'equipe,
 // bordures aux couleurs, usure legere. Aucun asset binaire.
-uniform vec3 cloth_color : source_color = vec3(0.93, 0.87, 0.74);
+uniform vec3 cloth_color : source_color = vec3(0.96, 0.90, 0.76);
 uniform vec3 stripe_color : source_color = vec3(0.49, 0.23, 0.93);
 uniform float belly_amount = 0.85;
 // Passe 6 : pilotes par main.gd selon l'allure de chaque navire.
@@ -82,6 +82,6 @@ void fragment() {
 	ALBEDO = col;
 	ALPHA = 1.0 - step(0.92, hole) * step(0.04, damage);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
-	ROUGHNESS = 0.92;
-	SPECULAR = 0.12;
+	ROUGHNESS = 0.88;
+	SPECULAR = 0.18;
 }

@@ -127,35 +127,48 @@ const DAY_STOPS := [
 	# phase, elevation deg, top, horizon, soleil, energie soleil,
 	# ambient, fog, nuage eclaire, nuage ombre, etoiles, saturation,
 	# eau profonde, eau claire, exposition, contraste
-	[0.00, 18.0, Color(0.28, 0.50, 0.95), Color(1.00, 0.78, 0.58),
-		Color(1.0, 0.80, 0.58), 1.08, 0.48, Color(0.86, 0.76, 0.68),
-		Color(1.0, 0.88, 0.76), Color(0.52, 0.58, 0.74), 0.0, 1.10,
-		Color(0.02, 0.17, 0.36), Color(0.04, 0.52, 0.64), 1.03, 1.04],
-	[0.10, 42.0, Color(0.22, 0.50, 1.00), Color(0.38, 0.70, 1.00),
-		Color(1.0, 0.95, 0.85), 1.24, 0.55, Color(0.42, 0.66, 0.90),
-		Color(1.0, 1.0, 1.0), Color(0.68, 0.74, 0.86), 0.0, 1.08,
-		Color(0.01, 0.20, 0.40), Color(0.01, 0.50, 0.62), 1.03, 1.03],
-	[0.30, 68.0, Color(0.18, 0.48, 1.00), Color(0.34, 0.68, 0.99),
-		Color(1.0, 0.97, 0.90), 1.32, 0.60, Color(0.40, 0.64, 0.89),
-		Color(1.02, 1.0, 0.99), Color(0.70, 0.76, 0.88), 0.0, 1.07,
-		Color(0.01, 0.22, 0.42), Color(0.01, 0.54, 0.64), 1.01, 1.03],
-	[0.52, 48.0, Color(0.22, 0.50, 0.99), Color(0.40, 0.72, 0.97),
-		Color(1.0, 0.94, 0.80), 1.24, 0.55, Color(0.44, 0.67, 0.88),
-		Color(1.0, 0.99, 0.94), Color(0.66, 0.72, 0.85), 0.0, 1.08,
-		Color(0.01, 0.20, 0.40), Color(0.01, 0.51, 0.61), 1.02, 1.03],
-	[0.70, 30.0, Color(0.32, 0.52, 0.94), Color(0.92, 0.78, 0.62),
-		Color(1.0, 0.84, 0.60), 1.14, 0.50, Color(0.78, 0.78, 0.82),
-		Color(1.0, 0.92, 0.80), Color(0.56, 0.60, 0.76), 0.0, 1.10,
-		Color(0.02, 0.18, 0.38), Color(0.04, 0.52, 0.64), 1.03, 1.04],
-	[0.82, 16.0, Color(0.38, 0.38, 0.78), Color(1.00, 0.62, 0.38),
-		Color(1.0, 0.60, 0.32), 1.04, 0.45, Color(0.86, 0.66, 0.58),
-		Color(1.0, 0.78, 0.60), Color(0.46, 0.46, 0.66), 0.0, 1.12,
-		Color(0.03, 0.14, 0.34), Color(0.06, 0.40, 0.56), 1.02, 1.05],
-	[0.92, 9.0, Color(0.18, 0.28, 0.60), Color(0.78, 0.52, 0.50),
-		Color(0.98, 0.62, 0.42), 0.90, 0.40, Color(0.62, 0.58, 0.68),
-		Color(0.90, 0.70, 0.66), Color(0.36, 0.40, 0.58), 0.45, 1.08,
-		Color(0.02, 0.10, 0.28), Color(0.06, 0.32, 0.48), 1.01, 1.05],
+	# Chaleur Caraibes (retour Jules 2026-12-19 : shaders froids,
+	# eclairage pas au bon endroit) : soleil dore meme a midi,
+	# fog creme bleute jamais bleu pur, nuages creme et lavande
+	# chaude, eau turquoise verdie, saturation relevee pour
+	# compenser la desaturation ACES. Elevations et phases
+	# inchangées : cycle 270 s conserve, lisible de bout en bout.
+	[0.00, 18.0, Color(0.26, 0.48, 0.94), Color(1.00, 0.76, 0.54),
+		Color(1.0, 0.78, 0.52), 1.12, 0.46, Color(0.92, 0.76, 0.62),
+		Color(1.02, 0.88, 0.74), Color(0.54, 0.56, 0.74), 0.0, 1.14,
+		Color(0.02, 0.20, 0.38), Color(0.04, 0.54, 0.62), 1.05, 1.05],
+	[0.10, 42.0, Color(0.13, 0.43, 0.97), Color(0.42, 0.72, 0.98),
+		Color(1.0, 0.88, 0.66), 1.30, 0.50, Color(0.62, 0.78, 0.92),
+		Color(1.02, 0.97, 0.88), Color(0.64, 0.68, 0.86), 0.0, 1.12,
+		Color(0.01, 0.23, 0.42), Color(0.02, 0.52, 0.62), 1.04, 1.04],
+	[0.30, 68.0, Color(0.10, 0.40, 0.96), Color(0.40, 0.70, 0.97),
+		Color(1.0, 0.91, 0.72), 1.38, 0.52, Color(0.60, 0.78, 0.91),
+		Color(1.03, 0.98, 0.90), Color(0.63, 0.68, 0.86), 0.0, 1.11,
+		Color(0.01, 0.26, 0.44), Color(0.02, 0.58, 0.60), 1.02, 1.04],
+	[0.52, 48.0, Color(0.17, 0.46, 0.97), Color(0.44, 0.72, 0.96),
+		Color(1.0, 0.89, 0.66), 1.30, 0.50, Color(0.64, 0.78, 0.90),
+		Color(1.02, 0.96, 0.86), Color(0.62, 0.66, 0.84), 0.0, 1.12,
+		Color(0.01, 0.24, 0.42), Color(0.03, 0.58, 0.62), 1.03, 1.04],
+	[0.70, 30.0, Color(0.30, 0.50, 0.93), Color(0.94, 0.78, 0.60),
+		Color(1.0, 0.80, 0.52), 1.18, 0.47, Color(0.86, 0.76, 0.70),
+		Color(1.02, 0.90, 0.78), Color(0.56, 0.58, 0.76), 0.0, 1.14,
+		Color(0.02, 0.21, 0.39), Color(0.04, 0.55, 0.62), 1.05, 1.05],
+	[0.82, 16.0, Color(0.36, 0.36, 0.76), Color(1.00, 0.60, 0.36),
+		Color(1.0, 0.58, 0.30), 1.05, 0.43, Color(0.90, 0.64, 0.52),
+		Color(1.02, 0.76, 0.58), Color(0.48, 0.44, 0.66), 0.0, 1.16,
+		Color(0.03, 0.16, 0.35), Color(0.06, 0.43, 0.56), 1.03, 1.06],
+	[0.92, 9.0, Color(0.17, 0.27, 0.58), Color(0.80, 0.52, 0.48),
+		Color(0.98, 0.60, 0.40), 0.92, 0.38, Color(0.64, 0.56, 0.64),
+		Color(0.92, 0.70, 0.64), Color(0.38, 0.40, 0.58), 0.45, 1.10,
+		Color(0.02, 0.12, 0.29), Color(0.06, 0.35, 0.49), 1.02, 1.05],
 ]
+
+static func _ambient_mix(a: Array, b: Array, t: float) -> Color:
+	var top: Color = (a[2] as Color).lerp(b[2], t)
+	var horizon: Color = (a[3] as Color).lerp(b[3], t)
+	var shallow: Color = (a[13] as Color).lerp(b[13], t)
+	var sand := Color(0.98, 0.84, 0.58)
+	return top * 0.36 + horizon * 0.18 + sand * 0.28 + shallow * 0.18
 
 static func day_palette(phase: float) -> Dictionary:
 	var p := fposmod(phase, 1.0)
@@ -188,11 +201,57 @@ static func day_palette(phase: float) -> Dictionary:
 		"water_shallow": (a[13] as Color).lerp(b[13], t),
 		"exposure": lerpf(float(a[14]), float(b[14]), t),
 		"contrast": lerpf(float(a[15]), float(b[15]), t),
-		# Ambient d'origine (0.6, 0.7, 0.9) teinte par le ciel du
-		# moment : propre et previsible, pas de radiance nuageuse.
-		"ambient_color": ((a[2] as Color).lerp(b[2], t)).lerp(
-			Color(0.6, 0.7, 0.9), 0.55),
+		# Ambient hemisphere approximee en une couleur : ciel du
+		# moment + rebond sable chaud + rebond eau turquoise.
+		# Avant, ambient bleu pur (0.6, 0.7, 0.9) : ombres froides
+		# bleu nuit sur rochers et coques, le froid signale par Jules.
+		"ambient_color": _ambient_mix(a, b, t),
+		# Rebond sol pour la fill light de main.gd : sable et eau.
+		"bounce_color": Color(0.98, 0.84, 0.58).lerp(
+			(a[13] as Color).lerp(b[13], t), 0.35),
 	}
+
+# ---------------------------------------------------------------------------
+# Vagues par contexte (retour Jules 2026-12-19 : trop fortes en
+# permanence, meme sur une ile). Avant, 23 boucles spatialisees
+# s'additionnaient partout, sans tenir compte des terres, de la
+# hauteur ni des murs. Fonctions pures, testees et sondees dans
+# tests/lumiere_vagues_tests.gd.
+# ---------------------------------------------------------------------------
+
+# Gain relatif en dB selon le contexte de l'auditeur.
+# shore_dist signe : positif en mer (distance au rivage), negatif
+# dans les terres (profondeur depuis le rivage). height : hauteur
+# au dessus de l'eau. interior : 0 dehors, 1 dans l'enceinte d'un fort.
+static func wave_context_db(shore_dist: float, height: float,
+		interior: float) -> float:
+	var inland := clampf(-shore_dist, 0.0, 60.0)
+	# Les terres et la vegetation absorbent : -5,5 dB a 10 m du
+	# rivage, -11 dB a 20 m, plancher -22 dB au coeur d'une ile.
+	var gain := -minf(inland * 0.55, 22.0)
+	# En hauteur (vigie, donjon, sommet) le ressac s'eloigne.
+	gain -= clampf((height - 4.0) * 0.55, 0.0, 12.0)
+	# Murs de fort : le ressac passe en fond feutre.
+	gain -= 9.0 * clampf(interior, 0.0, 1.0)
+	return gain
+
+# Niveau effectif estime en un point, somme energetique des
+# emetteurs avec l'attenuation inverse de Godot approximee :
+# base a unit_size, -6 dB par doublement de distance, silence
+# au dela de max_distance. emitters : [{pos, db, unit, maxd}].
+static func wave_probe_db(emitters: Array, listener: Vector3) -> float:
+	var power := 0.0
+	for em in emitters:
+		var dist: float = listener.distance_to(em.pos)
+		if dist > float(em.maxd):
+			continue
+		var unit := maxf(float(em.unit), 0.1)
+		var eff := float(em.db) \
+			- 20.0 * log(maxf(dist, unit) / unit) / log(10.0)
+		power += pow(10.0, eff / 10.0)
+	if power <= 0.0:
+		return -80.0
+	return 10.0 * log(power) / log(10.0)
 
 # ---------------------------------------------------------------------------
 # Passe 6 : vent et allures. Convention du jeu : heading 0 = nord (-z),
@@ -430,18 +489,18 @@ static func crew_fire_interval(reaction: float, roll: float) -> float:
 
 const QUALITY_PRESETS := {
 	"basse": {"water_subdiv": 128, "particle_ratio": 0.45,
-		"wake_interval": 0.20, "cloud_coverage": 0.36,
+		"wake_interval": 0.20, "cloud_coverage": 0.30,
 		"shadow_distance": 0.0, "shadow_blur": 1.0,
 		"glow": 0.0, "vignette": 0.18, "fog_end": 720.0,
 		"msaa": 0, "dyn_floor": 0.45, "detail_range": 260.0},
 	"normale": {"water_subdiv": 192, "particle_ratio": 0.75,
-		"wake_interval": 0.11, "cloud_coverage": 0.46,
-		"shadow_distance": 380.0, "shadow_blur": 1.6,
+		"wake_interval": 0.11, "cloud_coverage": 0.38,
+		"shadow_distance": 380.0, "shadow_blur": 2.2,
 		"glow": 0.28, "vignette": 0.32, "fog_end": 980.0,
 		"msaa": 2, "dyn_floor": 0.55, "detail_range": 430.0},
 	"haute": {"water_subdiv": 256, "particle_ratio": 1.0,
-		"wake_interval": 0.07, "cloud_coverage": 0.52,
-		"shadow_distance": 520.0, "shadow_blur": 2.2,
+		"wake_interval": 0.07, "cloud_coverage": 0.44,
+		"shadow_distance": 520.0, "shadow_blur": 3.0,
 		"glow": 0.40, "vignette": 0.38, "fog_end": 1150.0,
 		"msaa": 4, "dyn_floor": 0.70, "detail_range": 0.0},
 }

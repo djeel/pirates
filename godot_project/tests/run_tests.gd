@@ -38,7 +38,7 @@ func _init() -> void:
 	var matin = Logic.day_palette(0.12)
 	assert(matin.sky_top.b > 0.95 and matin.sky_horizon.b > 0.95, "matin bleu franc origine")
 	assert(matin.elevation_deg > 40.0, "depart matin clair, pas crepuscule")
-	assert(matin.sun_color.r > 0.99 and matin.sun_color.g > 0.9, "soleil matin proche origine")
+	assert(matin.sun_color.r > 0.99 and matin.sun_color.g > 0.8 and matin.sun_color.g < 0.93 and matin.sun_color.b < 0.75, "soleil matin dore Caraibes, pas blanc froid")
 	assert(matin.water_shallow.g > 0.45 and matin.water_shallow.b > 0.55, "eau matin turquoise claire")
 	assert(matin.star_strength == 0.0, "pas d'etoiles le matin")
 	var midi = Logic.day_palette(0.30)

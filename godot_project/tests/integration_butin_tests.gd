@@ -80,6 +80,7 @@ func _run() -> void:
 	for ship in scene.ships:
 		ship.erase("butin_cible")
 		ship.erase("butin_coffre")
+		ship.role = "attaquant"
 	for chest in butin.chests:
 		chest.reserve_ship = -1
 	butin.team_cooldown = [0.0, 0.0]

@@ -879,7 +879,9 @@ func _crew_los(from: Vector3, to: Vector3) -> bool:
 
 func _crew_think(c: Dictionary, dt: float) -> void:
 	var pos := crew_world_pos(c)
-	var diff: Dictionary = m.difficulty_params()
+	# Gardes et matelots : la difficulte ne touche que les rouges,
+	# les allies du joueur restent en normal.
+	var diff: Dictionary = m.difficulty_params_for_team(int(c.team))
 	var best_kind := ""
 	var best_crew: Dictionary = {}
 	var best_pos := Vector3.ZERO
@@ -1168,7 +1170,7 @@ func _update_crew(dt: float) -> void:
 		if dist > max_range or not _crew_los(pos + Vector3(0, 1.45, 0),
 				target_pos + Vector3(0, 1.25, 0)):
 			continue
-		var diff: Dictionary = m.difficulty_params()
+		var diff: Dictionary = m.difficulty_params_for_team(int(c.team))
 		c.shoot_t = m.Logic.crew_fire_interval(
 			float(diff.reaction), rng.randf())
 		node.rotation.y = atan2(-(target_pos.x - pos.x),

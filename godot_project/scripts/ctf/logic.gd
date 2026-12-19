@@ -18,7 +18,7 @@ var bases: Array = []
 func _init(base_positions: Array) -> void:
 	bases = base_positions
 	for i in 2:
-		flags.append({"carrier": -1, "pos": bases[i], "dropped": false})
+		flags.append({"carrier": -1, "pos": bases[i], "dropped": false, "dropped_t": 0.0})
 
 # home : equipe proprietaire du drapeau touche. Explicite depuis la
 # passe 8 : sans lui, un defenseur pres de son fort prenait le
@@ -30,10 +30,12 @@ func touch_flag(ship_id: int, team: int, home: int) -> String:
 	if home != team:
 		f.carrier = ship_id
 		f.dropped = false
+		f.dropped_t = 0.0
 		return "pickup"
 	if f.dropped:
 		f.pos = bases[home]
 		f.dropped = false
+		f.dropped_t = 0.0
 		return "return"
 	return ""
 
@@ -43,6 +45,7 @@ func drop_flag(ship_id: int, pos: Vector2) -> bool:
 		if f.carrier == ship_id:
 			f.carrier = -1
 			f.dropped = true
+			f.dropped_t = 0.0
 			f.pos = pos
 			return true
 	return false
@@ -56,11 +59,30 @@ func try_score(ship_id: int, team: int) -> bool:
 		return false
 	enemy.carrier = -1
 	enemy.dropped = false
+	enemy.dropped_t = 0.0
 	enemy.pos = bases[1 - team]
 	score[team] += 1
 	if score[team] >= WIN_SCORE:
 		winner = team
 	return true
+
+# Avance les minuteurs de drapeau tombe. Rend les equipes dont le
+# drapeau vient de rentrer tout seul a la base.
+func tick_flags(dt: float) -> Array:
+	var returned: Array = []
+	for home in 2:
+		var f: Dictionary = flags[home]
+		if bool(f.dropped) and int(f.carrier) == -1:
+			f.dropped_t = float(f.get("dropped_t", 0.0)) + dt
+			if float(f.dropped_t) >= FLAG_RETURN_TIME:
+				f.pos = bases[home]
+				f.dropped = false
+				f.dropped_t = 0.0
+				returned.append(home)
+	return returned
+
+func is_carrier(ship_id: int) -> bool:
+	return int(flags[0].carrier) == ship_id or int(flags[1].carrier) == ship_id
 
 static func angle_diff(a: float, b: float) -> float:
 	var d := fmod(a - b, TAU)
@@ -237,6 +259,13 @@ const DMG_SAIL_HULL := 6.0
 const DMG_SAIL := 22.0
 const RUDDER_TIME := 5.0
 const RESPAWN_TIME := 4.0
+# Respawn bot plus long : a 4 s, un defenseur coule revenait plein
+# avant meme la fin de l'abordage, aucun kill ne creait de fenetre.
+# Le joueur garde 4 s, les bots attendent 8 s.
+const BOT_RESPAWN_TIME := 8.0
+# Drapeau a la mer : retour automatique apres 35 s sans reprise,
+# casse les blocages ou un drapeau tombe est garde indefiniment.
+const FLAG_RETURN_TIME := 35.0
 const REPAIR_RADIUS := 62.0
 const REPAIR_HULL_RATE := 7.0
 const REPAIR_SAIL_RATE := 10.0
@@ -456,25 +485,45 @@ static func dynamic_scale_next(current: float, fps: float,
 # attaquants prennent des couloirs differents (gere dans main.gd).
 # ---------------------------------------------------------------------------
 
+# La difficulte ne s'applique qu'a l'equipe rouge, celle d'en face :
+# avant equilibrage elle ralentissait aussi les allies du joueur,
+# facile ne donnait aucun avantage net. Les allies restent en normal.
 const DIFFICULTIES := {
-	"facile": {"speed": 0.82, "spread": 1.9, "reaction": 0.55,
-		"aggression": 0.7, "decision": 0.9, "flee_hp": 34.0},
+	"facile": {"speed": 0.86, "spread": 1.7, "reaction": 0.6,
+		"aggression": 0.75, "decision": 0.85, "flee_hp": 32.0},
 	"normal": {"speed": 1.0, "spread": 1.0, "reaction": 1.0,
 		"aggression": 1.0, "decision": 0.5, "flee_hp": 24.0},
-	"difficile": {"speed": 1.1, "spread": 0.55, "reaction": 1.6,
-		"aggression": 1.35, "decision": 0.3, "flee_hp": 18.0},
+	"difficile": {"speed": 1.08, "spread": 0.6, "reaction": 1.45,
+		"aggression": 1.3, "decision": 0.32, "flee_hp": 18.0},
 }
 
 static func difficulty_params(name: String) -> Dictionary:
 	return DIFFICULTIES.get(name, DIFFICULTIES["normal"])
 
+# Parametres d'une equipe : les violets (joueur et allies) restent
+# toujours en normal, les rouges portent la difficulte choisie.
+static func difficulty_params_for_team(name: String, team: int) -> Dictionary:
+	if team == 0:
+		return DIFFICULTIES["normal"]
+	return difficulty_params(name)
+
 # ships_info : [{id, team, pos, hp, sail_hp, repairing, sinking}]
 # flags_info : [{carrier, pos, dropped}] indexe par equipe proprietaire
 # bases : [Vector2, Vector2]. flee_hp : seuil de reparation.
+# loot_info (optionnel, hook butin) : [{pos:Vector2, value:float,
+# taken:bool}]. Un butin de valeur >= 50 a moins de 170 m d'un bot
+# libre, drapeaux a la maison et equipe au complet, detourne ce bot
+# en role "butin" : objectif secondaire, jamais au prix du drapeau.
 static func assign_roles(ships_info: Array, flags_info: Array,
-		bases: Array, flee_hp: float, aggression: float = 1.0) -> Dictionary:
+		bases: Array, flee_hp: float, aggression: float = 1.0,
+		flee_by_team: Array = [], aggression_by_team: Array = [],
+		loot_info: Array = []) -> Dictionary:
 	var roles := {}
 	for team in 2:
+		var team_flee: float = float(flee_by_team[team]) \
+			if flee_by_team.size() > team else flee_hp
+		var team_aggression: float = float(aggression_by_team[team]) \
+			if aggression_by_team.size() > team else aggression
 		var mates: Array = []
 		for s in ships_info:
 			if int(s.team) == team and float(s.get("sinking", 0.0)) == 0.0:
@@ -492,7 +541,7 @@ static func assign_roles(ships_info: Array, flags_info: Array,
 				# Le joueur choisit son poste : il ne consomme ni le
 				# role d'escorte, ni celui d'intercepteur ou de retour.
 				roles[id] = "joueur"
-			elif float(s.hp) < flee_hp or (bool(s.get("repairing", false))
+			elif float(s.hp) < team_flee or (bool(s.get("repairing", false))
 					and (float(s.hp) < 72.0 or float(s.sail_hp) < 68.0)):
 				# Fuite et reparation, sauf porteur qui rentre deja.
 				roles[id] = "reparation"
@@ -527,8 +576,24 @@ static func assign_roles(ships_info: Array, flags_info: Array,
 				if not taken.has(int(s.id)):
 					claim.call(s, "retour")
 					break
+		# Double prise : les deux drapeaux sont portes, personne ne
+		# peut marquer. L'escorte devient second intercepteur, sinon
+		# les deux porteurs attendent a leur base indefiniment
+		# (mesure sim : 5167 s d'attente de porteur sur 6 manches).
+		var standoff: bool = int(own_flag.carrier) != -1 \
+			and int(enemy_flag.carrier) != -1
+		if standoff:
+			var thief_pos2: Vector2 = own_flag.pos
+			for s in ships_info:
+				if int(s.id) == int(own_flag.carrier):
+					thief_pos2 = s.pos
+			var sorted2: Array = by_dist.call(thief_pos2)
+			for s in sorted2:
+				if not taken.has(int(s.id)):
+					claim.call(s, "intercepteur")
+					break
 		# Porteur allie : le plus proche libre escorte.
-		if int(enemy_flag.carrier) != -1:
+		elif int(enemy_flag.carrier) != -1:
 			var carrier_pos: Vector2 = enemy_flag.pos
 			for s in ships_info:
 				if int(s.id) == int(enemy_flag.carrier):
@@ -544,6 +609,71 @@ static func assign_roles(ships_info: Array, flags_info: Array,
 		for s in free:
 			if not taken.has(int(s.id)):
 				rest.append(s)
+		# Voleur en approche finale et aucun porteur allie a escorter :
+		# le dernier libre renforce l'interception au lieu d'attaquer.
+		if int(own_flag.carrier) != -1 and int(enemy_flag.carrier) == -1 \
+				and rest.size() >= 2:
+			var thief_home_dist := 1.0e9
+			for s in ships_info:
+				if int(s.id) == int(own_flag.carrier):
+					thief_home_dist = (s.pos as Vector2).distance_to(bases[1 - team])
+			if thief_home_dist < 155.0:
+				var nearest_rest: Dictionary = rest[0]
+				var nearest_d := 1.0e9
+				for s in rest:
+					var dd: float = (s.pos as Vector2).distance_to(bases[team])
+					if dd < nearest_d:
+						nearest_d = dd
+						nearest_rest = s
+				roles[int(nearest_rest.id)] = "intercepteur"
+				rest.erase(nearest_rest)
+		# Raid coordonne, equipe au complet et drapeaux a la maison :
+		# un bot en abordage epingle le defenseur ennemi pres de son
+		# fort pendant que l'attaquant court le drapeau. Un butin
+		# proche et valable passe avant l'abordage, mais seulement
+		# dans les memes conditions calmes.
+		var flags_home: bool = int(own_flag.carrier) == -1 \
+			and not bool(own_flag.dropped) \
+			and int(enemy_flag.carrier) == -1 \
+			and not bool(enemy_flag.dropped)
+		if flags_home and rest.size() >= 3:
+			var loot_claimed := false
+			for loot in loot_info:
+				if loot_claimed or bool(loot.get("taken", false)) \
+						or float(loot.get("value", 0.0)) < 50.0:
+					continue
+				var loot_pos: Vector2 = loot.pos
+				var best_loot_ship: Dictionary = {}
+				var best_loot_d := 170.0
+				for s in rest:
+					var dd: float = (s.pos as Vector2).distance_to(loot_pos)
+					if dd < best_loot_d:
+						best_loot_d = dd
+						best_loot_ship = s
+				if not best_loot_ship.is_empty():
+					roles[int(best_loot_ship.id)] = "butin"
+					rest.erase(best_loot_ship)
+					loot_claimed = true
+			if not loot_claimed:
+				var defender: Dictionary = {}
+				var defender_d := 125.0
+				for s in ships_info:
+					if int(s.team) == team or float(s.get("sinking", 0.0)) > 0.0:
+						continue
+					var dd2: float = (s.pos as Vector2).distance_to(bases[1 - team])
+					if dd2 < defender_d:
+						defender_d = dd2
+						defender = s
+				if not defender.is_empty():
+					var best_raid: Dictionary = rest[0]
+					var best_raid_d := 1.0e9
+					for s in rest:
+						var dd3: float = (s.pos as Vector2).distance_to(defender.pos)
+						if dd3 < best_raid_d:
+							best_raid_d = dd3
+							best_raid = s
+					roles[int(best_raid.id)] = "abordage"
+					rest.erase(best_raid)
 		if not rest.is_empty():
 			var has_defender := false
 			for s in free:
@@ -558,9 +688,9 @@ static func assign_roles(ships_info: Array, flags_info: Array,
 			# Agressivite : difficile ne laisse personne en defense,
 			# facile en laisse deux si l'equipe est au complet.
 			var defenders_wanted := 1
-			if aggression >= 1.3:
+			if team_aggression >= 1.3:
 				defenders_wanted = 0
-			elif aggression < 0.85 and rest.size() >= 3:
+			elif team_aggression < 0.85 and rest.size() >= 3:
 				defenders_wanted = 2
 			var defenders := 0
 			for i in sorted.size():

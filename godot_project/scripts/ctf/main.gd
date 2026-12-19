@@ -211,6 +211,19 @@ func set_difficulty(name: String) -> void:
 func difficulty_params() -> Dictionary:
 	return Logic.difficulty_params(difficulty)
 
+# Difficulte par equipe : allies du joueur toujours en normal.
+func difficulty_params_for_team(team: int) -> Dictionary:
+	return Logic.difficulty_params_for_team(difficulty, team)
+
+func ship_params(ship: Dictionary) -> Dictionary:
+	return difficulty_params_for_team(int(ship.team))
+
+# Hook butin : le systeme de butin remplit ce tableau avec des
+# entrees {pos:Vector2, value:float, taken:bool}. Les bots le
+# prennent en objectif secondaire via Logic.assign_roles, role
+# "butin", seulement drapeaux a la maison et equipe au complet.
+var loot_points: Array = []
+
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -2197,6 +2210,7 @@ func _spawn_ship(team: int, is_player: bool) -> void:
 		"wander": rng.randf() * TAU,
 		"turn_rate": 0.0, "heel": 0.0, "vel": Vector2.ZERO,
 		"tack_side": 1.0 if idx % 2 == 0 else -1.0, "tack_timer": 0.0,
+		"patrol_side": 1.0 if idx % 2 == 0 else -1.0,
 		"sail_mat": node.get_meta("sail_mat"),
 		"bow_spray": node.get_meta("bow_spray"),
 		"stern_spray": node.get_meta("stern_spray"),
@@ -2231,6 +2245,7 @@ func _reset_ship(ship: Dictionary) -> void:
 	ship.role = "attaquant"
 	ship.role_timer = float(ship.id % 3) * 0.17
 	ship.tack_timer = 0.0
+	ship.patrol_side = 1.0 if ship.id % 2 == 0 else -1.0
 	ship.tack_side = 1.0 if ship.id % 2 == 0 else -1.0
 	ship.wake_points.clear()
 	ship.cannons_rest = true
@@ -4081,7 +4096,7 @@ func _fire(ship: Dictionary, side: float, aim_angle := 0.0) -> void:
 	var fwd := Vector2(sin(ship.heading), -cos(ship.heading))
 	var right := Vector2(-fwd.y, fwd.x)
 	var beam: Vector2 = right * side
-	var diff_spread: float = 1.0 if ship.player else float(difficulty_params().spread)
+	var diff_spread: float = 1.0 if ship.player else float(ship_params(ship).spread)
 	var spread: float = (0.010 if ship.player else Logic.aim_spread_rad(ship.skill)) * diff_spread
 	var vy_spread: float = (0.8 if ship.player else 1.1) * diff_spread
 	for i in 3:
@@ -4186,7 +4201,8 @@ func _damage(ship: Dictionary, zone: String, at: Vector3, owner_id: int) -> void
 		if owner_id == 0 and not ship.player:
 			stat_sunk += 1
 		ship.sinking = 0.001
-		ship.respawn = Logic.RESPAWN_TIME
+		ship.respawn = Logic.RESPAWN_TIME if ship.player and not player_is_bot \
+			else Logic.BOT_RESPAWN_TIME
 		if logic.drop_flag(ship.id, ship.pos):
 			_show_msg("Le drapeau %s est à la mer !" % TEAM_NAMES[1 - ship.team].to_lower())
 		_show_msg("Tu coules un navire !" if ship.team == 1 else "L'ennemi coule un navire !")
@@ -4200,8 +4216,13 @@ func _refresh_roles() -> void:
 			"sail_hp": s.sail_hp, "repairing": s.repairing,
 			"sinking": s.sinking,
 			"human": bool(s.player) and not player_is_bot})
+	var ally: Dictionary = difficulty_params_for_team(0)
+	var enemy: Dictionary = difficulty_params_for_team(1)
 	var roles: Dictionary = Logic.assign_roles(info, logic.flags, bases,
-		float(difficulty_params().flee_hp), float(difficulty_params().aggression))
+		float(ally.flee_hp), float(ally.aggression),
+		[float(ally.flee_hp), float(enemy.flee_hp)],
+		[float(ally.aggression), float(enemy.aggression)],
+		loot_points)
 	for s in ships:
 		if roles.has(s.id):
 			s.role = roles[s.id]
@@ -4218,6 +4239,22 @@ func _nearest_enemy(ship: Dictionary, max_dist: float) -> Dictionary:
 			best = other
 	return best
 
+# Station de bordée : les canons tirent par le travers, donc un bot
+# qui vise la position de sa cible la poursuit par la poupe ou la
+# charge de face, sans jamais presenter son bord. A portee, on vise
+# un poste parallele a la cible, decale sur le bord ou l'on se trouve
+# deja (ou selon le slot pour repartir les deux intercepteurs).
+func _broadside_target(ship: Dictionary, enemy: Dictionary) -> Vector2:
+	var dist: float = ship.pos.distance_to(enemy.pos)
+	if dist > 105.0:
+		return enemy.pos + enemy.vel * 1.2
+	var efwd := Vector2(sin(enemy.heading), -cos(enemy.heading))
+	var eright := Vector2(-efwd.y, efwd.x)
+	var side := signf((ship.pos - enemy.pos).dot(eright))
+	if side == 0.0:
+		side = 1.0 if int(ship.id) % 2 == 0 else -1.0
+	return enemy.pos + eright * side * 36.0 + efwd * 16.0 + enemy.vel * 0.7
+
 func _bot_target(ship: Dictionary) -> Vector2:
 	if butin:
 		var override: Dictionary = butin.bot_target_override(ship)
@@ -4230,16 +4267,28 @@ func _bot_target(ship: Dictionary) -> Vector2:
 	var slot := float(ship.id % 3) - 1.0
 	match String(ship.role):
 		"porteur":
-			# Viser le centre du fort : le score se declenche a 46,
+			if int(own_flag.carrier) != -1 or bool(own_flag.dropped):
+				# Double prise : on tient une patrouille avancee
+				# devant le fort, cible mobile et atteignable, au
+				# lieu de camper a la base en reparation.
+				var hold: Vector2 = bases[team] + Vector2(dir_home * 80.0,
+					float(ship.get("patrol_side", 1.0)) * 46.0)
+				if ship.pos.distance_to(hold) < 18.0:
+					ship.patrol_side = -float(ship.get("patrol_side", 1.0))
+					hold.y = bases[team].y + float(ship.patrol_side) * 46.0
+				return hold
+			# Viser le centre du fort : le score se declenche a 52,
 			# un point d'arrivee decale faisait orbiter le porteur.
 			return bases[team]
 		"reparation":
-			# Point d'anneau de reparation devant le fort, a l'abri.
+			# Dans l'anneau de reparation : stop, on repare.
+			if ship.pos.distance_to(bases[team]) < 56.0:
+				return ship.pos
 			return bases[team] + Vector2(dir_home * 44.0, slot * 18.0)
 		"intercepteur":
 			if own_flag.carrier != -1:
 				var thief: Dictionary = ships[own_flag.carrier]
-				return thief.pos + thief.vel * 1.2
+				return _broadside_target(ship, thief)
 			return own_flag.pos
 		"retour":
 			return own_flag.pos
@@ -4249,25 +4298,62 @@ func _bot_target(ship: Dictionary) -> Vector2:
 				# Menace proche du porteur : s'interposer.
 				var threat := _nearest_enemy(carrier, 66.0)
 				if not threat.is_empty():
-					return threat.pos
+					return _broadside_target(ship, threat)
 				# Sinon station derriere-laterale du porteur.
 				return carrier.pos + Vector2(-dir_home * 26.0, slot * 22.0)
 			return bases[team] + Vector2(dir_home * 55.0, slot * 30.0)
+		"abordage":
+			# Epingler le defenseur ennemi le plus proche de son fort
+			# en station de bordée, l'attaquant court le drapeau.
+			var pinned: Dictionary = {}
+			var pinned_d := 150.0
+			for other in ships:
+				if other.team == team or other.sinking > 0.0:
+					continue
+				var dd: float = other.pos.distance_to(bases[1 - team])
+				if dd < pinned_d:
+					pinned_d = dd
+					pinned = other
+			if not pinned.is_empty():
+				return _broadside_target(ship, pinned)
+			return bases[1 - team] + Vector2(-dir_home * 62.0, slot * 34.0)
+		"butin":
+			var best_loot: Dictionary = {}
+			var best_loot_d := 1.0e9
+			for loot in loot_points:
+				if bool(loot.get("taken", false)):
+					continue
+				var dd2: float = ship.pos.distance_to(loot.pos)
+				if dd2 < best_loot_d:
+					best_loot_d = dd2
+					best_loot = loot
+			if not best_loot.is_empty():
+				return best_loot.pos
+			return enemy_flag.pos
 		"defenseur":
 			# Ennemi proche du fort ou du drapeau : le charger.
 			var threat := _nearest_enemy(ship, 104.0)
 			if not threat.is_empty() \
 					and threat.pos.distance_to(bases[team]) < 102.0:
-				return threat.pos
-			return bases[team] + Vector2(dir_home * 58.0,
-				sin(time * 0.22 + float(ship.id) * 2.1) * 52.0)
+				return _broadside_target(ship, threat)
+			var patrol: Vector2 = bases[team] + Vector2(dir_home * 58.0,
+				float(ship.get("patrol_side", 1.0)) * 52.0)
+			if ship.pos.distance_to(patrol) < 17.0:
+				ship.patrol_side = -float(ship.get("patrol_side", 1.0))
+				patrol.y = bases[team].y + float(ship.patrol_side) * 52.0
+			return patrol
 		_:  # attaquant
 			if enemy_flag.dropped:
 				return enemy_flag.pos
 			if enemy_flag.carrier != -1:
 				# Le porteur allie rentre, l'attaquant couvre le retour
-				# par le couloir oppose a l'escorte.
+				# par le couloir oppose a l'escorte, et engage en
+				# bordée toute menace proche du porteur.
 				var carrier: Dictionary = ships[enemy_flag.carrier]
+				var cover_threat := _nearest_enemy(carrier, 78.0)
+				if not cover_threat.is_empty() \
+						and ship.pos.distance_to(cover_threat.pos) < 105.0:
+					return _broadside_target(ship, cover_threat)
 				return carrier.pos + Vector2(-dir_home * 10.0, -slot * 34.0)
 			# Couloirs d'approche differents selon le slot : nord,
 			# centre, sud. Pas tous sur le meme point.
@@ -4281,17 +4367,37 @@ func _bot_target(ship: Dictionary) -> Vector2:
 
 func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> void:
 	var to: Vector2 = target - ship.pos
-	# Evitement des iles : repulsion plus composante tangentielle du
-	# cote de la cible, pour contourner au lieu de buter face au vent.
+	# Arrivee : on coupe l'erre au lieu d'orbiter le point cible en
+	# demi-tours lents (reparation, attente du porteur a la base).
+	if to.length() < 7.0:
+		ship.speed = move_toward(ship.speed, 0.0, 2.4 * dt)
+		ship.turn_rate = move_toward(ship.turn_rate, 0.0, 1.5 * dt)
+		return
+	# Evitement des iles, borne et directionnel. Avant equilibrage :
+	# repulsion de (r + 30 - dist) * 3.4 dans toutes les directions,
+	# soit jusqu'a 102 m de vecteur parasite, plus que le vecteur
+	# cible pres d'un fort : les bots orbitaient les iles a moins de
+	# 2 m/s la moitie du temps en simulation. Ici : seulement les
+	# iles devant ou tres proches, poussee plafonnee, et aucune
+	# repulsion de l'ile qui contient la cible (drapeau, base),
+	# la collision de coque garde le dernier mot a r + 5.
+	var to_dir := to.normalized()
 	for isl in islands:
+		if target.distance_to(isl.pos) < float(isl.r) + 16.0:
+			continue
 		var d: Vector2 = ship.pos - isl.pos
 		var dist := d.length()
-		if dist < isl.r + 30.0 and dist > 0.1:
-			var push: float = (isl.r + 30.0 - dist) * 3.4
-			var tangent := Vector2(-d.y, d.x).normalized()
-			if tangent.dot(to) < 0.0:
-				tangent = -tangent
-			to += d.normalized() * push + tangent * push * 0.85
+		var clear := dist - (float(isl.r) + 6.0)
+		if clear >= 20.0 or dist <= 0.1:
+			continue
+		var ahead: float = (-d / dist).dot(to_dir)
+		if ahead < 0.15 and clear > 4.0:
+			continue
+		var push: float = minf((20.0 - clear) * 2.1, 42.0)
+		var tangent := Vector2(-d.y, d.x).normalized()
+		if tangent.dot(to) < 0.0:
+			tangent = -tangent
+		to += d.normalized() * push + tangent * push * 0.9
 	# Bordures du monde : repulsion douce vers l'interieur.
 	var margin := WORLD - 75.0
 	if absf(ship.pos.x) > margin:
@@ -4308,13 +4414,14 @@ func _steer(ship: Dictionary, target: Vector2, dt: float, max_speed: float) -> v
 			ship.tack_timer = randf_range(9.0, 15.0)
 		desired += ship.tack_side * 0.82
 	var diff := Logic.angle_diff(desired, ship.heading)
-	# Inertie de barre, comme le joueur.
-	var want_turn := clampf(diff * 1.6, -0.62, 0.62) * Logic.rudder_turn_factor(ship.rudder_timer)
-	ship.turn_rate = move_toward(ship.turn_rate, want_turn, 1.5 * dt)
-	ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 10.0 + 0.45, 0.45, 1.0)
-	var throttle := clampf(1.0 - absf(diff) * 0.45, 0.30, 1.0)
+	# Inertie de barre, comme le joueur, mais franche : un bot qui
+	# vire ne doit pas ramper pendant tout le demi-tour.
+	var want_turn := clampf(diff * 1.7, -0.85, 0.85) * Logic.rudder_turn_factor(ship.rudder_timer)
+	ship.turn_rate = move_toward(ship.turn_rate, want_turn, 2.2 * dt)
+	ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 8.0 + 0.55, 0.55, 1.15)
+	var throttle := clampf(1.0 - absf(diff) * 0.30, 0.50, 1.0)
 	var target_speed := max_speed * throttle * Logic.wind_factor(ship.heading, wind_to) * wind_strength
-	var rate := 3.6 if target_speed > ship.speed else 2.6
+	var rate := 5.0 if target_speed > ship.speed else 3.2
 	ship.speed = move_toward(ship.speed, target_speed, rate * dt)
 
 func _update_wind() -> void:
@@ -4407,6 +4514,9 @@ func _process(dt: float) -> void:
 	_update_ambience(dt)
 	match_time += dt
 	time += dt
+	for home in logic.tick_flags(dt):
+		_show_msg("Drapeau %s rentré à son fort." % TEAM_NAMES[home].to_lower())
+		_play("bell", Vector3(bases[home].x, 8, bases[home].y), -6.0)
 	if not player_is_bot:
 		match renommee.check_clock(match_time):
 			"derniere_minute":
@@ -4457,13 +4567,13 @@ func _process(dt: float) -> void:
 		else:
 			ship.role_timer -= dt
 			if ship.role_timer <= 0.0:
-				ship.role_timer = float(difficulty_params().decision)
+				ship.role_timer = float(ship_params(ship).decision)
 				_refresh_roles()
-			var bot_speed: float = 22.0 * ship.skill * float(difficulty_params().speed) \
+			var bot_speed: float = 23.5 * ship.skill * float(ship_params(ship).speed) \
 				* Logic.sail_speed_factor(ship.sail_hp) \
 				* clampf(1.0 - float(ship.get("water", 0.0)) / 260.0, 0.55, 1.0)
 			if String(ship.role) == "porteur":
-				bot_speed *= 1.10
+				bot_speed *= 1.12
 			if butin:
 				bot_speed *= butin.ship_speed_factor(ship)
 			_steer(ship, _bot_target(ship), dt, bot_speed)
@@ -4515,7 +4625,7 @@ func _process(dt: float) -> void:
 			var min_d: float = isl.r + 5.0
 			if d.length() < min_d and d.length() > 0.01:
 				ship.pos = isl.pos + d.normalized() * min_d
-				ship.speed *= 0.55
+				ship.speed *= pow(0.40, dt)
 		# Quais et bouees : les coques ne les traversent plus.
 		for ob in ship_obstacles:
 			var oc := _collider_center(ob, ship.pos)
@@ -4523,7 +4633,7 @@ func _process(dt: float) -> void:
 			var omin: float = float(ob.r) + 4.5
 			if od.length() < omin and od.length() > 0.01:
 				ship.pos = oc + od.normalized() * omin
-				ship.speed *= 0.6
+				ship.speed *= pow(0.45, dt)
 		# Separation douce entre coques : pas de fusion de navires.
 		for other in ships:
 			if other.id <= ship.id or other.sinking > 0.0:
@@ -4534,8 +4644,8 @@ func _process(dt: float) -> void:
 				var push := sd / sdist * (12.0 - sdist) * 0.5
 				ship.pos -= push
 				other.pos += push
-				ship.speed *= 0.99
-				other.speed *= 0.99
+				ship.speed *= pow(0.80, dt)
+				other.speed *= pow(0.80, dt)
 		# CTF interactions
 		for home in 2:
 			var f: Dictionary = logic.flags[home]
@@ -4557,8 +4667,12 @@ func _process(dt: float) -> void:
 			renommee_on_capture(ship.team)
 		# Reparation a la base d'origine : coque et voiles remontent,
 		# barre reparee plus vite. Pas de touche dediee, pas d'abordage.
+		# Pas de reparation a la base pour le porteur : sinon un
+		# porteur bloque par la double prise se regenere plus vite
+		# qu'un intercepteur seul ne peut le couler.
 		ship.repairing = ship.pos.distance_to(bases[ship.team]) < Logic.REPAIR_RADIUS \
-			and (ship.hp < 100.0 or ship.sail_hp < 100.0)
+			and (ship.hp < 100.0 or ship.sail_hp < 100.0) \
+			and not logic.is_carrier(ship.id)
 		if ship.repairing:
 			ship.hp = minf(100.0, ship.hp + Logic.REPAIR_HULL_RATE * dt)
 			ship.sail_hp = minf(100.0, ship.sail_hp + Logic.REPAIR_SAIL_RATE * dt)

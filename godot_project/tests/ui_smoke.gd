@@ -215,8 +215,14 @@ func _run() -> void:
 		"contraste HUD creme sur pastille encre, ciel clair")
 	check(DS.contrast(DS.MUTED, DS.INK) > 4.5,
 		"contraste texte secondaire sur encre")
-	check(DS.contrast(DS.CYAN, DS.INK) > 4.5,
-		"contraste accent cyan sur encre")
+	check(DS.contrast(DS.LAGOON, DS.INK) > 4.5,
+		"contraste accent lagon sur teck")
+	check(DS.contrast(DS.INK, DS.CORAL) > 4.5,
+		"contraste texte teck sur corail primaire")
+	check(DS.contrast(DS.FAINT, DS.PANEL) > 3.0,
+		"contraste texte disabled sur panneau, 3 pour 1 mini")
+	check(DS.CORAL.r > DS.CORAL.b and DS.INK.r > DS.INK.b,
+		"palette chaude teck et corail, pas froide")
 	var opt_btn: Button = scene.difficulty_buttons[scene.difficulty]
 	check(opt_btn.button_pressed and opt_btn.text.begins_with("✓"),
 		"option selectionnee cochee")
@@ -225,10 +231,17 @@ func _run() -> void:
 	var nav_btn: Button = scene.nav_groups["menu"]["jouer"]
 	var nav_normal: StyleBoxFlat = nav_btn.get_theme_stylebox("normal")
 	var nav_pressed: StyleBoxFlat = nav_btn.get_theme_stylebox("pressed")
-	check(nav_btn.button_pressed and nav_pressed.border_width_left == 4
-		and nav_pressed.border_color == DS.CYAN
+	check(nav_btn.button_pressed and nav_pressed.border_width_bottom == 4
+		and nav_pressed.border_color == DS.CORAL
 		and nav_normal.border_color.a == 0.0,
-		"sidebar barre accent gauche, etat actif cyan")
+		"onglet soulignement corail, etat actif explicite")
+	var nav_hover: StyleBoxFlat = nav_btn.get_theme_stylebox("hover")
+	var nav_focus: StyleBoxFlat = nav_btn.get_theme_stylebox("focus")
+	var nav_disabled: StyleBoxFlat = nav_btn.get_theme_stylebox("disabled")
+	check(nav_hover.bg_color != nav_normal.bg_color
+		and nav_focus.border_width_left == 3
+		and nav_disabled.bg_color != nav_normal.bg_color,
+		"onglet hover focus disabled distincts du normal")
 	check(nav_btn.has_theme_stylebox_override("focus")
 		and nav_btn.has_theme_stylebox_override("hover")
 		and nav_btn.has_theme_stylebox_override("disabled"),
@@ -237,7 +250,7 @@ func _run() -> void:
 	check(scene.settings_panels["audio"].visible
 		and scene.nav_groups["options"]["audio"].button_pressed
 		and not scene.nav_groups["options"]["jeu"].button_pressed,
-		"categorie options active dans la sidebar")
+		"categorie options active dans les onglets")
 	check(scene.slider_values["musique"].text.ends_with("%")
 		and scene.slider_values["fov"].text.ends_with("°"),
 		"valeurs sliders affichees")
@@ -298,13 +311,14 @@ func _run() -> void:
 		"boutons tactiles objets saut arme")
 	var touch_style: StyleBoxFlat = scene.touch_buttons["TIRER"] \
 		.get_theme_stylebox("normal")
-	check(touch_style.bg_color.b < 0.2 and touch_style.bg_color.r < 0.1,
-		"tactile sans violet")
+	check(touch_style.bg_color.r > touch_style.bg_color.b
+		and touch_style.bg_color.a < 0.85,
+		"tactile chaud translucide, sans violet")
 	scene.touch_mode = true
 	scene.fps._update_hud()
-	check(scene.fps.weapon_label.offset_top <= -300.0
-		and scene.fps.ship_label.offset_top <= -260.0
-		and scene.fps.prompt_label.offset_top <= -260.0,
+	check(scene.fps.weapon_label.offset_top <= -290.0
+		and scene.fps.ship_label.offset_top <= -270.0
+		and scene.fps.prompt_label.offset_top <= -240.0,
 		"HUD tactile au-dessus des boutons et du joystick")
 	# HUD epure : rien de permanent, tout en fondu contextuel.
 	scene._on_minimap_chosen("non")
@@ -406,6 +420,33 @@ func _run() -> void:
 		"tutoriel dernier bouton commencer")
 	scene._tutorial_done()
 	scene._go_menu()
+	# Responsive : etroit empile les cartes, large les remet cote a cote.
+	var win := scene.get_window()
+	win.size = Vector2i(760, 1000)
+	await create_timer(0.2).timeout
+	scene._apply_responsive_ui()
+	check(scene.menu_cards_box.vertical,
+		"cartes empilees en portrait etroit")
+	check(scene.ui_controls_grids[0].columns == 1,
+		"controles en une colonne en portrait etroit")
+	win.size = Vector2i(1280, 720)
+	await create_timer(0.2).timeout
+	scene._apply_responsive_ui()
+	check(not scene.menu_cards_box.vertical,
+		"cartes cote a cote en desktop")
+	# Aucun bouton coupe : largeur mini sous la largeur allouee.
+	var clipped := 0
+	var stack2: Array = [scene.menu_root, scene.pause_root,
+		scene.settings_root]
+	while not stack2.is_empty():
+		var n2: Node = stack2.pop_back()
+		if n2 is Button and (n2 as Button).visible:
+			var b := n2 as Button
+			if b.get_minimum_size().x > b.size.x + 2.0 and b.size.x > 0.0:
+				clipped += 1
+		for c2 in n2.get_children():
+			stack2.append(c2)
+	check(clipped == 0, "aucun bouton au texte coupe, desktop")
 	if failures == 0:
 		print("UI SMOKE OK")
 		quit(0)

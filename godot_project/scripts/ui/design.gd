@@ -1,59 +1,87 @@
 extends RefCounted
-## Design system Pirates : source unique des tokens et des etats UI.
-## Identite d'origine conservee : sidebar sombre, accent cyan, barre
-## d'accent a gauche, HUD sante et munitions. Rendu sobre et epure :
-## encre marine, filets fins, aucun violet dans le chrome, aucun
-## etat exprime par modulate. Tout passe par ces tokens.
+## Design system Pirates, refonte du 19 decembre 2026.
+## References : docs/UI-REFERENCES.md (Sea of Thieves, HUD minimum
+## viable, Xbox Accessibility Guidelines 101 et 102).
+## Direction : chaud caraibes sobre. Teck sombre, sable, corail en
+## action principale, lagon en accent secondaire rare. Aucun etat
+## exprime par modulate, contrastes verifies par ui_smoke.
 
-# --- Tokens couleur ---
-const INK := Color(0.028, 0.055, 0.085, 0.94)        # panneaux, sidebar
-const PANEL := Color(0.045, 0.085, 0.13, 0.90)
-const CARD := Color(0.065, 0.115, 0.17, 0.86)
-const CARD_HOVER := Color(0.09, 0.155, 0.22, 0.92)
-const HUD_PILL := Color(0.028, 0.055, 0.085, 0.78)   # lisible sur ciel clair
-const HUD_PILL_SOFT := Color(0.028, 0.055, 0.085, 0.62)
-const DIM := Color(0.008, 0.02, 0.04, 0.48)
-const LINE := Color(0.62, 0.78, 0.86, 0.28)
-const LINE_STRONG := Color(0.62, 0.78, 0.86, 0.5)
-const CYAN := Color(0.32, 0.86, 0.88)                 # accent d'origine adouci
-const CYAN_SOFT := Color(0.32, 0.86, 0.88, 0.16)
-const CYAN_MID := Color(0.32, 0.86, 0.88, 0.32)
-const PRIMARY := Color(0.055, 0.30, 0.37, 0.97)
-const PRIMARY_HOVER := Color(0.075, 0.39, 0.47, 0.98)
-const PRIMARY_PRESSED := Color(0.04, 0.22, 0.28, 0.98)
-const CREAM := Color(0.965, 0.945, 0.885)
-const MUTED := Color(0.76, 0.83, 0.88)
-const FAINT := Color(0.62, 0.70, 0.76)
-const GOLD := Color(0.84, 0.69, 0.42)                 # filet discret, jamais fond
-const GOLD_SOFT := Color(0.84, 0.69, 0.42, 0.45)
-const SAND := Color(0.97, 0.90, 0.74)                  # objectif, sable
-const GREEN := Color(0.38, 0.85, 0.60)
-const AMBER := Color(0.95, 0.72, 0.32)
-const RED := Color(0.92, 0.38, 0.32)
+# --- Tokens couleur : teck, sable, corail, lagon ---
+const INK := Color(0.086, 0.055, 0.035, 0.96)        # teck tres sombre
+const PANEL := Color(0.125, 0.082, 0.051, 0.94)
+const CARD := Color(0.165, 0.110, 0.067, 0.92)
+const CARD_HOVER := Color(0.216, 0.149, 0.090, 0.96)
+const HUD_PILL := Color(0.086, 0.055, 0.035, 0.72)   # lisible sur ciel clair
+const HUD_PILL_SOFT := Color(0.086, 0.055, 0.035, 0.52)
+const DIM := Color(0.043, 0.027, 0.016, 0.52)
+const LINE := Color(0.93, 0.80, 0.60, 0.30)
+const LINE_STRONG := Color(0.93, 0.80, 0.60, 0.55)
+const CORAL := Color(0.96, 0.55, 0.32)                # action principale
+const CORAL_HOVER := Color(1.0, 0.64, 0.40)
+const CORAL_PRESSED := Color(0.85, 0.44, 0.24)
+const CORAL_SOFT := Color(0.96, 0.55, 0.32, 0.18)
+const CORAL_MID := Color(0.96, 0.55, 0.32, 0.34)
+const LAGOON := Color(0.42, 0.82, 0.76)               # accent secondaire rare
+const CYAN := LAGOON                                  # alias historique HUD et roue
+const CYAN_SOFT := Color(0.42, 0.82, 0.76, 0.16)
+const CYAN_MID := Color(0.42, 0.82, 0.76, 0.32)
+const PRIMARY := CORAL
+const PRIMARY_HOVER := CORAL_HOVER
+const PRIMARY_PRESSED := CORAL_PRESSED
+const CREAM := Color(0.984, 0.933, 0.827)             # sable clair
+const MUTED := Color(0.878, 0.788, 0.659)
+const FAINT := Color(0.761, 0.659, 0.518)
+const GOLD := Color(0.918, 0.737, 0.427)              # filet discret, jamais fond
+const GOLD_SOFT := Color(0.918, 0.737, 0.427, 0.45)
+const SAND := Color(0.984, 0.886, 0.655)              # objectif, sable
+const GREEN := Color(0.47, 0.85, 0.55)
+const AMBER := Color(0.97, 0.72, 0.32)
+const RED := Color(0.95, 0.42, 0.34)
 const SHADOW := Color(0.0, 0.0, 0.0, 0.85)
 const TRANSPARENT := Color(0, 0, 0, 0)
 
 # --- Tokens forme et rythme (grille 4 px) ---
-const RADIUS := 8
-const RADIUS_SM := 6
+const RADIUS := 14
+const RADIUS_SM := 10
 const RADIUS_PILL := 999
 const SPACE_XS := 4
 const SPACE_SM := 8
 const SPACE_MD := 16
 const SPACE_LG := 24
 const SPACE_XL := 40
-const SIDEBAR_W := 340
+const CONTENT_MAX_W := 1180
 const TOUCH_MIN := 56
 
 # --- Tokens texte ---
-const TEXT_TITLE := 38
+const TEXT_TITLE := 40
 const TEXT_H1 := 28
 const TEXT_H2 := 22
 const TEXT_BODY := 18
-const TEXT_SMALL := 15
-const TEXT_CAPTION := 13
+const TEXT_SMALL := 16
+const TEXT_CAPTION := 14
 
 static var _grabber_cache := {}
+static var _font_cache := {}
+
+static func font(weight := 400) -> Font:
+	# Sans systeme, graisse reelle si dispo, sinon embolden leger.
+	# Aucune police embarquee : le web garde ses fontes locales.
+	if _font_cache.has(weight):
+		return _font_cache[weight]
+	var sys := SystemFont.new()
+	sys.font_names = PackedStringArray(["Inter", "Roboto", "Segoe UI",
+		"Helvetica Neue", "Arial", "Sans-Serif"])
+	sys.font_weight = weight
+	sys.generate_mipmaps = true
+	_font_cache[weight] = sys
+	return sys
+
+static func weight_for(size: int) -> int:
+	if size >= 28:
+		return 700
+	if size >= 20:
+		return 600
+	return 400
 
 static func style(bg: Color, radius := RADIUS, border := LINE,
 		border_w := 1, pad_x := 20, pad_y := 14) -> StyleBoxFlat:
@@ -68,32 +96,30 @@ static func style(bg: Color, radius := RADIUS, border := LINE,
 	st.content_margin_bottom = pad_y
 	return st
 
-static func panel_style(bg := INK, radius := 10) -> StyleBoxFlat:
+static func panel_style(bg := INK, radius := 18) -> StyleBoxFlat:
 	var st := style(bg, radius, LINE, 1, SPACE_LG, SPACE_LG)
-	st.shadow_color = Color(0, 0, 0, 0.4)
-	st.shadow_size = 10
+	st.shadow_color = Color(0, 0, 0, 0.45)
+	st.shadow_size = 14
 	st.shadow_offset = Vector2(0, 3)
 	return st
 
 static func card_style() -> StyleBoxFlat:
-	return style(CARD, RADIUS, LINE, 1, SPACE_LG, SPACE_MD)
+	return style(CARD, RADIUS, LINE, 1, SPACE_LG, 20)
 
 static func pill_style(bg := HUD_PILL, border := LINE) -> StyleBoxFlat:
 	return style(bg, RADIUS_PILL, border, 1, 16, 7)
 
-static func sidebar_style() -> StyleBoxFlat:
-	var st := style(INK, 0, LINE, 0, SPACE_LG, SPACE_XL)
-	st.border_width_right = 1
-	st.border_color = LINE
-	return st
+static func header_style() -> StyleBoxFlat:
+	# En-tete d'ecran : aucun fond, le titre vit sur la scene voilee.
+	return style(TRANSPARENT, 0, TRANSPARENT, 0, 0, 0)
 
 static func focus_style(radius := RADIUS_SM, pad_x := 20, pad_y := 12) -> StyleBoxFlat:
-	# Anneau de focus visible au clavier, sans decaler le contenu.
-	var st := style(TRANSPARENT, radius, CYAN, 2, pad_x, pad_y)
-	st.expand_margin_left = 2
-	st.expand_margin_right = 2
-	st.expand_margin_top = 2
-	st.expand_margin_bottom = 2
+	# Anneau de focus sable 3 px, visible au clavier, sans decaler.
+	var st := style(TRANSPARENT, radius, CREAM, 3, pad_x, pad_y)
+	st.expand_margin_left = 3
+	st.expand_margin_right = 3
+	st.expand_margin_top = 3
+	st.expand_margin_bottom = 3
 	return st
 
 static func shadowed(lab: Label) -> Label:
@@ -111,8 +137,10 @@ static func label(parent: Node, text: String, size := TEXT_BODY,
 	lab.text = text
 	lab.horizontal_alignment = align
 	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lab.add_theme_font_override("font", font(weight_for(size)))
 	lab.add_theme_font_size_override("font_size", size)
 	lab.add_theme_color_override("font_color", col)
+	lab.add_theme_constant_override("line_spacing", 4)
 	parent.add_child(lab)
 	return lab
 
@@ -124,6 +152,7 @@ static func hud_label(parent: Node, text := "", size := TEXT_BODY,
 	lab.text = text
 	lab.horizontal_alignment = align
 	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lab.add_theme_font_override("font", font(600 if size >= 17 else 400))
 	lab.add_theme_font_size_override("font_size", size)
 	lab.add_theme_color_override("font_color", col)
 	if pill:
@@ -152,7 +181,10 @@ static func _button_states(btn: Button, normal: StyleBoxFlat,
 		normal.corner_radius_top_left,
 		int(normal.content_margin_left), int(normal.content_margin_top)))
 	var dis := normal.duplicate() as StyleBoxFlat
-	dis.bg_color = Color(dis.bg_color, dis.bg_color.a * 0.45)
+	# Disabled lisible : fond attenue, bordure pointillee impossible
+	# en StyleBoxFlat, donc bordure faible et texte FAINT a 3:1 mini.
+	dis.bg_color = Color(PANEL, 0.55)
+	dis.border_color = Color(LINE, 0.35)
 	btn.add_theme_stylebox_override("disabled", dis)
 	btn.add_theme_color_override("font_color", font)
 	btn.add_theme_color_override("font_hover_color", font_hover)
@@ -163,53 +195,58 @@ static func _button_states(btn: Button, normal: StyleBoxFlat,
 
 static func apply_button(btn: Button, variant := "primary") -> Button:
 	btn.set_meta("ds_variant", variant)
+	btn.clip_text = false
 	match variant:
 		"primary":
+			# Corail plein, texte teck : contraste fort, action evidente.
 			_button_states(btn,
-				style(PRIMARY, RADIUS_SM, Color(CYAN, 0.55), 1, 20, 12),
-				style(PRIMARY_HOVER, RADIUS_SM, CYAN, 1, 20, 12),
-				style(PRIMARY_PRESSED, RADIUS_SM, CYAN, 1, 20, 12))
+				style(PRIMARY, RADIUS_SM, CORAL_PRESSED, 1, 22, 13),
+				style(PRIMARY_HOVER, RADIUS_SM, CREAM, 1, 22, 13),
+				style(PRIMARY_PRESSED, RADIUS_SM, INK, 1, 22, 13),
+				INK, INK, CREAM)
 		"secondary":
 			_button_states(btn,
-				style(CARD, RADIUS_SM, LINE, 1, 20, 12),
-				style(CARD_HOVER, RADIUS_SM, Color(CYAN, 0.7), 1, 20, 12),
-				style(CYAN_SOFT, RADIUS_SM, CYAN, 1, 20, 12))
+				style(CARD, RADIUS_SM, LINE_STRONG, 1, 22, 13),
+				style(CARD_HOVER, RADIUS_SM, CORAL, 1, 22, 13),
+				style(CORAL_SOFT, RADIUS_SM, CORAL, 2, 22, 13))
 		"ghost":
 			_button_states(btn,
-				style(TRANSPARENT, RADIUS_SM, TRANSPARENT, 1, 20, 12),
-				style(CYAN_SOFT, RADIUS_SM, TRANSPARENT, 1, 20, 12),
-				style(CYAN_MID, RADIUS_SM, TRANSPARENT, 1, 20, 12),
+				style(TRANSPARENT, RADIUS_SM, TRANSPARENT, 1, 22, 13),
+				style(CORAL_SOFT, RADIUS_SM, TRANSPARENT, 1, 22, 13),
+				style(CORAL_MID, RADIUS_SM, CORAL, 1, 22, 13),
 				MUTED, CREAM, CREAM)
 		"option":
-			# Selection = fond cyan teinte + bord cyan + coche (texte),
-			# jamais un simple modulate.
+			# Selection = fond sable, texte teck, coche. Jamais un modulate.
 			_button_states(btn,
-				style(CARD, RADIUS_SM, LINE, 1, 14, 10),
-				style(CARD_HOVER, RADIUS_SM, Color(CYAN, 0.7), 1, 14, 10),
-				style(Color(0.10, 0.34, 0.40, 0.97), RADIUS_SM, CYAN, 1, 14, 10),
-				MUTED, CREAM, CREAM)
+				style(CARD, RADIUS_SM, LINE, 1, 14, 11),
+				style(CARD_HOVER, RADIUS_SM, CORAL, 1, 14, 11),
+				style(CREAM, RADIUS_SM, GOLD, 2, 14, 11),
+				MUTED, CREAM, INK)
 		"nav":
-			# Barre d'accent gauche d'origine : 4 px, cyan quand actif.
-			var n := style(TRANSPARENT, 0, TRANSPARENT, 0, 20, 12)
-			n.border_width_left = 4
+			# Onglet horizontal : soulignement corail 4 px quand actif,
+			# fond chaud au survol, anneau sable au focus clavier.
+			var n := style(TRANSPARENT, RADIUS_SM, TRANSPARENT, 0, 18, 12)
+			n.border_width_bottom = 4
 			n.border_color = TRANSPARENT
-			var h := style(CYAN_SOFT, 0, TRANSPARENT, 0, 20, 12)
-			h.border_width_left = 4
-			h.border_color = Color(CYAN, 0.45)
-			var p := style(CYAN_MID, 0, TRANSPARENT, 0, 20, 12)
-			p.border_width_left = 4
-			p.border_color = CYAN
+			var h := style(CORAL_SOFT, RADIUS_SM, TRANSPARENT, 0, 18, 12)
+			h.border_width_bottom = 4
+			h.border_color = Color(CORAL, 0.55)
+			var p := style(Color(CORAL, 0.30), RADIUS_SM, TRANSPARENT, 0, 18, 12)
+			p.border_width_bottom = 4
+			p.border_color = CORAL
 			_button_states(btn, n, h, p, MUTED, CREAM, CREAM)
-			# Focus nav : meme barre, fond leger, pas d'anneau complet.
-			var f := style(CYAN_SOFT, 0, TRANSPARENT, 0, 20, 12)
-			f.border_width_left = 4
-			f.border_color = CYAN
+			var f := style(CORAL_SOFT, RADIUS_SM, CREAM, 3, 18, 12)
+			f.expand_margin_left = 3
+			f.expand_margin_right = 3
+			f.expand_margin_top = 3
+			f.expand_margin_bottom = 3
 			btn.add_theme_stylebox_override("focus", f)
 		"touch":
 			_button_states(btn,
-				style(HUD_PILL, 18, LINE_STRONG, 1, 8, 8),
-				style(HUD_PILL, 18, LINE_STRONG, 1, 8, 8),
-				style(Color(0.10, 0.34, 0.40, 0.92), 18, CYAN, 2, 8, 8))
+				style(HUD_PILL, 20, LINE_STRONG, 1, 8, 8),
+				style(HUD_PILL, 20, LINE_STRONG, 1, 8, 8),
+				style(Color(CORAL, 0.92), 20, CREAM, 2, 8, 8),
+				CREAM, CREAM, INK)
 			btn.focus_mode = Control.FOCUS_NONE
 	return btn
 
@@ -217,7 +254,8 @@ static func button(parent: Node, text: String, action: Callable,
 		variant := "primary", size := 21) -> Button:
 	var btn := Button.new()
 	btn.text = text
-	btn.custom_minimum_size = Vector2(0, 52)
+	btn.custom_minimum_size = Vector2(0, 50)
+	btn.add_theme_font_override("font", font(600))
 	btn.add_theme_font_size_override("font_size", size)
 	apply_button(btn, variant)
 	if action.is_valid():
@@ -229,10 +267,12 @@ static func nav_button(parent: Node, text: String,
 		action: Callable) -> Button:
 	var btn := Button.new()
 	btn.text = text
-	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	btn.toggle_mode = true
-	btn.custom_minimum_size = Vector2(0, 54)
-	btn.add_theme_font_size_override("font_size", 23)
+	btn.custom_minimum_size = Vector2(0, 50)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.add_theme_font_override("font", font(600))
+	btn.add_theme_font_size_override("font_size", 20)
 	apply_button(btn, "nav")
 	if action.is_valid():
 		btn.pressed.connect(action)
@@ -256,12 +296,12 @@ static func line_edit(parent: Node, placeholder: String) -> LineEdit:
 	edit.add_theme_color_override("font_color", CREAM)
 	edit.add_theme_color_override("font_placeholder_color", FAINT)
 	edit.add_theme_color_override("font_selected_color", INK)
-	edit.add_theme_color_override("selection_color", CYAN)
-	edit.add_theme_color_override("caret_color", CYAN)
+	edit.add_theme_color_override("selection_color", CORAL)
+	edit.add_theme_color_override("caret_color", CORAL)
 	edit.add_theme_stylebox_override("normal",
 		style(PANEL, RADIUS_SM, LINE, 1, 14, 10))
 	edit.add_theme_stylebox_override("focus",
-		style(PANEL, RADIUS_SM, CYAN, 2, 14, 10))
+		style(PANEL, RADIUS_SM, CORAL, 2, 14, 10))
 	edit.add_theme_stylebox_override("read_only",
 		style(CARD, RADIUS_SM, LINE, 1, 14, 10))
 	parent.add_child(edit)
@@ -291,7 +331,7 @@ static func slider(parent: Node, title: String, min_v: float,
 	parent.add_child(head)
 	var lab := label(head, title, TEXT_BODY, MUTED)
 	lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var val := label(head, String(format.call(value)), TEXT_BODY, CYAN,
+	var val := label(head, String(format.call(value)), TEXT_BODY, SAND,
 		HORIZONTAL_ALIGNMENT_RIGHT)
 	val.custom_minimum_size = Vector2(84, 0)
 	var s := HSlider.new()
@@ -299,16 +339,16 @@ static func slider(parent: Node, title: String, min_v: float,
 	s.max_value = max_v
 	s.step = step
 	s.value = value
-	s.custom_minimum_size = Vector2(0, 36)
+	s.custom_minimum_size = Vector2(0, 32)
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var track := style(Color(1, 1, 1, 0.14), RADIUS_PILL, TRANSPARENT, 0, 0, 3)
-	var fill := style(CYAN, RADIUS_PILL, TRANSPARENT, 0, 0, 3)
+	var fill := style(CORAL, RADIUS_PILL, TRANSPARENT, 0, 0, 3)
 	s.add_theme_stylebox_override("slider", track)
 	s.add_theme_stylebox_override("grabber_area", fill)
 	s.add_theme_stylebox_override("grabber_area_highlight",
 		style(Color.WHITE, RADIUS_PILL, TRANSPARENT, 0, 0, 3))
 	s.add_theme_icon_override("grabber", _grabber(CREAM))
-	s.add_theme_icon_override("grabber_highlight", _grabber(CYAN))
+	s.add_theme_icon_override("grabber_highlight", _grabber(CORAL))
 	s.add_theme_stylebox_override("focus", focus_style(RADIUS_SM, 4, 4))
 	s.value_changed.connect(func(v: float) -> void:
 		val.text = String(format.call(v)))

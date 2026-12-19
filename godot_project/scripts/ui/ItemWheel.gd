@@ -92,7 +92,7 @@ func _create_ui():
 		# partout (web, Linux sans police emoji), le nom reste lisible.
 		var name_lbl = Label.new()
 		name_lbl.text = FR_NAMES.get(items[i].name, items[i].name)
-		name_lbl.add_theme_font_size_override("font_size", 17)
+		name_lbl.add_theme_font_size_override("font_size", 18)
 		name_lbl.add_theme_color_override("font_color", DS.CREAM)
 		DS.shadowed(name_lbl)
 		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -105,7 +105,7 @@ func _create_ui():
 	selected_label = Label.new()
 	selected_label.add_theme_font_override("font", _get_modern_font(20))
 	selected_label.add_theme_font_size_override("font_size", 20)
-	selected_label.add_theme_color_override("font_color", DS.CREAM)
+	selected_label.add_theme_color_override("font_color", DS.SAND)
 	DS.shadowed(selected_label)
 	selected_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	selected_label.size = Vector2(250, 30)
@@ -114,7 +114,7 @@ func _create_ui():
 	wheel_draw.add_child(selected_label)
 	
 	hint_label = Label.new()
-	hint_label.add_theme_font_size_override("font_size", 12)
+	hint_label.add_theme_font_size_override("font_size", 14)
 	hint_label.add_theme_color_override("font_color", DS.MUTED)
 	DS.shadowed(hint_label)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -154,7 +154,7 @@ func _on_wheel_draw():
 	var inner_r = radii.x * scale_f
 	var outer_r = radii.y * scale_f
 	var font_scale := clampf(radii.y / OUTER_RADIUS, 0.72, 1.0)
-	# Anneau encre opaque : contraste garanti sur ciel clair.
+	# Anneau teck opaque : contraste garanti sur ciel clair.
 	_draw_arc_segment(center, inner_r, outer_r, -PI, PI,
 		Color(DS.INK, 0.88), 128)
 	_draw_arc_line(center, outer_r, -PI, PI, DS.LINE_STRONG, 1.5)
@@ -175,9 +175,9 @@ func _on_wheel_draw():
 			anim_progress)
 		if is_hovered and is_available:
 			_draw_arc_segment(center, seg_inner, seg_outer, start_angle,
-				end_angle, Color(DS.CYAN, 0.34))
+				end_angle, Color(DS.CORAL, 0.38))
 			_draw_arc_line(center, seg_outer, start_angle, end_angle,
-				DS.CYAN, 3.0)
+				DS.CORAL, 3.5)
 		elif not is_available:
 			_draw_arc_segment(center, seg_inner, seg_outer, start_angle,
 				end_angle, Color(0, 0, 0, 0.35))
@@ -188,7 +188,7 @@ func _on_wheel_draw():
 		# Icones dessinees en primitives : les emoji rendent en tofu
 		# sur Linux et une partie du web, le nom reste la reference.
 		if anim_progress > 0.1:
-			var icol := DS.CYAN if is_hovered else DS.CREAM
+			var icol := DS.CORAL_HOVER if is_hovered else DS.CREAM
 			if not is_available:
 				icol = Color(icol, 0.35)
 			_draw_item_icon(String(items[i].name),
@@ -196,16 +196,16 @@ func _on_wheel_draw():
 				17.0 * font_scale * (1.15 if is_hovered else 1.0), icol)
 		var name_lbl = name_labels[i]
 		name_lbl.add_theme_font_size_override("font_size",
-			int((19 if is_hovered else 16) * font_scale))
+			int((20 if is_hovered else 17) * font_scale))
 		name_lbl.add_theme_color_override("font_color",
-			DS.CYAN if is_hovered else DS.CREAM)
+			DS.CORAL_HOVER if is_hovered else DS.CREAM)
 		name_lbl.position = icon_pos + Vector2(-70, 26 * font_scale)
 		name_lbl.modulate.a = anim_progress * (1.0 if is_available else 0.4)
 		name_lbl.visible = anim_progress > 0.1
 		if is_equipped:
 			_draw_arc_line(center, seg_inner + 3, start_angle, end_angle,
 				DS.GOLD, 3.0)
-	# Centre : disque encre, nom du choix et geste pour equiper.
+	# Centre : disque teck, nom du choix et geste pour equiper.
 	wheel_draw.draw_circle(center, inner_r * 0.96, Color(DS.INK, 0.96))
 	wheel_draw.draw_arc(center, inner_r * 0.96, 0, TAU, 64, DS.GOLD_SOFT, 1.5)
 	var rose_r = inner_r * 0.62
@@ -221,7 +221,7 @@ func _on_wheel_draw():
 	hint_label.size = Vector2(inner_r * 1.8, 22)
 	hint_label.position = center + Vector2(-inner_r * 0.9, 8)
 	hint_label.add_theme_font_size_override("font_size",
-		int(13 * font_scale))
+		int(maxf(14.0, 15.0 * font_scale)))
 	if hovered_index >= 0:
 		selected_label.text = FR_NAMES.get(items[hovered_index].name, "")
 	else:

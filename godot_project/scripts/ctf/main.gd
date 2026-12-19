@@ -2143,11 +2143,17 @@ func _fuse_anonymous_static(ship_root: Node3D) -> void:
 # personnages) par materiau, en preservant les sous-arbres animes
 # nommes : rotor de barre, treuil, cabestan, trappe, anse et eau du
 # seau, flamme, aiguille, bras et jambes des personnages.
+# Regle d'appel : la racine passee est le noeud de visibilite des
+# pieces fusionnees, car le mesh fusionne est ajoute sous cette
+# racine. Fusionner depuis un parent commun (la camera) sortirait
+# les pieces de leurs noeuds d'item et les rendrait toujours
+# visibles, superposees en main. Les sous-arbres masques ne sont
+# jamais traverses, par defense en profondeur.
 const ANIMATED_NODES := ["wheel_rotor", "winch_rotor", "capstan_rotor",
 	"hatch_lid", "handle", "water", "flame", "needle",
 	"arm_l", "arm_r", "leg_l", "leg_r", "body", "head"]
 
-func _fuse_static_pieces(root: Node3D) -> void:
+func _fuse_static_pieces(root: Node3D, min_pieces := 4) -> void:
 	var buckets := {}
 	var stack: Array = [[root, root]]
 	while not stack.is_empty():
@@ -2155,6 +2161,8 @@ func _fuse_static_pieces(root: Node3D) -> void:
 		var node: Node = entry[0]
 		var bucket_root: Node3D = entry[1]
 		for child in node.get_children():
+			if child is Node3D and not (child as Node3D).visible:
+				continue  # sous-arbre masque : visibilite a preserver
 			var child_root := bucket_root
 			if String(child.name) in ANIMATED_NODES and child is Node3D:
 				child_root = child
@@ -2179,7 +2187,7 @@ func _fuse_static_pieces(root: Node3D) -> void:
 	for key in buckets:
 		var bucket: Dictionary = buckets[key]
 		var pieces: Array = bucket.pieces
-		if pieces.size() < 4:
+		if pieces.size() < min_pieces:
 			continue
 		var broot := bucket.root as Node3D
 		var inv := broot.global_transform.affine_inverse()
@@ -2219,7 +2227,14 @@ func _optimize_static_scene() -> void:
 		# Viewmodel vu de tres pres : plafond plus doux, toujours
 		# loin des 64 segments par defaut.
 		_clamp_primitive_segments(cam, 20, 16, 8, 16, seen)
-		_fuse_static_pieces(cam)
+		# Fusion par item, jamais depuis la camera : chaque mesh
+		# fusionne reste sous le noeud de visibilite de son item,
+		# donc un seul item visible a la fois, celui equipe.
+		if fps:
+			for key in fps.view_nodes:
+				# Seuil bas : un seul item visible, fusionner par
+				# paires compense le cout de la fusion par item.
+				_fuse_static_pieces(fps.view_nodes[key], 2)
 	if fps:
 		for c in fps.crew:
 			_fuse_static_pieces(c.node)

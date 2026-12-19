@@ -1,5 +1,17 @@
 # Performance, mesures
 
+## Correction fusion viewmodel, 2026-12-19 soir
+
+La fusion statique des items en main depuis la caméra sortait les
+pièces de leurs noeuds d'item : 17 meshes anonymes toujours
+visibles, tous les items superposés en main. Fusion désormais par
+item, sous le noeud de visibilité de chaque item, seuil 2 pièces
+par matériau pour compenser. Mesuré par `perf_smoke.gd` en
+normale : 843 MeshInstance, 551 322 triangles, 553 casters, sous
+les seuils 850, 600 000 et 650. Un seul item visible à la fois,
+prouvé par `tests/viewmodel_items_tests.gd` dans tous les états
+(armes 1 2 3, roue Tab, X, B, station, mort, coffre porté).
+
 ## Passe optimisation mesurée, 2026-12-19
 
 Base : main commité d8f9d87 (merge orientation), avant intégration

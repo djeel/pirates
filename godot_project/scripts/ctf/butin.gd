@@ -307,18 +307,15 @@ func setup(main_node: Node3D, fps_node: Node3D) -> void:
 func _build_views() -> void:
 	if not m.cam:
 		return
-	# La fusion statique de main regroupe les viewmodels en meshes
-	# anonymes sous la camera : les rattacher a l'ancre de main pour
-	# pouvoir masquer toutes les armes quand un coffre est porte.
-	# Sans effet si la fusion preserve un jour les noeuds d'items.
-	if fps and fps.hand_anchor:
-		for child in m.cam.get_children():
-			if child is MeshInstance3D:
-				child.reparent(fps.hand_anchor, true)
+	# Les viewmodels restent sous leurs noeuds d'item (fusion par
+	# item dans main) : fps masque l'ancre de main quand un coffre
+	# est porte, mains pleines. Ici, seulement les vues de coffre.
 	for kind in KINDS:
 		var view := make_carried_view(kind, m.TEAM_COLORS[0])
-		view.position = Vector3(0, -0.50, -0.80)
-		view.scale = Vector3.ONE * 0.58
+		# Bas centre, couvercle et mains dans le cadre : a -0,50
+		# le coffre etait presque entierement sous l'ecran.
+		view.position = Vector3(0, -0.34, -0.85)
+		view.scale = Vector3.ONE * 0.52
 		view.rotation.x = 0.10
 		view.visible = false
 		_no_shadow(view)
@@ -1498,5 +1495,5 @@ func update_visual() -> void:
 		if view.visible:
 			var bob: float = fps.bob_t
 			view.position = Vector3(sin(bob * 0.5) * 0.012,
-				-0.50 + absf(sin(bob)) * 0.014, -0.80)
+				-0.34 + absf(sin(bob)) * 0.014, -0.85)
 			view.rotation.z = sin(bob * 0.5) * 0.02

@@ -59,6 +59,11 @@ var under_player: AudioStreamPlayer
 var underwater_audio_on := false
 var hand_anchor: Node3D
 var view_nodes := {}  # nom > Node3D en main (armes et objets)
+var view_base_pos := {}  # nom > position de repos du noeud
+var view_base_rot := {}  # nom > rotation de repos du noeud
+var raised_blend := 0.0  # 0 repos bas droite, 1 item leve au centre
+var fruit_tween: Tween
+var bucket_tween: Tween
 var compass_needle: Node3D
 var lantern_light: OmniLight3D
 var lantern_flame: Node3D
@@ -111,6 +116,36 @@ const ST_REPAIR := Vector2(1.55, 2.2)
 const HULL_LADDER_Z := 1.9
 const SPYGLASS_FOV := 20.0
 const SNIPER_FOV := 40.0
+# Viewmodel facon Sea of Thieves : ancre bas droite, reculee a
+# 0,65 m, echelle reduite par item. Les modeles assets_items sont
+# en metres reels (Eye of Reach 1,32 m, seau 0,24 m de diametre) :
+# a 0,5 m et echelle 1 ils remplissaient l'ecran. Pas de camera
+# viewmodel separee : l'ancre et les echelles compensent le FOV
+# monde, les FOV de visee longue-vue et Eye of Reach restent ceux
+# d'origine. Pose par item : position, rotation, echelle.
+const HAND_REST := Vector3(0.30, -0.28, -0.65)
+const VIEW_POSES := {
+	"pistol": [Vector3(0.0, 0.0, 0.0), Vector3(0.02, 0.10, 0.02), 0.78],
+	"sniper": [Vector3(-0.02, -0.03, -0.06), Vector3(0.01, 0.09, 0.01), 0.57],
+	"saber": [Vector3(0.0, 0.03, 0.0), Vector3(-0.05, 0.22, 0.25), 0.66],
+	"spyglass": [Vector3(0.02, 0.02, -0.05), Vector3(-0.15, 0.10, 0.0), 0.72],
+	"compass": [Vector3(0.0, 0.04, 0.02), Vector3(-0.55, 0.0, 0.05), 0.90],
+	"lantern": [Vector3(0.03, 0.15, -0.02), Vector3(0.0, 0.20, 0.0), 0.74],
+	"bucket": [Vector3(0.0, -0.01, 0.0), Vector3(0.12, 0.15, 0.0), 0.70],
+	"map": [Vector3(-0.27, 0.07, -0.06), Vector3(-0.55, 0.12, 0.03), 0.68],
+	"fruit": [Vector3(0.0, 0.10, 0.0), Vector3(0.0, 0.0, 0.28), 0.82],
+}
+# Ancre quand l'item est leve : visee au centre pour les armes,
+# lecture au centre bas pour boussole et carte, lanterne avancee.
+# Longue-vue et Eye of Reach descendent sous la lunette.
+const HAND_RAISED := {
+	"pistol": Vector3(0.0, -0.13, -0.62),
+	"sniper": Vector3(0.0, -0.30, -0.68),
+	"spyglass": Vector3(0.0, -0.30, -0.68),
+	"compass": Vector3(0.0, -0.26, -0.60),
+	"map": Vector3(0.27, -0.15, -0.68),
+	"lantern": Vector3(0.16, -0.12, -0.66),
+}
 
 func setup(main_node: Node3D) -> void:
 	m = main_node
@@ -155,9 +190,13 @@ func reset_player() -> void:
 	equipped = "pistol"
 	active_slot = 0
 	item_raised = false
+	raised_blend = 0.0
+	if wheel:
+		wheel.current_item = equipped
 	carrying = false
 	dead_t = 0.0
 	breath = 12.0
+	_sync_viewmodel_visibility()
 	# Spawn : sante, arme et navire visibles un instant, puis fondu.
 	health_hide_t = 4.0
 	weapon_show_t = 3.0
@@ -447,48 +486,24 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float,
 	return mi
 
 func _build_viewmodel() -> void:
-	# Ancre de main d'origine : Vector3(0.35, -0.25, -0.5).
 	# Modeles refaits assets_items.gd : avant -Z, pivot a la prise.
-	# Scripts d'origine Pistol/Sniper gardes pour stats et logique,
-	# visuels remplaces par la fabrique orientee.
+	# Un noeud par item sous l'ancre, pose et echelle VIEW_POSES,
+	# tous masques sauf l'equipe : _sync_viewmodel_visibility est
+	# la seule autorite, appelee a l'equipement et a chaque frame.
 	hand_anchor = Node3D.new()
 	hand_anchor.name = "HandAnchor"
-	hand_anchor.position = Vector3(0.35, -0.25, -0.5)
+	hand_anchor.position = HAND_REST
 	m.cam.add_child(hand_anchor)
-	for key in ["pistol", "sniper", "saber"]:
+	for key in VIEW_POSES:
 		var node: Node3D = Items.make_item(key)
+		node.position = VIEW_POSES[key][0]
+		node.rotation = VIEW_POSES[key][1]
+		node.scale = Vector3.ONE * float(VIEW_POSES[key][2])
 		node.visible = false
 		hand_anchor.add_child(node)
 		view_nodes[key] = node
-	_build_held_items()
-	var scope_layer := CanvasLayer.new()
-	scope_layer.layer = 5
-	add_child(scope_layer)
-	scope_overlay = load("res://scripts/ui/ScopeOverlay.gd").new()
-	scope_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scope_overlay.visible = false
-	scope_layer.add_child(scope_overlay)
-
-
-func _build_held_items() -> void:
-	# Objets en main refaits (assets_items.gd), memes usages qu'a
-	# l'origine : longue-vue, boussole, lanterne, seau, carte, banane.
-	var poses := {
-		"spyglass": [Vector3(0.02, 0.02, -0.05), Vector3(-0.15, 0.1, 0.0)],
-		"compass": [Vector3(0.0, 0.02, 0.02), Vector3(-0.55, 0.0, 0.05)],
-		"lantern": [Vector3(0.05, 0.18, -0.02), Vector3(0.0, 0.2, 0.0)],
-		"bucket": [Vector3(0.0, -0.02, 0.0), Vector3(0.15, 0.0, 0.0)],
-		"map": [Vector3(-0.28, 0.08, -0.08), Vector3(-0.65, 0.15, 0.05)],
-		"fruit": [Vector3(0.0, 0.12, 0.0), Vector3(0.0, 0.0, 0.3)],
-	}
-	for key in poses:
-		var node: Node3D = Items.make_item(key)
-		node.position = poses[key][0]
-		node.rotation = poses[key][1]
-		node.visible = false
-		hand_anchor.add_child(node)
-		view_nodes[key] = node
+		view_base_pos[key] = node.position
+		view_base_rot[key] = node.rotation
 	compass_needle = (view_nodes["compass"] as Node3D).get_node("needle")
 	lantern_flame = (view_nodes["lantern"] as Node3D).get_node("flame")
 	bucket_handle = (view_nodes["bucket"] as Node3D).get_node("handle")
@@ -499,6 +514,28 @@ func _build_held_items() -> void:
 	lantern_light.omni_range = 15.0
 	lantern_light.omni_attenuation = 1.0
 	lantern_flame.add_child(lantern_light)
+	lantern_on = false
+	_sync_lantern()
+	var scope_layer := CanvasLayer.new()
+	scope_layer.layer = 5
+	add_child(scope_layer)
+	scope_overlay = load("res://scripts/ui/ScopeOverlay.gd").new()
+	scope_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scope_overlay.visible = false
+	scope_layer.add_child(scope_overlay)
+	_sync_viewmodel_visibility()
+
+
+# Un seul item visible : l'equipe, hors station, vivant, mains
+# libres. Coffre porte, station ou mort : rien en main.
+func _sync_viewmodel_visibility() -> void:
+	if hand_anchor:
+		hand_anchor.visible = not _butin_carrying() and dead_t <= 0.0
+	for key in view_nodes:
+		(view_nodes[key] as Node3D).visible = key == equipped \
+			and station == "" and dead_t <= 0.0 \
+			and not _butin_carrying()
 
 
 func _build_wheel() -> void:
@@ -516,8 +553,14 @@ func _on_item_selected(item_name: String) -> void:
 func equip(item_name: String) -> void:
 	if _butin_carrying():
 		return
+	if item_name != "" and not view_nodes.has(item_name):
+		return
 	equipped = item_name
 	item_raised = false
+	# Roue synchronisee : reselecter un objet apres une bascule
+	# clavier l'equipe, au lieu de le ranger sur un etat perime.
+	if wheel:
+		wheel.current_item = item_name
 	if item_name in weapon_slots:
 		active_slot = weapon_slots.find(item_name)
 		# Rechargement auto si l'arme rangée était vide, comme l'original.
@@ -525,6 +568,8 @@ func equip(item_name: String) -> void:
 			reload_wait[item_name] = 0.4
 	swap_t = WeaponStats.SWAP_TIME
 	weapon_show_t = 3.0
+	# Bascule immediate, sans attendre la prochaine frame camera.
+	_sync_viewmodel_visibility()
 
 func cycle_weapon() -> void:
 	var order := ["pistol", "sniper", "saber"]
@@ -1276,8 +1321,8 @@ func handle_input(event: InputEvent) -> bool:
 				item_raised = false
 			return true
 		if event.button_index == MOUSE_BUTTON_RIGHT:
-			# Clic droit maintenu : viser, comme l'original.
-			if equipped in ["lantern", "pistol", "sniper"] and not _butin_carrying():
+			# Clic droit maintenu : viser ou lever l'objet au centre.
+			if HAND_RAISED.has(equipped) and not _butin_carrying():
 				if not (equipped in weapon_slots and reload_left[equipped] > 0.0):
 					item_raised = event.pressed
 			return true
@@ -1323,6 +1368,9 @@ func handle_input(event: InputEvent) -> bool:
 					equip("")
 				return true
 			KEY_B:
+				if fruit_count <= 0:
+					m._show_msg("Plus de banane.")
+					return true
 				equip("fruit")
 				_use_fruit()
 				return true
@@ -1345,11 +1393,14 @@ func _use_fruit() -> void:
 	m._show_msg("Banane mangée, +40 PV (%d restantes)." % fruit_count)
 	var node: Node3D = view_nodes.get("fruit")
 	if node:
-		var tw := create_tween()
-		tw.tween_property(node, "position", Vector3(-0.35, 0.15, 0.35), 0.4) \
-			.set_ease(Tween.EASE_OUT)
-		tw.tween_interval(0.2)
-		tw.tween_property(node, "position", Vector3.ZERO, 0.3) \
+		if fruit_tween and fruit_tween.is_valid():
+			fruit_tween.kill()
+		var base: Vector3 = view_base_pos.get("fruit", Vector3.ZERO)
+		fruit_tween = create_tween()
+		fruit_tween.tween_property(node, "position",
+			base + Vector3(-0.30, 0.10, 0.30), 0.4).set_ease(Tween.EASE_OUT)
+		fruit_tween.tween_interval(0.2)
+		fruit_tween.tween_property(node, "position", base, 0.3) \
 			.set_ease(Tween.EASE_IN)
 
 
@@ -1383,10 +1434,17 @@ func attack() -> void:
 						m._play("splash", player_world_pos(), -9.0)
 			var node: Node3D = view_nodes.get("bucket")
 			if node:
-				var tw := create_tween()
-				tw.tween_property(node, "rotation_degrees:x", -60.0, 0.2)
-				tw.tween_property(node, "rotation_degrees:x", 15.0, 0.15)
-				tw.tween_property(node, "rotation_degrees:x", 0.0, 0.25)
+				if bucket_tween and bucket_tween.is_valid():
+					bucket_tween.kill()
+				var base_x: float = (view_base_rot.get("bucket",
+					Vector3.ZERO) as Vector3).x
+				bucket_tween = create_tween()
+				bucket_tween.tween_property(node, "rotation:x",
+					base_x - 1.05, 0.2)
+				bucket_tween.tween_property(node, "rotation:x",
+					base_x + 0.26, 0.15)
+				bucket_tween.tween_property(node, "rotation:x",
+					base_x, 0.25)
 			if mode == "swim":
 				m._play("splash", player_world_pos(), -8.0)
 		"spyglass", "compass", "map":
@@ -2217,49 +2275,74 @@ func _update_camera(dt: float) -> void:
 		var sh: float = m.cam_shake * m.cam_shake * 0.10
 		m.cam.position += Vector3(sin(m.time * 61.0), sin(m.time * 53.0 + 1.7),
 			cos(m.time * 47.0)) * sh
-	# Main : un seul objet visible, celui équipé, baissé aux stations.
-	if hand_anchor:
-		hand_anchor.visible = not _butin_carrying()
-	for key in view_nodes:
-		(view_nodes[key] as Node3D).visible = key == equipped \
-			and station == "" and not _butin_carrying()
-	var sway := sin(bob_t * 0.5) * 0.01
-	var dip := -0.5 * clampf(swap_t / WeaponStats.SWAP_TIME, 0.0, 1.0)
-	# Arme baissée en sprint, comme l'original.
-	var sprint_dip := -1.0 if Input.is_key_pressed(KEY_SHIFT) \
+	# Main : un seul objet visible, celui equipe, rien aux stations,
+	# rien mains pleines, rien mort. Voir _sync_viewmodel_visibility.
+	_sync_viewmodel_visibility()
+	if not hand_anchor:
+		return
+	# Balancement de marche, descente au changement d'item, arme
+	# baissee en sprint, le tout autour de l'ancre bas droite.
+	var sway := sin(bob_t * 0.5) * 0.018
+	var dip := -0.34 * clampf(swap_t / WeaponStats.SWAP_TIME, 0.0, 1.0)
+	var sprinting := Input.is_key_pressed(KEY_SHIFT) \
 		and input_v.length() > 0.1 and station == "" and mode != "swim" \
-		and not _butin_carrying() else 0.0
-	hand_anchor.position = Vector3(0.35 + sway,
-		-0.12 + absf(sin(bob_t)) * 0.015 + dip + sprint_dip, -0.5)
-	if item_raised and equipped in ["pistol", "sniper", "spyglass"]:
-		hand_anchor.position = Vector3(0.0, -0.16, -0.5)
-	# Recul et animation de rechargement d'origine : arme levée,
-	# inclinée à -30 degrés pendant reload_delay.
-	if equipped in weapon_slots:
-		var node: Node3D = view_nodes[equipped]
-		var reloading: bool = reload_left[equipped] > 0.0
-		node.position.y = lerpf(node.position.y, 0.4 if reloading else 0.0, dt * 10.0)
-		node.rotation_degrees.x = lerpf(node.rotation_degrees.x,
-			-30.0 if reloading else 0.0, dt * 10.0)
-		node.position.z = maxf(0.0, 0.12 - recoil_t * 0.4)
-	if equipped == "saber":
+		and not _butin_carrying()
+	var sprint_dip := -0.55 if sprinting else 0.0
+	var rest := HAND_REST + Vector3(sway,
+		absf(sin(bob_t)) * 0.018 + dip + sprint_dip, 0.0)
+	# Item leve : transition douce vers l'ancre centrale, retour
+	# doux au repos. Le balancement s'efface en visee.
+	var want_raised := item_raised and HAND_RAISED.has(equipped) \
+		and station == "" and not _butin_carrying() and dead_t <= 0.0
+	raised_blend = lerpf(raised_blend, 1.0 if want_raised else 0.0,
+		clampf(dt * 10.0, 0.0, 1.0))
+	if raised_blend > 0.001 and HAND_RAISED.has(equipped):
+		hand_anchor.position = rest.lerp(HAND_RAISED[equipped],
+			smoothstep(0.0, 1.0, raised_blend))
+	else:
+		hand_anchor.position = rest
+	# Recul et rechargement relatifs a la pose de base, pour les
+	# deux armes : une arme rangee en plein rechargement retrouve
+	# sa pose exacte quand on la ressort.
+	for w_name in weapon_slots:
+		var node: Node3D = view_nodes[w_name]
+		var base_pos: Vector3 = view_base_pos[w_name]
+		var base_rot: Vector3 = view_base_rot[w_name]
+		var lift := 0.0
+		var pitch_off := 0.0
+		if reload_left[w_name] > 0.0:
+			var delay := float(WeaponStats.WEAPONS[w_name].reload_delay)
+			var prog := clampf(1.0 - reload_left[w_name] / delay, 0.0, 1.0)
+			lift = sin(prog * PI) * 0.14
+			pitch_off = -sin(prog * PI) * 0.52
+		var kick := 0.0
+		if w_name == equipped and recoil_t < 0.6:
+			kick = exp(-recoil_t * 9.0)
+		node.position = base_pos + Vector3(0.0, lift, kick * 0.09)
+		node.rotation = base_rot + Vector3(pitch_off + kick * 0.16, 0.0, 0.0)
+	if view_nodes.has("saber"):
 		var saber: Node3D = view_nodes["saber"]
-		if swing_t < 0.55:
+		var saber_base: Vector3 = view_base_rot["saber"]
+		if equipped == "saber" and swing_t < 0.55:
 			var t := swing_t / 0.55
-			saber.rotation = Vector3(-sin(t * PI) * 1.5, -sin(t * PI) * 0.9, 0.1)
+			saber.rotation = saber_base + Vector3(
+				-sin(t * PI) * 1.5, -sin(t * PI) * 0.9, 0.0)
 		else:
-			saber.rotation = Vector3(0.0, 0.0, 0.1)
+			saber.rotation = saber_base
 	if compass_needle:
 		compass_needle.rotation.y = yaw  # l'aiguille rouge reste au nord
 	if bucket_handle:
 		bucket_handle.rotation.x = sin(m.time * 2.1) * 0.18
 	if bucket_water:
 		bucket_water.visible = float(m.ships[deck_ship].get("water", 0.0)) > 1.0
+	if lantern_flame and lantern_on:
+		var flicker := 1.0 + sin(m.time * 13.0) * 0.08 \
+			+ sin(m.time * 29.0) * 0.04
+		lantern_flame.scale = Vector3.ONE * flicker
 	if lantern_light and item_raised and equipped == "lantern":
 		lantern_light.omni_range = 25.0
 	elif lantern_light:
 		lantern_light.omni_range = 15.0
-
 
 func _update_hud(dt := 1.0 / 60.0) -> void:
 	if not prompt_label:
@@ -2360,6 +2443,9 @@ func _update_hud(dt := 1.0 / 60.0) -> void:
 		weapon_text = "◆ coffre porté"
 	if weapon_text != "":
 		weapon_label.text = weapon_text
+	else:
+		# Mains vides : pas d'ancien nom d'item en fondu.
+		weapon_label.modulate.a = 0.0
 	var weapon_target := 0.0
 	if weapon_text != "":
 		if weapon_show_t > 0.0 or item_raised or reloading:

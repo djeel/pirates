@@ -1,0 +1,18 @@
+[package]
+name = "pirates-relay"
+version = "0.1.0"
+edition = "2021"
+description = "Prototype de relais WebSocket pour l evaluation multijoueur de Pirates. Pas branche dans le jeu publie."
+license = "MIT"
+
+[dependencies]
+futures-util = "0.3"
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.28"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -11,6 +11,8 @@ extends Node3D
 ## lanterne, carte, seau, banane, caisse de munitions.
 
 const DS := preload("res://scripts/ui/design.gd")
+const Items := preload("res://scripts/ctf/assets_items.gd")
+const Stations := preload("res://scripts/ctf/assets_stations.gd")
 var m: Node3D  # main.gd
 var active := false
 
@@ -58,15 +60,23 @@ var hand_anchor: Node3D
 var view_nodes := {}  # nom > Node3D en main (armes et objets)
 var compass_needle: Node3D
 var lantern_light: OmniLight3D
-var lantern_flame: MeshInstance3D
+var lantern_flame: Node3D
+var bucket_handle: Node3D
+var bucket_water: Node3D
 var scope_overlay: Control
-var ammo_label: Label
-var time_label: Label
-var coord_label: Label
+# HUD epure : sante en segments bas gauche, arme et munitions bas
+# droite, etat du navire bas gauche, prompt une ligne. Tout en
+# fondu contextuel, rien de permanent, pas d'heure ni de coordonnees
+# (le soleil et la boussole en main disent ca dans le monde).
+var health_bar: Control
+var health_alpha := 0.0
 var health_hide_t := 0.0
+var weapon_show_t := 0.0
+var ship_show_t := 0.0
+var last_ship_sig := ""
 var wheel: CanvasLayer
 var pickups: Array = []  # bananes et caisses de munitions du monde
-var crosshair: Label
+var crosshair: Control
 var prompt_label: Label
 var weapon_label: Label
 var ship_label: Label
@@ -141,6 +151,11 @@ func reset_player() -> void:
 	carrying = false
 	dead_t = 0.0
 	breath = 12.0
+	# Spawn : sante, arme et navire visibles un instant, puis fondu.
+	health_hide_t = 4.0
+	weapon_show_t = 3.0
+	ship_show_t = 3.5
+	last_ship_sig = ""
 	vel_y = 0.0
 	fly_vel = Vector3.ZERO
 	climb_kind = "mast"
@@ -282,37 +297,12 @@ func _append_primitive(st: SurfaceTool, mesh: Mesh,
 	st.append_from(mesh, 0, Transform3D(Basis.from_euler(rot), pos))
 
 func _add_wheel(ship: Dictionary) -> void:
-	# Barre visible devant le château arrière, tourne avec le
-	# gouvernail. Jante, rayons et pied fusionnes en un mesh partage.
-	if _wheel_mesh == null:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.52
-		torus.outer_radius = 0.62
-		torus.rings = 18
-		torus.ring_segments = 8
-		_append_primitive(st, torus, Vector3.ZERO)
-		for i in 4:
-			var spoke := CylinderMesh.new()
-			spoke.top_radius = 0.035
-			spoke.bottom_radius = 0.035
-			spoke.height = 1.5
-			spoke.radial_segments = 6
-			_append_primitive(st, spoke, Vector3.ZERO,
-				Vector3(0, 0, float(i) * PI / 4.0))
-		var post := BoxMesh.new()
-		post.size = Vector3(0.22, 1.1, 0.22)
-		_append_primitive(st, post, Vector3(0, -0.75, 0.12))
-		_wheel_mesh = st.commit()
-	var root := Node3D.new()
-	root.position = Vector3(0, deck_y(ST_HELM.y) + 1.05, ST_HELM.y)
-	var mi := MeshInstance3D.new()
-	mi.mesh = _wheel_mesh
-	mi.material_override = _shared_wood_mat()
-	root.add_child(mi)
-	(ship.node as Node3D).add_child(root)
-	ship["wheel"] = root
+	# Barre refaite (assets_stations.gd) : anneau plan XY transversal,
+	# manches radiaux coplanaires, rotor pivotant sur l'axe du moyeu (Z).
+	var helm: Node3D = Stations.make_helm()
+	helm.position = Vector3(0, deck_y(ST_HELM.y), ST_HELM.y)
+	(ship.node as Node3D).add_child(helm)
+	ship["wheel"] = helm.get_node("wheel_rotor")
 
 var _mat_cache := {}
 
@@ -370,30 +360,36 @@ func _add_station_props(ship: Dictionary) -> void:
 	(ship.node as Node3D).add_child(root)
 	var wood := Color(0.42, 0.29, 0.16)
 	var dark := Color(0.16, 0.15, 0.17)
-	# Treuil des voiles, babord entre les deux mats avant.
+	# Stations refaites (assets_stations.gd), pivots documentes.
 	var wy := deck_y(ST_SAIL.y)
-	_box(root, Vector3(0.9, 0.55, 0.7), Vector3(ST_SAIL.x, wy + 0.28, ST_SAIL.y), wood)
-	_cyl(root, 0.22, 0.22, 0.95, Vector3(ST_SAIL.x, wy + 0.72, ST_SAIL.y),
-		dark, Vector3(0, 0, PI / 2.0))
+	var winch: Node3D = Stations.make_sail_winch()
+	winch.position = Vector3(ST_SAIL.x, wy, ST_SAIL.y)
+	root.add_child(winch)
+	ship["winch_rotor"] = winch.get_node("winch_rotor")
 	_beam_local(root, Vector3(ST_SAIL.x, wy + 0.8, ST_SAIL.y),
 		Vector3(0, 6.4, 0.15), 0.03, Color(0.55, 0.45, 0.30))
-	# Cabestan d'ancre a la proue, chaine vers l'etrave.
 	var ay := deck_y(ST_ANCHOR.y)
-	_cyl(root, 0.42, 0.58, 1.05, Vector3(0, ay + 0.52, ST_ANCHOR.y), wood)
-	_cyl(root, 0.62, 0.62, 0.16, Vector3(0, ay + 1.08, ST_ANCHOR.y), dark)
-	for i in 4:
-		var a := TAU * float(i) / 4.0 + 0.4
-		_beam_local(root, Vector3(0, ay + 0.95, ST_ANCHOR.y),
-			Vector3(cos(a) * 1.05, ay + 0.95, ST_ANCHOR.y + sin(a) * 1.05), 0.045, wood)
-	_beam_local(root, Vector3(0, ay + 0.7, ST_ANCHOR.y),
-		Vector3(0, deck_y(-9.2) + 0.25, -9.2), 0.05, dark)
-	# Trappe de reparation tribord : cadre, planches, seau.
+	var capstan: Node3D = Stations.make_anchor_capstan()
+	capstan.position = Vector3(0, ay, ST_ANCHOR.y)
+	root.add_child(capstan)
+	ship["capstan_rotor"] = capstan.get_node("capstan_rotor")
 	var ry := deck_y(ST_REPAIR.y)
-	_box(root, Vector3(1.15, 0.14, 1.15), Vector3(ST_REPAIR.x, ry + 0.07, ST_REPAIR.y), dark)
-	_box(root, Vector3(0.95, 0.10, 0.30), Vector3(ST_REPAIR.x, ry + 0.18, ST_REPAIR.y - 0.25), wood, Vector3(0, 0.25, 0))
-	_box(root, Vector3(0.95, 0.10, 0.30), Vector3(ST_REPAIR.x, ry + 0.28, ST_REPAIR.y + 0.18), wood, Vector3(0, -0.18, 0))
-	_cyl(root, 0.24, 0.18, 0.38, Vector3(ST_REPAIR.x - 0.85, ry + 0.19, ST_REPAIR.y + 0.55),
-		Color(0.50, 0.40, 0.30))
+	var hatch: Node3D = Stations.make_repair_hatch()
+	hatch.position = Vector3(ST_REPAIR.x, ry, ST_REPAIR.y)
+	root.add_child(hatch)
+	var bucket_prop: Node3D = Items.make_bucket()
+	bucket_prop.scale = Vector3(1.6, 1.6, 1.6)
+	bucket_prop.position = Vector3(ST_REPAIR.x - 0.95, ry + 0.32, ST_REPAIR.y + 0.55)
+	root.add_child(bucket_prop)
+	var barrel_prop: Node3D = Stations.make_barrel()
+	barrel_prop.position = Vector3(2.55, deck_y(-3.4), -3.4)
+	root.add_child(barrel_prop)
+	var ammo_prop: Node3D = Stations.make_ammo_crate()
+	ammo_prop.position = Vector3(-2.35, deck_y(1.75), 1.75)
+	root.add_child(ammo_prop)
+	var banana_prop: Node3D = Stations.make_banana_crate()
+	banana_prop.position = Vector3(2.35, deck_y(-1.75), -1.75)
+	root.add_child(banana_prop)
 	# Escaliers lateraux du chateau arriere, marches visibles.
 	for side in [-1.0, 1.0]:
 		for i in 9:
@@ -416,7 +412,6 @@ func _add_station_props(ship: Dictionary) -> void:
 			_beam_local(root, a1.lerp(top, t), a2.lerp(top, t), 0.022,
 				Color(0.45, 0.36, 0.24))
 
-	_merge_props(root)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color,
 		rot := Vector3.ZERO) -> MeshInstance3D:
@@ -446,44 +441,19 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float,
 
 func _build_viewmodel() -> void:
 	# Ancre de main d'origine : Vector3(0.35, -0.25, -0.5).
+	# Modeles refaits assets_items.gd : avant -Z, pivot a la prise.
+	# Scripts d'origine Pistol/Sniper gardes pour stats et logique,
+	# visuels remplaces par la fabrique orientee.
 	hand_anchor = Node3D.new()
 	hand_anchor.name = "HandAnchor"
 	hand_anchor.position = Vector3(0.35, -0.25, -0.5)
 	m.cam.add_child(hand_anchor)
-	# Pistolet et Eye of Reach : les scripts d'origine, tels quels.
-	var pistol: Node3D = load("res://scripts/player/Pistol.gd").new()
-	pistol.name = "PistolInstance"
-	hand_anchor.add_child(pistol)
-	view_nodes["pistol"] = pistol
-	var sniper: Node3D = load("res://scripts/player/Sniper.gd").new()
-	sniper.name = "SniperInstance"
-	hand_anchor.add_child(sniper)
-	view_nodes["sniper"] = sniper
-	# Sabre, ajout de la refonte conservé en touche 3.
-	var saber := Node3D.new()
-	_box(saber, Vector3(0.012, 0.055, 0.78), Vector3(0, 0.10, -0.42),
-		Color(0.78, 0.82, 0.86), Vector3(-0.12, 0, 0))
-	_box(saber, Vector3(0.10, 0.02, 0.10), Vector3(0, 0.0, -0.04),
-		Color(0.72, 0.55, 0.20))
-	_box(saber, Vector3(0.04, 0.05, 0.16), Vector3(0, -0.02, 0.06),
-		Color(0.20, 0.12, 0.07))
-	# DA low-poly : garde courbee en facettes, pommeau or, fil clair.
-	_box(saber, Vector3(0.014, 0.02, 0.72), Vector3(0, 0.135, -0.42),
-		Color(0.92, 0.95, 0.97), Vector3(-0.12, 0, 0))
-	for i in 5:
-		var a := -0.9 + i * 0.45
-		_box(saber, Vector3(0.018, 0.018, 0.07),
-			Vector3(sin(a) * 0.055, -0.045 + cos(a) * 0.045, -0.02),
-			Color(0.72, 0.55, 0.20), Vector3(a, 0, 0))
-	_cyl(saber, 0.028, 0.028, 0.03, Vector3(0, -0.02, 0.16),
-		Color(0.82, 0.66, 0.28), Vector3(PI / 2.0, 0, 0))
-	saber.position = Vector3(-0.05, -0.03, 0.10)
-	saber.rotation = Vector3(0.3, -0.25, 0.15)
-	saber.visible = false
-	hand_anchor.add_child(saber)
-	view_nodes["saber"] = saber
+	for key in ["pistol", "sniper", "saber"]:
+		var node: Node3D = Items.make_item(key)
+		node.visible = false
+		hand_anchor.add_child(node)
+		view_nodes[key] = node
 	_build_held_items()
-	# Vignette de lunette d'origine (ScopeOverlay.gd), longue-vue et sniper.
 	var scope_layer := CanvasLayer.new()
 	scope_layer.layer = 5
 	add_child(scope_layer)
@@ -493,152 +463,36 @@ func _build_viewmodel() -> void:
 	scope_overlay.visible = false
 	scope_layer.add_child(scope_overlay)
 
+
 func _build_held_items() -> void:
-	# Objets en main reconstruits d'après _create_held_items de
-	# Player.gd : mêmes formes, mêmes couleurs, mêmes positions.
-	# Longue-vue : tube laiton incliné, lentille.
-	var spy := Node3D.new()
-	_cyl(spy, 0.025, 0.035, 0.6, Vector3.ZERO, Color(0.72, 0.55, 0.2),
-		Vector3(0, 0, deg_to_rad(15)))
-	_cyl(spy, 0.04, 0.04, 0.04, Vector3(0, 0.29, 0), Color(0.6, 0.45, 0.15),
-		Vector3(0, 0, deg_to_rad(15)))
-	for ring_y in [-0.18, 0.02, 0.20]:
-		_cyl(spy, 0.042, 0.042, 0.025, Vector3(0, ring_y, 0),
-			Color(0.42, 0.28, 0.14), Vector3(0, 0, deg_to_rad(15)))
-	_cyl(spy, 0.032, 0.032, 0.012, Vector3(0, 0.315, 0),
-		Color(0.35, 0.75, 0.85), Vector3(0, 0, deg_to_rad(15)))
-	spy.scale = Vector3(0.6, 0.6, 0.6)  # tube d'origine trop envahissant en main
-	spy.visible = false
-	hand_anchor.add_child(spy)
-	view_nodes["spyglass"] = spy
-	# Boussole : boîtier laiton, cadran crème, aiguille rouge nord.
-	var comp := Node3D.new()
-	_cyl(comp, 0.06, 0.06, 0.02, Vector3.ZERO, Color(0.65, 0.5, 0.2))
-	_cyl(comp, 0.052, 0.052, 0.005, Vector3(0, 0.012, 0), Color(0.92, 0.9, 0.82))
-	compass_needle = Node3D.new()
-	compass_needle.position.y = 0.012
-	comp.add_child(compass_needle)
-	_box(compass_needle, Vector3(0.005, 0.008, 0.045), Vector3(0, 0, -0.022),
-		Color(0.85, 0.12, 0.1))
-	_box(compass_needle, Vector3(0.005, 0.008, 0.045), Vector3(0, 0, 0.022),
-		Color(0.2, 0.2, 0.5))
-	for i in 8:
-		var a := TAU * float(i) / 8.0
-		_box(comp, Vector3(0.004, 0.006, 0.014),
-			Vector3(sin(a) * 0.044, 0.016, cos(a) * 0.044),
-			Color(0.25, 0.22, 0.18), Vector3(0, a, 0))
-	comp.rotation_degrees = Vector3(-30, 0, 5)
-	comp.position = Vector3(0.0, 0.05, 0.08)
-	comp.scale = Vector3(1.3, 1.3, 1.3)
-	comp.visible = false
-	hand_anchor.add_child(comp)
-	view_nodes["compass"] = comp
-	# Lanterne : anse, anneaux, verre, flamme et vraie lumière.
-	var lant := Node3D.new()
-	_cyl(lant, 0.008, 0.008, 0.12, Vector3(0, 0.15, 0), Color(0.3, 0.25, 0.15),
-		Vector3(0, 0, deg_to_rad(90)))
-	_cyl(lant, 0.04, 0.04, 0.01, Vector3(0, 0.09, 0), Color(0.25, 0.2, 0.1))
-	_cyl(lant, 0.04, 0.04, 0.01, Vector3(0, -0.04, 0), Color(0.25, 0.2, 0.1))
-	_cyl(lant, 0.035, 0.035, 0.12, Vector3(0, 0.025, 0), Color(0.9, 0.85, 0.6, 0.25))
-	lantern_flame = MeshInstance3D.new()
-	var fs := SphereMesh.new()
-	fs.radius = 0.015
-	fs.height = 0.03
-	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.3, 0.25, 0.15)
-	fs.material = fmat
-	lantern_flame.mesh = fs
-	lantern_flame.position.y = 0.02
-	lant.add_child(lantern_flame)
+	# Objets en main refaits (assets_items.gd), memes usages qu'a
+	# l'origine : longue-vue, boussole, lanterne, seau, carte, banane.
+	var poses := {
+		"spyglass": [Vector3(0.02, 0.02, -0.05), Vector3(-0.15, 0.1, 0.0)],
+		"compass": [Vector3(0.0, 0.02, 0.02), Vector3(-0.55, 0.0, 0.05)],
+		"lantern": [Vector3(0.05, 0.18, -0.02), Vector3(0.0, 0.2, 0.0)],
+		"bucket": [Vector3(0.0, -0.02, 0.0), Vector3(0.15, 0.0, 0.0)],
+		"map": [Vector3(-0.28, 0.08, -0.08), Vector3(-0.65, 0.15, 0.05)],
+		"fruit": [Vector3(0.0, 0.12, 0.0), Vector3(0.0, 0.0, 0.3)],
+	}
+	for key in poses:
+		var node: Node3D = Items.make_item(key)
+		node.position = poses[key][0]
+		node.rotation = poses[key][1]
+		node.visible = false
+		hand_anchor.add_child(node)
+		view_nodes[key] = node
+	compass_needle = (view_nodes["compass"] as Node3D).get_node("needle")
+	lantern_flame = (view_nodes["lantern"] as Node3D).get_node("flame")
+	bucket_handle = (view_nodes["bucket"] as Node3D).get_node("handle")
+	bucket_water = (view_nodes["bucket"] as Node3D).get_node("water")
 	lantern_light = OmniLight3D.new()
 	lantern_light.light_color = Color(1.0, 0.85, 0.5)
 	lantern_light.light_energy = 0.0
 	lantern_light.omni_range = 15.0
 	lantern_light.omni_attenuation = 1.0
-	lantern_light.position.y = 0.25
-	lant.add_child(lantern_light)
-	for i in 4:
-		var a := TAU * float(i) / 4.0 + 0.4
-		_cyl(lant, 0.006, 0.006, 0.13,
-			Vector3(cos(a) * 0.04, 0.025, sin(a) * 0.04),
-			Color(0.25, 0.20, 0.10))
-	lant.visible = false
-	hand_anchor.add_child(lant)
-	view_nodes["lantern"] = lant
-	# Seau : corps bois, deux cerclages, anse, échelle 2 comme l'original.
-	var bucket := Node3D.new()
-	_cyl(bucket, 0.06, 0.045, 0.1, Vector3.ZERO, Color(0.5, 0.4, 0.3))
-	_cyl(bucket, 0.062, 0.062, 0.008, Vector3(0, 0.03, 0), Color(0.35, 0.35, 0.3))
-	_cyl(bucket, 0.062, 0.062, 0.008, Vector3(0, -0.02, 0), Color(0.35, 0.35, 0.3))
-	_cyl(bucket, 0.004, 0.004, 0.1, Vector3(0, 0.08, 0), Color(0.35, 0.35, 0.3),
-		Vector3(0, 0, deg_to_rad(90)))
-	_cyl(bucket, 0.052, 0.052, 0.008, Vector3(0, 0.042, 0),
-		Color(0.15, 0.55, 0.70))
-	bucket.scale = Vector3(2.0, 2.0, 2.0)
-	bucket.position = Vector3(0.0, 0.0, 0.05)
-	bucket.visible = false
-	hand_anchor.add_child(bucket)
-	view_nodes["bucket"] = bucket
-	# Carte : parchemin incliné, îles et forts marqués. L'original
-	# rendait le terrain 2000 m dans un SubViewport ; ici la carte
-	# montre notre mer CTF, même usage, même posture en main.
-	var map_obj := Node3D.new()
-	var quad := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.35, 0.25)
-	qm.material = m.mat(Color(0.85, 0.78, 0.58), 0.95)
-	quad.mesh = qm
-	quad.rotation_degrees = Vector3(180, 0, 0)
-	map_obj.add_child(quad)
-	for isl in m.islands:
-		var dot := MeshInstance3D.new()
-		var dm := SphereMesh.new()
-		dm.radius = 0.012
-		dm.height = 0.006
-		dm.material = m.mat(Color(0.35, 0.55, 0.25), 0.9)
-		dot.mesh = dm
-		dot.position = Vector3(clampf(isl.pos.x / 900.0, -0.15, 0.15),
-			clampf(-isl.pos.y / 900.0, -0.10, 0.10), 0.004)
-		map_obj.add_child(dot)
-	for team in 2:
-		var mark := MeshInstance3D.new()
-		var mm := BoxMesh.new()
-		mm.size = Vector3(0.02, 0.02, 0.006)
-		mm.material = m.mat(m.TEAM_COLORS[team], 0.8)
-		mark.mesh = mm
-		mark.position = Vector3(clampf(m.bases[team].x / 900.0, -0.15, 0.15),
-			clampf(-m.bases[team].y / 900.0, -0.10, 0.10), 0.004)
-		map_obj.add_child(mark)
-	map_obj.position = Vector3(-0.2, 0.05, 0.0)
-	map_obj.rotation_degrees = Vector3(-40, 0, 5)
-	map_obj.visible = false
-	hand_anchor.add_child(map_obj)
-	view_nodes["map"] = map_obj
-	# Banane en main : capsule jaune inclinée à 45 degrés.
-	var fruit := Node3D.new()
-	var cap := MeshInstance3D.new()
-	var cm2 := CapsuleMesh.new()
-	cm2.radius = 0.02
-	cm2.height = 0.12
-	cm2.material = m.mat(Color(1.0, 0.9, 0.2), 0.8)
-	cap.mesh = cm2
-	cap.rotation_degrees.z = 45
-	fruit.add_child(cap)
-	for i in 3:
-		var seg := MeshInstance3D.new()
-		var sm := CapsuleMesh.new()
-		sm.radius = 0.016
-		sm.height = 0.09
-		sm.material = m.mat(Color(0.95, 0.82, 0.18), 0.8)
-		seg.mesh = sm
-		seg.position = Vector3(-0.025 + i * 0.025, -0.01, 0.01)
-		seg.rotation_degrees.z = 35 + i * 12
-		fruit.add_child(seg)
-	_cyl(fruit, 0.008, 0.012, 0.04, Vector3(0.045, 0.055, 0),
-		Color(0.35, 0.45, 0.18), Vector3(0, 0, -0.7))
-	fruit.visible = false
-	hand_anchor.add_child(fruit)
-	view_nodes["fruit"] = fruit
+	lantern_flame.add_child(lantern_light)
+
 
 func _build_wheel() -> void:
 	# Roue d'objets d'origine, script tel quel : Tab maintenu,
@@ -661,6 +515,7 @@ func equip(item_name: String) -> void:
 		if ammo[item_name] <= 0 and reload_left[item_name] <= 0.0:
 			reload_wait[item_name] = 0.4
 	swap_t = WeaponStats.SWAP_TIME
+	weapon_show_t = 3.0
 
 func cycle_weapon() -> void:
 	var order := ["pistol", "sniper", "saber"]
@@ -709,67 +564,82 @@ func nearest_pickup() -> Dictionary:
 # Méthodes appelées par Banana.gd et AmmoBox.gd d'origine.
 func add_banana(amount: int = 1) -> void:
 	fruit_count += amount
+	weapon_show_t = 2.0
 	m._show_msg("Banane ramassée (%d)." % fruit_count)
 
 func refill_ammo() -> void:
 	ammo = {"pistol": 1, "sniper": 1}
 	reload_left = {"pistol": 0.0, "sniper": 0.0}
 	reload_wait = {"pistol": 0.0, "sniper": 0.0}
+	weapon_show_t = 3.0
 	m._show_msg("Munitions refaites.")
 	m._play_ui("ui_switch")
 
 
 func _build_hud() -> void:
-	# HUD d'origine : sante et munitions en haut a gauche, heure et
-	# coordonnees en haut a droite, prompt au centre bas, point de visee.
-	# Pastilles encre et ombres du design system : lisible sur ciel clair.
-	if m.flag_label: m.flag_label.visible = false
-	for side in [-1.0, 1.0]:
-		if m.reload_bars.has(side): (m.reload_bars[side] as Control).visible = false
-		if m.reload_labels.has(side): (m.reload_labels[side] as Control).visible = false
-	if m.status_label: m.status_label.visible = false
-	if m.wind_label: m.wind_label.visible = false
-	if m.speed_label: m.speed_label.visible = false
-	if m.score_label:
-		m.score_label.add_theme_font_size_override("font_size", 22)
-	if m.objective_label:
-		m.objective_label.add_theme_font_size_override("font_size", 16)
+	# HUD epure facon Sea of Thieves : l'info par le monde, l'ecran
+	# seulement en contexte. Sante en segments bas gauche, arme et
+	# munitions bas droite, prompt une ligne, point de visee discret.
+	# Ni heure, ni coordonnees, ni pastilles permanentes.
 	var layer: Control = m.hud_root
-	if m.hp_bar:
-		DS.place(m.hp_bar, Control.PRESET_TOP_LEFT,
-			Vector2(20, 20), Vector2(260, 14))
-		DS.progress(m.hp_bar, DS.GREEN)
-	ammo_label = DS.hud_label(layer, "", 24, DS.CREAM)
-	ammo_label.position = Vector2(20, 42)
-	ammo_label.custom_minimum_size = Vector2(96, 38)
-	time_label = DS.hud_label(layer, "", 19, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_RIGHT)
-	DS.place(time_label, Control.PRESET_TOP_RIGHT,
-		Vector2(-140, 20), Vector2(120, 36))
-	coord_label = DS.hud_label(layer, "", 15, DS.MUTED,
-		HORIZONTAL_ALIGNMENT_RIGHT)
-	DS.place(coord_label, Control.PRESET_TOP_RIGHT,
-		Vector2(-140, 62), Vector2(120, 32))
+	health_bar = Control.new()
+	DS.place(health_bar, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -32), Vector2(196, 10))
+	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	health_bar.modulate.a = 0.0
+	health_bar.visible = false
+	health_bar.draw.connect(_draw_health)
+	layer.add_child(health_bar)
 	var dot := ColorRect.new()
-	dot.color = Color(DS.CREAM, 0.95)
-	DS.place(dot, Control.PRESET_CENTER, Vector2(-2, -2), Vector2(4, 4))
+	dot.color = Color(DS.CREAM, 0.6)
+	DS.place(dot, Control.PRESET_CENTER, Vector2(-1.5, -1.5), Vector2(3, 3))
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot.visible = false
 	layer.add_child(dot)
-	crosshair = Label.new()
-	crosshair.visible = false
-	layer.add_child(crosshair)
-	prompt_label = DS.hud_label(layer, "", 17, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_CENTER)
+	crosshair = dot
+	prompt_label = DS.hud_label(layer, "", 16, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER, false)
 	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-280, -104), Vector2(560, 40))
+		Vector2(-280, -104), Vector2(560, 32))
+	prompt_label.modulate.a = 0.0
 	prompt_label.visible = false
-	weapon_label = DS.hud_label(layer, "", 18, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_RIGHT)
+	weapon_label = DS.hud_label(layer, "", 17, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_RIGHT, false)
 	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
-		Vector2(-240, -64), Vector2(220, 38))
-	ship_label = DS.hud_label(layer, "", 16, DS.SAND)
+		Vector2(-240, -64), Vector2(220, 32))
+	weapon_label.modulate.a = 0.0
+	weapon_label.visible = false
+	ship_label = DS.hud_label(layer, "", 15, DS.SAND,
+		HORIZONTAL_ALIGNMENT_LEFT, false)
 	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -58), Vector2(320, 36))
+		Vector2(18, -70), Vector2(320, 30))
+	ship_label.modulate.a = 0.0
+	ship_label.visible = false
+
+# Sante en 5 segments inclines, remplissage partiel du segment
+# courant, couleur selon le niveau. Visible blesse ou en changement.
+func _draw_health() -> void:
+	var gap := 4.0
+	var seg_w := (health_bar.size.x - gap * 4.0) / 5.0
+	var h := 8.0
+	var slant := 3.0
+	var col := DS.health_color(hp)
+	for i in 5:
+		var x := float(i) * (seg_w + gap)
+		var pts := PackedVector2Array([
+			Vector2(x + slant, 1), Vector2(x + seg_w, 1),
+			Vector2(x + seg_w - slant, 1 + h), Vector2(x, 1 + h)])
+		health_bar.draw_colored_polygon(pts, Color(DS.INK, 0.45))
+		var frac := clampf((hp - float(i) * 20.0) / 20.0, 0.0, 1.0)
+		if frac > 0.0:
+			var w := seg_w * frac
+			var fill := PackedVector2Array([
+				Vector2(x + slant, 1), Vector2(x + w, 1),
+				Vector2(x + w - slant * frac, 1 + h), Vector2(x, 1 + h)])
+			health_bar.draw_colored_polygon(fill, col)
+		health_bar.draw_polyline(
+			PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]),
+			Color(DS.CREAM, 0.35), 1.0)
 
 func _touch_prompt(text: String) -> String:
 	# Meme prompt, gestes tactiles a la place des touches.
@@ -778,16 +648,17 @@ func _touch_prompt(text: String) -> String:
 	var out := text
 	out = out.replace("F >", "ACTION >").replace("[F]", "ACTION")
 	out = out.replace("F lâcher", "ACTION lâcher")
+	out = out.replace("F arrêter", "ACTION arrêter")
 	out = out.replace("F monter", "ACTION monter")
+	out = out.replace("F enjamber", "ACTION enjamber")
 	out = out.replace("clic tirer", "TIRER")
 	out = out.replace("G se propulser", "ACTION se propulser")
 	out = out.replace("Z monter · S descendre", "Joystick monter / descendre")
-	out = out.replace("Espace sauter", "SAUT sauter")
 	out = out.replace("Espace surface · Ctrl plonger",
 		"SAUT surface · joystick bas plonger")
-	out = out.replace("Q/D gouverner · Z/S voiles",
-		"Joystick gouverner et voiles")
-	out = out.replace("Z hisser · S carguer", "Joystick haut hisser, bas carguer")
+	out = out.replace("Espace surface", "SAUT surface")
+	out = out.replace("Q/D gouverner", "Joystick gouverner")
+	out = out.replace("Z hisser · S carguer", "Joystick hisser / carguer")
 	out = out.replace("viser ·", "glisser pour viser ·")
 	return out
 
@@ -1278,7 +1149,7 @@ func _update_crew(dt: float) -> void:
 			elif c.target_kind != "":
 				node.rotation.y = atan2(-(c.target_pos.x - c.world.x),
 					-(c.target_pos.z - c.world.z))
-			c.world.y = ground_height(Vector2(c.world.x, c.world.z))
+			c.world.y = ground_height_at(Vector2(c.world.x, c.world.z), c.world.y)
 			# Gardes solides : donjon, batiments et murs les arretent,
 			# le navmesh disque seul les laissait traverser.
 			c.world = m.resolve_colliders(c.world, 0.42)
@@ -1364,6 +1235,12 @@ func ground_height(p: Vector2) -> float:
 		if u > 13.0 and u < 45.5 and absf(v - 15.0) < 3.8:
 			best = maxf(best, 1.95)
 	return best
+
+# Sol complet : terrain/fort/quai plus sommet des rochers
+# franchissables (support_height dans main.gd). Sans ça le joueur
+# était repoussé des rochers et ne pouvait jamais tenir dessus.
+func ground_height_at(p: Vector2, feet_y: float) -> float:
+	return maxf(ground_height(p), m.support_height(p, feet_y))
 
 func player_world_pos() -> Vector3:
 	if mode == "deck" or mode == "climb":
@@ -1463,6 +1340,7 @@ func _use_fruit() -> void:
 	fruit_count -= 1
 	hp = clampf(hp + 40.0, 0.0, 100.0)
 	health_hide_t = 5.0
+	weapon_show_t = 3.0
 	m._show_msg("Banane mangée, +40 PV (%d restantes)." % fruit_count)
 	var node: Node3D = view_nodes.get("fruit")
 	if node:
@@ -1517,15 +1395,7 @@ func _sync_lantern() -> void:
 	if lantern_light:
 		lantern_light.light_energy = 4.0 if lantern_on else 0.0
 	if lantern_flame:
-		var mat := lantern_flame.material_override as StandardMaterial3D
-		if mat == null:
-			mat = (lantern_flame.mesh as SphereMesh).material as StandardMaterial3D
-		if mat:
-			mat.emission_enabled = lantern_on
-			mat.emission = Color(1.0, 0.85, 0.4)
-			mat.emission_energy_multiplier = 2.0 if lantern_on else 0.0
-			mat.albedo_color = Color(1.0, 0.85, 0.4) if lantern_on \
-				else Color(0.3, 0.25, 0.15)
+		lantern_flame.visible = lantern_on
 
 func _fire_weapon(w_name: String) -> void:
 	# Stats d'origine lues dans WeaponStats, rien d'inventé.
@@ -1542,6 +1412,7 @@ func _fire_weapon(w_name: String) -> void:
 		reload_wait[w_name] = 0.4
 		return
 	ammo[w_name] -= 1
+	weapon_show_t = 3.0
 	fire_left[w_name] = float(stats.fire_delay)
 	recoil_t = 0.0
 	pitch = clampf(pitch + (0.05 if w_name == "sniper" else 0.035), -1.35, 1.35)
@@ -1852,6 +1723,10 @@ func ship_control(ship: Dictionary, dt: float) -> void:
 		if ship.has("wheel"):
 			(ship.wheel as Node3D).rotation.z = lerpf(
 				(ship.wheel as Node3D).rotation.z, -turn * 1.5, dt * 3.0)
+	if ship.has("winch_rotor"):
+		(ship.winch_rotor as Node3D).rotation.x = -float(ship.sail_amount) * 6.0
+	if ship.has("capstan_rotor") and float(ship.get("anchor_t", 0.0)) > 0.0:
+		(ship.capstan_rotor as Node3D).rotation.y += dt * 2.2
 	ship.turn_rate = move_toward(ship.turn_rate,
 		turn * 0.55 * m.Logic.rudder_turn_factor(ship.rudder_timer), 1.4 * dt)
 	ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 9.0 + 0.25, 0.25, 1.0)
@@ -1934,6 +1809,8 @@ func update(dt: float) -> void:
 	recoil_t += dt
 	swap_t = maxf(0.0, swap_t - dt)
 	health_hide_t = maxf(0.0, health_hide_t - dt)
+	weapon_show_t = maxf(0.0, weapon_show_t - dt)
+	ship_show_t = maxf(0.0, ship_show_t - dt)
 	for w_name in weapon_slots:
 		fire_left[w_name] = maxf(0.0, fire_left[w_name] - dt)
 		if reload_wait[w_name] > 0.0:
@@ -1945,6 +1822,7 @@ func update(dt: float) -> void:
 			reload_left[w_name] -= dt
 			if reload_left[w_name] <= 0.0:
 				ammo[w_name] = 1
+				weapon_show_t = 2.5
 	# Respawn des bananes ramassées.
 	for pk in pickups:
 		if pk.respawn > 0.0:
@@ -1958,7 +1836,7 @@ func update(dt: float) -> void:
 			reset_player()
 			m._show_msg("De retour sur le pont, capitaine.")
 		_update_camera(dt)
-		_update_hud()
+		_update_hud(dt)
 		return
 	# Pas de régénération passive dans l'original : la banane soigne.
 	# Réglage des voiles à la station, ou Z/S à la barre.
@@ -2008,7 +1886,7 @@ func update(dt: float) -> void:
 				and under_player.playing:
 			under_player.stop()
 	_update_camera(dt)
-	_update_hud()
+	_update_hud(dt)
 
 func _push_out_of_hulls(pos: Vector3) -> Vector3:
 	# Coques solides en nage, au sol et en vol bas : on ne traverse
@@ -2107,7 +1985,7 @@ func _move_player(dt: float) -> bool:
 		# sous leur top, on passe au-dessus sinon.
 		world_pos = m.resolve_colliders(world_pos, 0.42)
 		var wy: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
-		var gy := ground_height(Vector2(world_pos.x, world_pos.z))
+		var gy := ground_height_at(Vector2(world_pos.x, world_pos.z), world_pos.y)
 		if world_pos.y <= wy + 0.2 and gy < wy:
 			mode = "swim"
 			world_pos.y = wy - 0.45
@@ -2162,12 +2040,16 @@ func _move_player(dt: float) -> bool:
 			mode = "world"
 		return input_v.length() > 0.1
 	# Monde : iles, forts, nage.
-	var ground_w := ground_height(Vector2(world_pos.x, world_pos.z))
+	var ground_w := ground_height_at(Vector2(world_pos.x, world_pos.z), world_pos.y)
 	var water_y: float = m.wave_height(Vector2(world_pos.x, world_pos.z), m.time)
 	if mode == "swim":
 		world_pos += wish * speed * dt
 		world_pos = m.resolve_colliders(world_pos, 0.5)
 		world_pos = _push_out_of_hulls(world_pos)
+		# Sol recalculé après déplacement : le bord d'un rocher
+		# marin monte vite, la fenêtre de sortie se ratait.
+		ground_w = maxf(ground_w, ground_height_at(
+			Vector2(world_pos.x, world_pos.z), world_pos.y))
 		# Surface, plongee Ctrl ou bouton tactile, remontee Espace,
 		# souffle limite, fond marin respecte.
 		var dive := Input.is_key_pressed(KEY_CTRL) or touch_dive
@@ -2187,8 +2069,9 @@ func _move_player(dt: float) -> bool:
 				m._show_msg("Tu manques d'air, remonte avec Espace !")
 		else:
 			breath = minf(12.0, breath + dt * 7.0)
-		# Sortie de l'eau seulement sur une pente douce, pas un mur.
-		if ground_w > water_y - 0.45 and ground_w < water_y + 0.55 \
+		# Sortie de l'eau seulement sur une pente douce ou le bord
+		# bas d'un rocher (step-up), pas un mur de quai ou de fort.
+		if ground_w > water_y - 0.45 and ground_w < water_y + 0.9 \
 				and world_pos.y < ground_w + 0.55:
 			mode = "world"
 			world_pos.y = ground_w
@@ -2197,6 +2080,8 @@ func _move_player(dt: float) -> bool:
 	world_pos += wish * speed * dt
 	world_pos = m.resolve_colliders(world_pos)
 	world_pos = _push_out_of_hulls(world_pos)
+	ground_w = maxf(ground_w, ground_height_at(
+		Vector2(world_pos.x, world_pos.z), world_pos.y))
 	if jump and world_pos.y <= ground_w + 0.08:
 		vel_y = JUMP_VELOCITY
 	vel_y -= GRAVITY * dt
@@ -2317,103 +2202,151 @@ func _update_camera(dt: float) -> void:
 		var saber: Node3D = view_nodes["saber"]
 		if swing_t < 0.55:
 			var t := swing_t / 0.55
-			saber.rotation = Vector3(0.3 - sin(t * PI) * 1.5,
-				-0.25 - sin(t * PI) * 0.9, 0.15)
+			saber.rotation = Vector3(-sin(t * PI) * 1.5, -sin(t * PI) * 0.9, 0.1)
 		else:
-			saber.rotation = Vector3(0.3, -0.25, 0.15)
+			saber.rotation = Vector3(0.0, 0.0, 0.1)
 	if compass_needle:
 		compass_needle.rotation.y = yaw  # l'aiguille rouge reste au nord
+	if bucket_handle:
+		bucket_handle.rotation.x = sin(m.time * 2.1) * 0.18
+	if bucket_water:
+		bucket_water.visible = float(m.ships[deck_ship].get("water", 0.0)) > 1.0
 	if lantern_light and item_raised and equipped == "lantern":
 		lantern_light.omni_range = 25.0
 	elif lantern_light:
 		lantern_light.omni_range = 15.0
 
 
-func _update_hud() -> void:
+func _update_hud(dt := 1.0 / 60.0) -> void:
 	if not prompt_label:
 		return
 	if m.game_state != "playing":
 		prompt_label.visible = false
+		if crosshair:
+			crosshair.visible = false
 		return
+	# Prompt contextuel minimal, une ligne : touche et verbe, le
+	# reste s'apprend au tutoriel et se relit en pause.
 	var st := nearest_station()
 	prompt = ""
 	if mode == "climb" and climb_kind == "hull":
-		prompt = "Echelle de coque : Z monter · S descendre · F enjamber ou redescendre"
+		prompt = "Échelle · Z monter · S descendre · F enjamber"
 	elif mode == "climb":
-		prompt = "Mat : Z monter · S descendre · F hune en haut, lacher sinon · Espace sauter"
-	elif mode == "fly":
-		prompt = "Canon humain !"
+		prompt = "Mât · Z monter · S descendre · F lâcher"
 	elif station == "helm":
-		prompt = "Barre : Q/D gouverner · Z/S voiles · F lâcher"
+		prompt = "Barre · Q/D gouverner · F lâcher"
 	elif station == "sail":
-		prompt = "Voiles : Z hisser · S carguer · F lâcher"
+		prompt = "Voiles · Z hisser · S carguer · F lâcher"
 	elif station == "repair":
-		var rship: Dictionary = m.ships[station_ship]
-		prompt = "Réparation : coque %d %% · planches %d · F arrêter" % [int(rship.hp), planks]
+		prompt = "Réparation · planches %d · F arrêter" % planks
 	elif station == "cannon":
-		prompt = "Canon : viser · clic tirer · G se propulser · F lâcher" \
-			if cannon_reload <= 0.0 else "Canon en rechargement…"
+		prompt = "Canon · clic tirer · G se propulser · F lâcher" \
+			if cannon_reload <= 0.0 else "Canon · rechargement…"
 	elif not nearest_hull_ladder().is_empty():
-		prompt = "F > monter par l'échelle de coque"
+		prompt = "F > échelle de coque"
 	elif not st.is_empty():
 		var pk2 := nearest_pickup()
 		if not pk2.is_empty() and float(pk2.dist) < float(st[5]):
-			prompt = "F > " + ("Ramasser la banane" if pk2.kind == "food" else "Refaire les munitions")
+			prompt = "F > " + ("banane" if pk2.kind == "food" else "munitions")
 		else:
 			prompt = String(st[4])
 	else:
 		var pk := nearest_pickup()
 		if not pk.is_empty():
-			prompt = "F > " + ("Ramasser la banane" if pk.kind == "food"
-				else "Refaire les munitions")
+			prompt = "F > " + ("banane" if pk.kind == "food"
+				else "munitions")
 		elif mode == "swim":
-			prompt = "Nage : Espace surface · Ctrl plonger · souffle %d s · échelle de coque puis F monter" % int(ceil(breath))
+			prompt = "Souffle %d s · Espace surface" % int(ceil(breath)) \
+				if breath < 8.0 else "Nage · Espace surface · Ctrl plonger"
 	prompt = _touch_prompt(prompt)
-	prompt_label.text = prompt
-	prompt_label.visible = prompt != ""
-	# Collisions tactile : prompt, arme et navire passent au-dessus
-	# du joystick et des boutons, jamais dessous.
+	if prompt != "":
+		prompt_label.text = prompt
+	prompt_label.modulate.a = DS.fade_toward(prompt_label.modulate.a,
+		0.95 if prompt != "" else 0.0, dt)
+	prompt_label.visible = prompt_label.modulate.a > 0.01
+	# Collisions tactile : prompt, arme, navire et sante passent
+	# au-dessus du joystick et des boutons, jamais dessous.
 	var vp := get_viewport().get_visible_rect().size
 	var prompt_w := minf(560.0, maxf(280.0, vp.x - 32.0))
-	prompt_label.custom_minimum_size = Vector2(prompt_w, 40)
-	prompt_label.size = Vector2(prompt_w, 40)
+	prompt_label.custom_minimum_size = Vector2(prompt_w, 32)
+	prompt_label.size = Vector2(prompt_w, 32)
 	var prompt_y := -268.0 if m.touch_mode else -104.0
 	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 40))
+		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 32))
 	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
-		Vector2(-240, -316 if m.touch_mode else -64), Vector2(220, 38))
+		Vector2(-240, -316 if m.touch_mode else -64), Vector2(220, 32))
 	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -272 if m.touch_mode else -58), Vector2(320, 36))
-	if equipped in weapon_slots:
-		ammo_label.text = "%d / ∞" % ammo[equipped]
-		ammo_label.visible = true
-	else:
-		ammo_label.visible = false
-	var t: float = fmod(0.35 + m.time / 480.0, 1.0)
-	time_label.text = "%02d:%02d" % [int(t * 24.0), int(fmod(t * 1440.0, 60.0))]
-	var pp := player_world_pos()
-	coord_label.text = "%d, %d" % [int(pp.x), int(pp.z)]
-	# Sante : toujours visible des qu'elle baisse, couleur selon le niveau.
-	if m.hp_bar:
-		m.hp_bar.value = hp
-		DS.progress(m.hp_bar, DS.health_color(hp))
-		var target_a := 1.0 if hp < 99.0 or health_hide_t > 0.0 else 0.35
-		m.hp_bar.modulate.a = lerpf(m.hp_bar.modulate.a, target_a, 0.08)
+		Vector2(18, -292 if m.touch_mode else -70), Vector2(320, 30))
+	DS.place(health_bar, Control.PRESET_BOTTOM_LEFT,
+		Vector2(36 if m.touch_mode else 18,
+			-252 if m.touch_mode else -32), Vector2(196, 10))
+	# Sante : pleine et stable, elle disparait. Blesse, soin ou
+	# banane en main, elle revient.
+	var health_target := 1.0 if hp < 99.0 or health_hide_t > 0.0 \
+		or equipped == "fruit" else 0.0
+	health_alpha = DS.fade_toward(health_alpha, health_target, dt)
+	health_bar.modulate.a = health_alpha
+	health_bar.visible = health_alpha > 0.01
+	if health_bar.visible:
+		health_bar.queue_redraw()
+	# Arme et munitions : au changement, au tir, au rechargement,
+	# arme levee. Sinon l'objet en main suffit. Drapeau porte :
+	# rappel discret permanent, il est dans le dos, invisible en FPS.
 	var names := {"pistol": "Pistolet", "sniper": "Eye of Reach",
 		"saber": "Sabre", "spyglass": "Longue-vue", "compass": "Boussole",
 		"lantern": "Lanterne", "map": "Carte", "bucket": "Seau",
 		"fruit": "Banane x%d" % fruit_count, "": ""}
-	weapon_label.text = String(names.get(equipped, ""))
-	if equipped in weapon_slots and reload_left[equipped] > 0.0:
-		weapon_label.text += " · rechargement…"
+	var weapon_text := String(names.get(equipped, ""))
+	var reloading: bool = equipped in weapon_slots \
+		and float(reload_left[equipped]) > 0.0
+	if equipped in weapon_slots:
+		weapon_text += " · " + ("●" if int(ammo[equipped]) > 0 else "○")
+	if reloading:
+		weapon_text += " · rechargement…"
 	if carrying:
-		weapon_label.text += " · drapeau rouge porté"
-	weapon_label.visible = weapon_label.text != ""
+		weapon_text += " · ◆ drapeau porté"
+	if weapon_text != "":
+		weapon_label.text = weapon_text
+	var weapon_target := 0.0
+	if weapon_text != "":
+		if weapon_show_t > 0.0 or item_raised or reloading:
+			weapon_target = 1.0
+		elif carrying:
+			weapon_target = 0.6
+	weapon_label.modulate.a = DS.fade_toward(
+		weapon_label.modulate.a, weapon_target, dt)
+	weapon_label.visible = weapon_label.modulate.a > 0.01
+	# Navire : aux stations et quand son etat change (coque, voiles,
+	# ancre, eau). Danger eau ou coque basse : reste affiche.
 	var ship: Dictionary = m.ships[0]
+	var water := float(ship.get("water", 0.0))
+	var sig := "%d|%d|%s|%d" % [int(round(ship.hp)),
+		int(round(float(ship.sail_amount) * 100.0)), ship.anchored,
+		int(round(water / 5.0))]
+	if last_ship_sig != "" and sig != last_ship_sig:
+		ship_show_t = 3.5
+	last_ship_sig = sig
 	ship_label.text = "Coque %d %% · voiles %d %%%s%s" % [int(ship.hp),
 		int(float(ship.sail_amount) * 100),
-		" · ancre jetee" if ship.anchored else " · %.0f noeuds" % (absf(ship.speed) * 0.9),
-		" · eau %d %%" % int(float(ship.get("water", 0.0))) if float(ship.get("water", 0.0)) > 3.0 else ""]
+		" · ancre jetée" if ship.anchored
+			else (" · %.0f noeuds" % (absf(ship.speed) * 0.9)
+				if station == "helm" else ""),
+		" · eau %d %%" % int(water) if water > 3.0 else ""]
+	var ship_target := 1.0 if station in ["helm", "sail", "repair"] \
+		or ship_show_t > 0.0 or water > 10.0 or ship.hp < 35.0 else 0.0
+	ship_label.modulate.a = DS.fade_toward(
+		ship_label.modulate.a, ship_target, dt)
+	ship_label.visible = ship_label.modulate.a > 0.01
+	# Point de visee : seulement arme en main ou au canon, jamais en
+	# visee longue-vue ou Eye of Reach (la lunette parle), ni roue
+	# ouverte, ni a la barre.
+	if crosshair:
+		crosshair.visible = dead_t <= 0.0 \
+			and station in ["", "cannon"] \
+			and mode not in ["climb", "fly"] \
+			and equipped in ["pistol", "sniper", "saber"] \
+			and not (item_raised and equipped in ["sniper", "spyglass"]) \
+			and not (wheel and wheel.is_open)
 
 
 # --- Jolt Physics et NavigationServer (Recast natif) -------------------

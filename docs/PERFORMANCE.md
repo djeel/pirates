@@ -1,5 +1,92 @@
 # Performance, mesures
 
+## Passe optimisation mesurée, 2026-12-19
+
+Base : main commité d8f9d87 (merge orientation), avant intégration
+des stations et items refaits. Godot 4.4.1, GL Compatibility, Jolt,
+partie bots contre bots. `perf_report.gd` rapporte maintenant aussi
+les MeshInstance, triangles et casters d'ombre par catégorie.
+`perf_smoke.gd` verrouille les seuils, `perf_capture.gd` refait les
+mêmes cadrages avant/après pour la non-régression visuelle.
+
+Constat avant passe : 600 MeshInstance, contre 278 la veille. Deux
+postes expliquent l'essentiel. Les échelles de navire, 44 petites
+pièces par navire soit 264 MeshInstance, cylindres aux 64 segments
+par défaut de Godot. Et les items de viewmodel, 72 pièces et
+110 102 triangles aux mêmes segments par défaut, presque toutes
+invisibles à un instant donné.
+
+Changements, dans `main.gd` seulement, après `fps.setup` :
+plafond de segments sur les primitives de navire (cylindre 10,
+sphère 12x8) et de viewmodel (20, 16x8), fusion par matériau des
+pièces statiques sous les racines anonymes de navire (les racines
+nommées stations/items et les noeuds à script sont exclus, mesh
+fusionné partagé entre les 6 navires), ombres coupées pour
+l'écume plate et les pièces émissives (lanternes, fenêtres,
+pointes de bouées). La végétation et les rochers des îles sont
+déjà fusionnés par île et cullés par distance de détail : les
+instancier serait un recul, rien à gagner là.
+
+Statique headless, 60 frames après chauffe :
+
+| Qualité | MeshInstance avant > après | Triangles avant > après | Casters avant > après |
+| --- | ---: | ---: | ---: |
+| basse | 600 > 342 | 530 055 > 274 935 | 582 > 308 |
+| normale | 600 > 342 | 571 271 > 316 151 | 582 > 308 |
+| haute | 600 > 342 | 628 871 > 373 751 | 593 > 319 |
+
+Surfaces 594 > 336, meshes uniques 523 > 260, noeuds 1 150 > 892.
+Par catégorie en normale : navires et bots 481 > 223 MeshInstance
+et 340 286 > 180 878 triangles, items viewmodel 110 102 > 14 390
+triangles à 72 pièces inchangées, îles 101 597 triangles inchangés
+(déjà fusionnés), forts et navigation inchangés en triangles.
+
+Rendu Xvfb 640x360, 30 frames après 60 de chauffe, mêmes
+conditions avant/après. Rendu logiciel sans GPU : les draw calls
+et primitives sont des compteurs moteur valables partout, les
+millisecondes ne disent rien du FPS sur une vraie machine et la
+machine était partagée avec d'autres travaux pendant la mesure.
+
+| Qualité | Draw calls avant > après | Primitives avant > après | ms/frame logiciel avant > après |
+| --- | ---: | ---: | ---: |
+| basse | 132 > 109 | 114 124 > 100 357 | 336 > 391 |
+| normale | 691 > 383 | 507 248 > 316 855 | 1 680 > 700 |
+
+En basse, sans ombres et avec culling de frustum, une partie des
+échelles était déjà hors champ : le gain y est plus petit, et le
+temps logiciel y est noyé dans le bruit de charge. En normale, le
+poste dominant reste les ombres directionnelles en 4 splits :
+chaque caster visible est redessiné dans les splits, d'où le poids
+des 274 casters supprimés. Temps de frame headless (logique CPU
+seule) non discriminant sous charge partagée : avant 11,9 et
+20,1 ms, après 15,5 et 19,7 ms, en alternance mêmes conditions.
+
+Captures de non-régression relues, mêmes cadrages avant/après
+(pont et fort, échelle du grand mat, arche et île, cabestan et
+viewmodel pistolet) : aucun changement visible, facettes des
+barreaux et du canon du pistolet inchangées à l'écran.
+
+Ce qui reste coûteux, par ordre : les ombres 4 splits en normale
+et haute, l'océan (73 728 triangles en normale, 131 072 en haute,
+cellule de 6,4 m pour une houle la plus courte de 9,5 m, réduire
+la subdivision changerait la houle visible), la végétation des
+îles (101 597 triangles, cullée au-delà de 430 m en normale), les
+voiles en shader par navire (30 planes, non fusionnables, le
+shader déforme en espace local). Limites : aucune mesure GPU ou
+navigateur, viewmodel invisible en partie bots donc son gain est
+compté en triangles statiques et en ombres, pas en draw calls
+mesurés, et les stations/items en cours d'intégration ajouteront
+des pièces que `perf_smoke.gd` surveillera.
+
+Relancer :
+
+```bash
+godot --headless --path godot_project -s tests/perf_report.gd -- normale 60
+xvfb-run godot --path godot_project --resolution 640x360 -s tests/perf_report.gd -- normale 30
+godot --headless --path godot_project -s tests/perf_smoke.gd
+PERF_CAP_DIR=/tmp/perf-cap xvfb-run godot --path godot_project --resolution 960x540 -s tests/perf_capture.gd
+```
+
 ## Passe bots et web, 2026-12-18 au soir
 
 Godot 4.4.1, GL Compatibility, Jolt. Mesures statiques headless

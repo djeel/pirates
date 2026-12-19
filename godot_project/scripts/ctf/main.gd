@@ -40,10 +40,17 @@ var cam_yaw := 0.0
 var cam_pitch := 0.42
 var msg_label: Label
 var score_label: Label
-var flag_label: Label
-var hp_bar: ProgressBar
-var speed_label: Label
+var top_panel: PanelContainer
 var minimap: Control
+# HUD epure : score et objectif en banniere contextuelle (debut,
+# vol, retour, capture), message monde bref, marqueurs discrets.
+# Rien de permanent a l'ecran, l'info vit dans le monde.
+var hud_banner_t := 0.0
+var msg_t := 0.0
+var marker_flash_t := 0.0
+var last_objective_key := ""
+var minimap_enabled := false  # option reglages, masquee par defaut
+var minimap_buttons := {}
 var end_panel: PanelContainer
 var end_label: Label
 var rng := RandomNumberGenerator.new()
@@ -64,8 +71,13 @@ var quality_shadow_blur := 1.6
 var quality_glow_intensity := 0.22
 var quality_vignette := 0.16
 var quality_fog_end := 1100.0
-var day_cycle_seconds := 600.0  # comme la premiere version
-var day_phase := 0.12  # matin clair franc, soleil deja haut
+# Cycle 270 s (retour Jules 2026-12-19 : 600 s = quasi figé).
+# Départ phase 0,08 matin clair, midi vers 60 s, coucher vers 200 s,
+# nuit étoilée pleine vers 227-248 s, aube puis matin à 270 s.
+const DAY_START_PHASE := 0.08
+var day_cycle_seconds := 270.0
+var day_phase := DAY_START_PHASE
+var night_factor := 0.0  # 0 jour, 1 nuit pleine, calculé dans _update_sky
 var quality_particle_ratio := 0.75
 var quality_wake_interval := 0.11
 var quality_dyn_floor := 0.55
@@ -87,7 +99,6 @@ var dusk_lamps: Array = []
 # arriere pour le joueur qui part vers le centre).
 var wind_to := PI / 2.0
 var wind_strength := 1.0
-var wind_label: Label
 var cam_dist := 46.0
 var cam_dist_target := 46.0
 var cam_shake := 0.0
@@ -95,10 +106,8 @@ var soft_texture: Texture2D
 var wake_mat: ShaderMaterial
 
 # --- Passe 7 : combat ---
-# Bordées independantes, arcs de visee au sol, jauges HUD par bord.
-var reload_bars := {}  # -1 bâbord, 1 tribord > ProgressBar
-var reload_labels := {}
-var status_label: Label
+# Bordees independantes, arcs de visee au sol. Pas de jauges HUD :
+# le rechargement se lit sur les canons et le prompt de station.
 
 # --- Passe 8 : bots coordonnes, difficulte ---
 # difficulty est le point d'entree du futur menu (passe 9) :
@@ -247,6 +256,7 @@ func _ready() -> void:
 	fps = preload("res://scripts/ctf/fps.gd").new()
 	add_child(fps)
 	fps.setup(self)
+	_optimize_static_scene()
 	_report_mesh_counts()
 	_setup_audio()
 	_apply_audio_volumes()
@@ -255,7 +265,6 @@ func _ready() -> void:
 		game_state = "playing"
 	else:
 		_show_menu()
-	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
 
 func _build_environment() -> void:
 	var we := WorldEnvironment.new()
@@ -353,9 +362,38 @@ func _build_vignette() -> void:
 
 # Applique la palette du cycle : soleil, fill, ciel, fog, eau, lanternes.
 # Appelee chaque frame, cout faible (lerps de couleurs et uniforms).
+# 0 le jour, 1 en nuit pleine : monte au coucher (phase 0,84 > 0,92),
+# pleine jusqu'au bouclage, redescend à l'aube (0,005 > 0,07) pour
+# retrouver le matin clair de départ à 0,08 sans saut.
+func _night_factor(p: float) -> float:
+	if p >= 0.84 and p < 0.92:
+		return smoothstep(0.84, 0.92, p)
+	if p >= 0.92 or p < 0.005:
+		return 1.0
+	if p < 0.07:
+		return 1.0 - smoothstep(0.005, 0.07, p)
+	return 0.0
+
 func _update_sky(dt: float) -> void:
 	day_phase = fposmod(day_phase + dt / day_cycle_seconds, 1.0)
 	var pal: Dictionary = Logic.day_palette(day_phase)
+	# La palette d'origine ne descend qu'à un crépuscule doux
+	# (étoiles 0,45 max) : on creuse la nuit ici, avec planchers
+	# pour ne jamais tomber en nuit noire. Lanterne utile, pas vitale.
+	night_factor = _night_factor(day_phase)
+	var night := night_factor
+	var stars := maxf(float(pal.star_strength), night * 0.7)
+	var sky_top: Color = (pal.sky_top as Color).lerp(Color(0.03, 0.07, 0.22), night * 0.78)
+	var sky_horizon: Color = (pal.sky_horizon as Color).lerp(Color(0.09, 0.15, 0.33), night * 0.68)
+	var sun_color: Color = (pal.sun_color as Color).lerp(Color(0.78, 0.85, 1.0), night * 0.75)
+	var sun_energy := maxf(float(pal.sun_energy) * (1.0 - 0.62 * night), 0.38)
+	var ambient_energy := maxf(float(pal.ambient_energy) * (1.0 - 0.28 * night), 0.34)
+	var ambient_color: Color = (pal.ambient_color as Color).lerp(Color(0.42, 0.52, 0.78), night * 0.6)
+	var fog_color: Color = (pal.fog_color as Color).lerp(Color(0.10, 0.16, 0.32), night * 0.65)
+	var cloud_lit: Color = (pal.cloud_lit as Color).lerp(Color(0.22, 0.28, 0.48), night * 0.8)
+	var cloud_shadow: Color = (pal.cloud_shadow as Color).lerp(Color(0.08, 0.11, 0.24), night * 0.75)
+	var water_deep: Color = (pal.water_deep as Color).lerp(Color(0.01, 0.05, 0.16), night * 0.55)
+	var water_shallow: Color = (pal.water_shallow as Color).lerp(Color(0.02, 0.14, 0.30), night * 0.55)
 	var elev := deg_to_rad(float(pal.elevation_deg))
 	# Azimut continu sur le cycle complet, pas de saut au bouclage.
 	# Matin : soleil nord-est, faces visibles en cap a l'est.
@@ -364,46 +402,46 @@ func _update_sky(dt: float) -> void:
 	sun_dir = Vector3(cos(elev) * sin(azim), sin(elev), cos(elev) * cos(azim)).normalized()
 	if sun_light:
 		sun_light.basis = Basis.looking_at(-sun_dir, Vector3.UP)
-		sun_light.light_color = pal.sun_color
-		sun_light.light_energy = float(pal.sun_energy)
+		sun_light.light_color = sun_color
+		sun_light.light_energy = sun_energy
 	if fill_light:
 		var fill_dir := Vector3(-sun_dir.x, 0.85, -sun_dir.z).normalized()
 		fill_light.basis = Basis.looking_at(-fill_dir, Vector3.UP)
 		# Plus de fill quand le soleil est bas : faces opposees lisibles.
-		fill_light.light_energy = lerpf(0.28, 0.16, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0))
-		fill_light.light_color = (pal.sky_top as Color).lerp(Color(0.85, 0.88, 0.95), 0.45)
+		fill_light.light_energy = lerpf(0.28, 0.16, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0)) + night * 0.06
+		fill_light.light_color = sky_top.lerp(Color(0.85, 0.88, 0.95), 0.45)
 	if sky_mat:
 		sky_mat.set_shader_parameter("sky_time", time)
 		sky_mat.set_shader_parameter("sun_dir", sun_dir)
-		sky_mat.set_shader_parameter("sun_color", pal.sun_color)
-		sky_mat.set_shader_parameter("sky_top", pal.sky_top)
-		sky_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
-		sky_mat.set_shader_parameter("cloud_lit", pal.cloud_lit)
-		sky_mat.set_shader_parameter("cloud_shadow", pal.cloud_shadow)
-		sky_mat.set_shader_parameter("star_strength", float(pal.star_strength))
-		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, 0.62, -sun_dir.z).normalized())
+		sky_mat.set_shader_parameter("sun_color", sun_color)
+		sky_mat.set_shader_parameter("sky_top", sky_top)
+		sky_mat.set_shader_parameter("sky_horizon", sky_horizon)
+		sky_mat.set_shader_parameter("cloud_lit", cloud_lit)
+		sky_mat.set_shader_parameter("cloud_shadow", cloud_shadow)
+		sky_mat.set_shader_parameter("star_strength", stars)
+		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, lerpf(0.62, 0.85, night), -sun_dir.z).normalized())
 		sky_mat.set_shader_parameter("sun_height", sun_dir.y)
-		sky_mat.set_shader_parameter("ground_color", (pal.water_deep as Color).lerp(pal.fog_color, 0.35))
+		sky_mat.set_shader_parameter("ground_color", water_deep.lerp(fog_color, 0.35))
 	if env_ref:
-		env_ref.ambient_light_energy = float(pal.ambient_energy)
-		env_ref.ambient_light_color = pal.ambient_color
-		env_ref.fog_light_color = pal.fog_color
+		env_ref.ambient_light_energy = ambient_energy
+		env_ref.ambient_light_color = ambient_color
+		env_ref.fog_light_color = fog_color
 		env_ref.adjustment_saturation = float(pal.saturation)
 		env_ref.adjustment_contrast = float(pal.contrast)
-		env_ref.tonemap_exposure = float(pal.exposure)
+		env_ref.tonemap_exposure = float(pal.exposure) + night * 0.03
 	if vignette_mat:
 		vignette_mat.set_shader_parameter("strength",
-			quality_vignette + float(pal.star_strength) * 0.14)
+			quality_vignette + stars * 0.06)
 	# Eau de la passe 4 : memes teintes que le ciel du moment.
 	if water_mat:
 		water_mat.set_shader_parameter("sun_dir", sun_dir)
-		water_mat.set_shader_parameter("sun_color", pal.sun_color)
-		water_mat.set_shader_parameter("sky_horizon", pal.sky_horizon)
-		water_mat.set_shader_parameter("sky_zenith", pal.sky_top)
-		water_mat.set_shader_parameter("deep_color", pal.water_deep)
-		water_mat.set_shader_parameter("shallow_color", pal.water_shallow)
-	# Lanternes et phares montent au crepuscule doux.
-	var lamp_energy := lerpf(0.85, 2.1, float(pal.star_strength))
+		water_mat.set_shader_parameter("sun_color", sun_color)
+		water_mat.set_shader_parameter("sky_horizon", sky_horizon)
+		water_mat.set_shader_parameter("sky_zenith", sky_top)
+		water_mat.set_shader_parameter("deep_color", water_deep)
+		water_mat.set_shader_parameter("shallow_color", water_shallow)
+	# Lanternes et phares montent avec la nuit : repères lisibles.
+	var lamp_energy := lerpf(0.85, 2.6, stars)
 	for lamp in dusk_lamps:
 		(lamp as OmniLight3D).light_energy = lamp_energy
 
@@ -556,6 +594,11 @@ func _bld_finish(b: Dictionary, parent: Node3D, mats: Dictionary) -> int:
 		var mi := MeshInstance3D.new()
 		mi.mesh = (entry[0] as SurfaceTool).commit()
 		mi.material_override = mats[key]
+		# Ecume plate sur l'eau et pieces emissives (lanternes,
+		# fenetres, pointes de bouees) : leur ombre est invisible,
+		# les sortir des splits d'ombre ne change pas le rendu.
+		if key in ["foam", "emissive"]:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(mi)
 		made += 1
 	return made
@@ -891,7 +934,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		var y := _island_height(cfg, p)
 		var rad := lrng.randf_range(1.2, 3.4) if shore else lrng.randf_range(0.9, 2.2)
 		var col := Color(0.40, 0.39, 0.37).lerp(Color(0.56, 0.53, 0.48), lrng.randf())
-		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "bottom": y - rad * 0.65, "kind": "rocher"})
+		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "bottom": y - rad * 0.65, "base": y, "climb": true, "kind": "rocher"})
 		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
 
 func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
@@ -1223,7 +1266,7 @@ func _build_navigation() -> void:
 			var off := Vector3(lrng.randf_range(-3.4, 3.4), 0, lrng.randf_range(-3.4, 3.4))
 			var rad := lrng.randf_range(2.2, 4.2)
 			var col := Color(0.42, 0.41, 0.39).lerp(Color(0.58, 0.55, 0.50), lrng.randf())
-			colliders.append({"pos": p + Vector2(off.x, off.z), "r": rad * 0.85, "top": rad * 1.6, "bottom": -rad * 0.7, "kind": "rocher marin"})
+			colliders.append({"pos": p + Vector2(off.x, off.z), "r": rad * 0.85, "top": rad * 1.6, "bottom": -rad * 0.7, "base": 0.0, "climb": true, "kind": "rocher marin"})
 			_add_sphere(b, "veg", Vector3(p.x, 0, p.y) + off + Vector3(0, rad * 0.55, 0), Vector3(rad, rad * lrng.randf_range(0.9, 1.5), rad * 0.85), col, 7, 5, 0.36, lrng, lrng.randf() * TAU)
 	# Arche rocheuse au nord de l'ile centrale : on peut passer dessous.
 	var arch_z := -40.0
@@ -1265,6 +1308,138 @@ func _report_mesh_counts() -> void:
 		ship_count = _count_mesh_instances(ships[0].node)
 	print("[pirates] MeshInstance total=%d iles=%s forts=%s navire=%d" % [
 		_count_mesh_instances(self), str(per_island), str(per_fort), ship_count])
+
+# --- Passe performance 2026-12-19, mesures dans docs/PERFORMANCE.md ---
+# Deux postes trouves par perf_report sur le main commite : les
+# echelles de navire en 44 petites pieces par navire (264
+# MeshInstance, cylindres aux 64 segments par defaut de Godot), et
+# les items de viewmodel aux memes segments par defaut (110 102
+# triangles pour 72 pieces, presque toutes invisibles). La passe
+# ci-dessous tourne apres fps.setup, sans toucher fps.gd : elle
+# plafonne les segments des primitives et fusionne les pieces
+# statiques par materiau. Rendu identique aux facettes pres sur des
+# pieces de quelques centimetres.
+
+var _fused_static_cache := {}
+
+func _clamp_primitive_segments(node: Node, cyl_max: int,
+		sphere_radial: int, sphere_rings: int, capsule_radial: int,
+		seen: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mesh := (node as MeshInstance3D).mesh
+		if mesh and not seen.has(mesh.get_instance_id()):
+			seen[mesh.get_instance_id()] = true
+			if mesh is CylinderMesh:
+				var c := mesh as CylinderMesh
+				c.radial_segments = mini(c.radial_segments, cyl_max)
+			elif mesh is SphereMesh:
+				var s := mesh as SphereMesh
+				s.radial_segments = mini(s.radial_segments, sphere_radial)
+				s.rings = mini(s.rings, sphere_rings)
+			elif mesh is CapsuleMesh:
+				var cap := mesh as CapsuleMesh
+				cap.radial_segments = mini(cap.radial_segments, capsule_radial)
+				cap.rings = mini(cap.rings, 6)
+			elif mesh is TorusMesh:
+				var t := mesh as TorusMesh
+				t.rings = mini(t.rings, 24)
+				t.ring_segments = mini(t.ring_segments, 8)
+	for child in node.get_children():
+		_clamp_primitive_segments(child, cyl_max, sphere_radial,
+			sphere_rings, capsule_radial, seen)
+
+# Fusionne, sous chaque racine anonyme directe du navire (nom
+# automatique, sans script), les pieces MeshInstance sans script ni
+# enfant, par materiau, ombre et distance de visibilite egales.
+# Les racines nommees (stations, items) et les noeuds a script
+# (pickups, roue) sont laisses tels quels : rien d'anime ni de
+# reference ailleurs ne peut etre fusionne par erreur.
+func _fuse_anonymous_static(ship_root: Node3D) -> void:
+	for child in ship_root.get_children():
+		if not child is Node3D or child is MeshInstance3D:
+			continue
+		if child.get_script() != null:
+			continue
+		if not String(child.name).begins_with("@"):
+			continue
+		var pieces: Array = []
+		var ok := true
+		for gc in child.get_children():
+			if not gc is MeshInstance3D or gc.get_script() != null \
+					or gc.get_child_count() > 0:
+				ok = false
+				break
+			pieces.append(gc)
+		if not ok or pieces.size() < 6:
+			continue
+		var groups := {}
+		for mi in pieces:
+			var material: Material = mi.material_override
+			if material == null and mi.mesh \
+					and mi.mesh.get_surface_count() > 0:
+				material = mi.mesh.surface_get_material(0)
+			if material == null or material is ShaderMaterial:
+				continue
+			var key := "%d|%d|%.1f" % [material.get_instance_id(),
+				mi.cast_shadow, mi.visibility_range_end]
+			if not groups.has(key):
+				groups[key] = {"material": material, "pieces": []}
+			groups[key].pieces.append(mi)
+		for key in groups:
+			var group: Dictionary = groups[key]
+			var group_pieces: Array = group.pieces
+			if group_pieces.size() < 4:
+				continue
+			# Signature complete des pieces : les 6 navires partagent
+			# le meme mesh fusionne, aucune collision entre formes
+			# differentes de meme nombre de pieces.
+			var sig := ""
+			for mi in group_pieces:
+				sig += "%s;%s|" % [str(mi.transform),
+					str(mi.mesh.get_aabb().size)]
+			var cache_key := sig.hash()
+			var mesh: Mesh
+			if _fused_static_cache.has(cache_key):
+				mesh = _fused_static_cache[cache_key]
+			else:
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				for mi in group_pieces:
+					for surf in mi.mesh.get_surface_count():
+						st.append_from(mi.mesh, surf, mi.transform)
+				mesh = st.commit()
+				_fused_static_cache[cache_key] = mesh
+			var node := MeshInstance3D.new()
+			node.mesh = mesh
+			node.material_override = group.material
+			node.cast_shadow = group_pieces[0].cast_shadow
+			node.visibility_range_end = group_pieces[0].visibility_range_end
+			child.add_child(node)
+			for mi in group_pieces:
+				child.remove_child(mi)
+				mi.queue_free()
+
+func _optimize_static_scene() -> void:
+	var seen := {}
+	for ship in ships:
+		var ship_node := ship.node as Node3D
+		# Pieces de pont petites et vues de loin : 10 segments
+		# suffisent, les primitives par defaut en ont 64.
+		_clamp_primitive_segments(ship_node, 10, 12, 8, 12, seen)
+		_fuse_anonymous_static(ship_node)
+		# Fenetres et lanternes emissives fusionnees du navire :
+		# ombre invisible, hors des splits d'ombre.
+		for child in ship_node.get_children():
+			if child is MeshInstance3D:
+				var m := (child as MeshInstance3D).material_override
+				if m is StandardMaterial3D \
+						and (m as StandardMaterial3D).emission_enabled:
+					(child as MeshInstance3D).cast_shadow = \
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if cam:
+		# Viewmodel vu de tres pres : plafond plus doux, toujours
+		# loin des 64 segments par defaut.
+		_clamp_primitive_segments(cam, 20, 16, 8, 16, seen)
 
 
 func _make_flag(color: Color, w: float) -> Node3D:
@@ -2010,6 +2185,38 @@ func _collider_center(c: Dictionary, p2: Vector2) -> Vector2:
 		return a + ab * t
 	return c.pos
 
+# Rochers franchissables (retour Jules 2026-12-19 : impossible de
+# monter dessus, ça repoussait). Avant : cylindre plein, poussée
+# horizontale pure, et le sol ne connaissait jamais le sommet, donc
+# même en sautant dessus on était éjecté de côté en retombant.
+# Maintenant : surface en dôme (base au bord, top au centre, profil
+# adouci au bord), support_height donne le sol sur le rocher, et
+# resolve laisse entrer si les pieds sont à step-up près de la
+# surface sous le bord du corps. Pente type île : hauteur/rayon
+# environ 1,28, franchissable en marchant ; le glissement tangentiel
+# de la poussée circulaire reste pour les obstacles raides.
+const ROCK_STEP_UP := 0.9
+
+func rock_surface(c: Dictionary, p2: Vector2) -> float:
+	var base := float(c.get("base", float(c.get("bottom", 0.0))))
+	var t := clampf(p2.distance_to(c.pos) / maxf(float(c.r), 0.01), 0.0, 1.0)
+	return base + (float(c.top) - base) * pow(sqrt(maxf(0.0, 1.0 - t * t)), 1.8)
+
+# Hauteur de sol offerte par les rochers sous p2, -999 si aucune.
+# Acceptée si la surface est à step-up au-dessus des pieds ou plus
+# bas (debout dessus, chute dessus, sortie de nage sur le bord).
+func support_height(p2: Vector2, feet_y: float) -> float:
+	var best := -999.0
+	for c in _collider_candidates(p2 - Vector2(2, 2), p2 + Vector2(2, 2)):
+		if not bool(c.get("climb", false)) or c.has("a"):
+			continue
+		if p2.distance_squared_to(c.pos) > float(c.r) * float(c.r):
+			continue
+		var surf := rock_surface(c, p2)
+		if surf <= feet_y + ROCK_STEP_UP:
+			best = maxf(best, surf)
+	return best
+
 # Pousse un point hors des colliders circulaires et des murs segment.
 # pos.y = pieds : ignore si pieds au-dessus du top, ou tete (pieds+1,7)
 # sous le bottom (nage profonde sous un rocher de rivage).
@@ -2020,6 +2227,18 @@ func resolve_colliders(pos: Vector3, radius := 0.42) -> Vector3:
 		for c in _collider_candidates(p2 - Vector2(2, 2), p2 + Vector2(2, 2)):
 			if pos.y > float(c.top) or pos.y + 1.7 < float(c.get("bottom", -999.0)):
 				continue
+			if bool(c.get("climb", false)) and not c.has("a"):
+				# Surface sous le bord du corps, pas sous le centre :
+				# on enjambe le bord bas du dôme, puis le support
+				# fait monter. Trop raide ou trop haut : bloqué.
+				var edge := p2 + (Vector2(c.pos) - p2).normalized() * -radius \
+					if p2.distance_squared_to(c.pos) > 0.0001 else p2
+				# Garde anti-traversée : si la surface sous le centre
+				# est très au-dessus des pieds (terrain en contrebas),
+				# on bloque au lieu de laisser traverser le rocher.
+				if pos.y >= rock_surface(c, edge) - ROCK_STEP_UP \
+						and rock_surface(c, p2) <= pos.y + ROCK_STEP_UP + 0.35:
+					continue
 			var center := _collider_center(c, p2)
 			var min_d: float = float(c.r) + radius
 			var d := p2 - center
@@ -2342,10 +2561,25 @@ func _play_ui(name: String) -> void:
 	p.finished.connect(p.queue_free)
 
 func _show_msg(t: String) -> void:
+	# Message monde bref : plein 2,6 s puis fondu, jamais permanent.
 	if msg_label:
 		msg_label.text = t
 		msg_label.visible = t != ""
 		msg_label.modulate.a = 1.0
+		msg_t = 3.4 if t != "" else 0.0
+
+# Banniere score et objectif : seulement quand l'etat de la partie
+# change (debut, vol, retour, capture), puis elle s'efface. La pause
+# reste l'endroit ou relire score et objectif a tout moment.
+func _show_hud_banner(seconds := 4.5) -> void:
+	hud_banner_t = maxf(hud_banner_t, seconds)
+	marker_flash_t = maxf(marker_flash_t, seconds)
+
+func _objective_key() -> String:
+	var mine: Dictionary = logic.flags[0]
+	var theirs: Dictionary = logic.flags[1]
+	return "%d:%d|%d,%s|%d,%s" % [logic.score[0], logic.score[1],
+		mine.carrier, mine.dropped, theirs.carrier, theirs.dropped]
 
 
 # Detection plateforme : sur le web, un pointeur grossier (mobile,
@@ -2452,6 +2686,26 @@ func _build_touch_ui() -> void:
 func _refresh_touch_visibility() -> void:
 	if touch_root:
 		touch_root.visible = touch_mode and game_state == "playing"
+	_update_touch_hud()
+
+# Tactile epure : seuls les boutons utiles au contexte, transparents
+# au repos, pleins sous le doigt. CANON G et PLONGER ne recouvrent
+# plus ACTION et TIRER en permanence.
+func _update_touch_hud() -> void:
+	if not touch_root or not touch_root.visible:
+		return
+	for btn_name in touch_buttons:
+		var btn := touch_buttons[btn_name] as Button
+		match String(btn_name):
+			"CANON G":
+				btn.visible = fps != null and fps.station == "cannon"
+			"PLONGER":
+				btn.visible = fps != null and fps.mode == "swim"
+			_:
+				btn.visible = true
+		btn.modulate.a = 0.95 if btn.button_pressed else 0.5
+	if joy_base:
+		joy_base.modulate.a = 0.95 if joy_touch_id != -1 else 0.55
 
 # Resolution dynamique : si le FPS moyen passe sous 45 pendant 2 s,
 # on baisse l'echelle de rendu 3D par paliers, on la remonte si le
@@ -2488,73 +2742,39 @@ func _build_hud() -> void:
 	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(hud_root)
 	var layer_root := hud_root
-	# Score et objectif dans une pastille encre : lisibles sur ciel clair.
-	var top_panel := PanelContainer.new()
+	# Banniere score et objectif : pastille encre, mais seulement en
+	# contexte (voir _show_hud_banner), invisible au repos.
+	top_panel = PanelContainer.new()
 	DS.place(top_panel, Control.PRESET_CENTER_TOP,
-		Vector2(-260, 12), Vector2(520, 76))
+		Vector2(-230, 14), Vector2(460, 66))
 	top_panel.add_theme_stylebox_override("panel",
 		DS.style(DS.HUD_PILL, 14, DS.LINE, 1, 20, 10))
 	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_panel.modulate.a = 0.0
+	top_panel.visible = false
 	layer_root.add_child(top_panel)
 	var top := VBoxContainer.new()
 	top.add_theme_constant_override("separation", 2)
 	top_panel.add_child(top)
-	score_label = DS.label(top, "", 24, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
+	score_label = DS.label(top, "", 22, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(score_label)
-	flag_label = DS.label(top, "", 15, DS.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	objective_label = DS.label(top, "", 16, DS.SAND,
+	objective_label = DS.label(top, "", 15, DS.SAND,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(objective_label)
-	msg_label = DS.hud_label(layer_root, "", 24, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_CENTER)
+	# Message monde : texte seul, ombre portee, pas de pastille.
+	msg_label = DS.hud_label(layer_root, "", 22, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER, false)
 	DS.place(msg_label, Control.PRESET_CENTER,
-		Vector2(-320, -196), Vector2(640, 52))
+		Vector2(-320, -208), Vector2(640, 40))
 	msg_label.visible = false
-	var help := DS.hud_label(layer_root, "", 15, DS.MUTED,
-		HORIZONTAL_ALIGNMENT_CENTER)
-	DS.place(help, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-430, -66), Vector2(860, 50))
-	help.visible = false
-	help.text = "Joystick : marcher · ACTION : interagir · TIRER : attaquer · SAUT et ARME · glisser : regarder\nDrapeau ennemi > ta base. Premier équipage à 3 captures." if touch_mode else "ZQSD : marcher · souris : regarder · F : interagir · 1 pistolet · 2 Eye of Reach · 3 sabre · Tab : objets\nÀ la barre : Q et D gouvernent, Z et S règlent les voiles. Echap : pause."
-	layer.add_child(help)
-	hp_bar = ProgressBar.new()
-	hp_bar.min_value = 0
-	hp_bar.max_value = 100
-	hp_bar.value = 100
-	hp_bar.position = Vector2(20, 20)
-	hp_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hp_bar.custom_minimum_size = Vector2(260, 14)
-	hp_bar.size = Vector2(260, 14)
-	DS.progress(hp_bar, DS.GREEN)
-	layer_root.add_child(hp_bar)
-	for side in [-1.0, 1.0]:
-		var x := 18.0 if side < 0.0 else 146.0
-		var lab := DS.hud_label(layer_root, "", 14, DS.MUTED)
-		DS.place(lab, Control.PRESET_BOTTOM_LEFT,
-			Vector2(x, -158), Vector2(112, 30))
-		reload_labels[side] = lab
-		var bar := ProgressBar.new()
-		bar.min_value = 0
-		bar.max_value = 100
-		bar.value = 100
-		DS.place(bar, Control.PRESET_BOTTOM_LEFT,
-			Vector2(x, -132), Vector2(112, 10))
-		DS.progress(bar, DS.CYAN)
-		layer_root.add_child(bar)
-		reload_bars[side] = bar
-	status_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
-	DS.place(status_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -192), Vector2(300, 34))
-	wind_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
-	DS.place(wind_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -112), Vector2(300, 34))
-	speed_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
-	DS.place(speed_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -76), Vector2(300, 34))
+	# Minimap masquee par defaut : la carte en main (roue Tab) sert a
+	# se reperer. Option dans Reglages > Jeu, persistee.
 	minimap = Control.new()
 	DS.place(minimap, Control.PRESET_TOP_RIGHT,
-		Vector2(-160, 102), Vector2(140, 140))
+		Vector2(-148, 18), Vector2(130, 130))
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.modulate.a = 0.9
+	minimap.visible = minimap_enabled
 	minimap.draw.connect(_draw_minimap)
 	layer_root.add_child(minimap)
 	# Fin de partie : meme panneau, meme boutons que les menus.
@@ -2581,12 +2801,10 @@ func _build_hud() -> void:
 	DS.button(vb, "Menu principal", _go_menu, "secondary", 20)
 	for team in 2:
 		var mk := Label.new()
-		mk.add_theme_font_size_override("font_size", 15)
-		mk.add_theme_color_override("font_color", Color.WHITE)
+		mk.add_theme_font_size_override("font_size", 16)
+		mk.add_theme_color_override("font_color",
+			Color(TEAM_COLORS[team]).lightened(0.3))
 		DS.shadowed(mk)
-		var bg := DS.pill_style(Color(TEAM_COLORS[team], 0.88),
-			Color(DS.CREAM, 0.65))
-		mk.add_theme_stylebox_override("normal", bg)
 		mk.visible = false
 		mk.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		layer_root.add_child(mk)
@@ -2608,6 +2826,7 @@ func _load_settings() -> void:
 	music_vol = clampf(float(cfg.get_value("audio", "musique", music_vol)), 0.0, 1.0)
 	sfx_vol = clampf(float(cfg.get_value("audio", "effets", sfx_vol)), 0.0, 1.0)
 	tutorial_seen = bool(cfg.get_value("jeu", "tutoriel_vu", false))
+	minimap_enabled = bool(cfg.get_value("jeu", "minimap", false))
 
 func _save_settings() -> void:
 	if player_is_bot:
@@ -2615,6 +2834,7 @@ func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("jeu", "difficulte", difficulty)
 	cfg.set_value("jeu", "tutoriel_vu", tutorial_seen)
+	cfg.set_value("jeu", "minimap", minimap_enabled)
 	cfg.set_value("video", "qualite", quality_name)
 	cfg.set_value("audio", "musique", music_vol)
 	cfg.set_value("audio", "effets", sfx_vol)
@@ -2751,6 +2971,9 @@ func _refresh_option_buttons() -> void:
 		DS.set_selected(difficulty_buttons[key], key == difficulty)
 	for key in quality_buttons:
 		DS.set_selected(quality_buttons[key], key == quality_name)
+	for key in minimap_buttons:
+		DS.set_selected(minimap_buttons[key],
+			key == ("oui" if minimap_enabled else "non"))
 
 func _sidebar_layout(root: Control, title: String,
 		subtitle := "") -> Array:
@@ -2956,6 +3179,11 @@ func _build_menus() -> void:
 	DS.label(gameplay_vb,
 		"La qualité basse allège l'eau et les ombres, utile sur mobile.",
 		DS.TEXT_SMALL, DS.FAINT)
+	_option_row(gameplay_vb, "Minimap en jeu",
+		["non", "oui"], minimap_buttons, _on_minimap_chosen)
+	DS.label(gameplay_vb,
+		"Masquée par défaut : la carte en main (roue Tab) sert à se repérer, la pause donne score et objectif.",
+		DS.TEXT_SMALL, DS.FAINT)
 	var controls_vb := _content_card(opt_content)
 	controls_vb.get_parent().visible = false
 	settings_panels["controles"] = controls_vb.get_parent()
@@ -3035,6 +3263,16 @@ func _on_quality_chosen(name: String) -> void:
 	_save_settings()
 	_play_ui("ui_switch")
 
+func _on_minimap_chosen(name: String) -> void:
+	minimap_enabled = name == "oui"
+	if minimap:
+		minimap.visible = minimap_enabled
+		if minimap_enabled:
+			minimap.queue_redraw()
+	_refresh_option_buttons()
+	_save_settings()
+	_play_ui("ui_switch")
+
 func _on_music_volume(v: float) -> void:
 	music_vol = v
 	SettingsManager.set_volume("Music", v)
@@ -3052,6 +3290,13 @@ func _on_sfx_volume(v: float) -> void:
 func _refresh_hud_visibility() -> void:
 	if hud_layer:
 		hud_layer.visible = game_state == "playing" or game_state == "ended"
+	if game_state == "ended":
+		hud_banner_t = 0.0
+		msg_t = 0.0
+		if top_panel:
+			top_panel.visible = false
+		if msg_label:
+			msg_label.visible = false
 	if fps and fps.prompt_label and game_state != "playing":
 		fps.prompt_label.visible = false
 	_refresh_touch_visibility()
@@ -3079,12 +3324,15 @@ func _start_game() -> void:
 	if not tutorial_seen:
 		_show_tutorial()
 		return
+	# Le menu fait tourner le cycle en fond, la partie part le matin.
+	day_phase = DAY_START_PHASE
+	_update_sky(0.0)
 	_hide_menus()
 	game_state = "playing"
 	if not touch_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_refresh_hud_visibility()
-	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
+	_show_hud_banner(6.0)
 
 func _toggle_pause() -> void:
 	if game_state == "playing":
@@ -3164,10 +3412,12 @@ func _tutorial_next() -> void:
 func _tutorial_done() -> void:
 	tutorial_seen = true
 	_save_settings()
+	day_phase = DAY_START_PHASE
+	_update_sky(0.0)
 	_hide_menus()
 	game_state = "playing"
 	_refresh_hud_visibility()
-	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
+	_show_hud_banner(6.0)
 	_play_ui("ui_open")
 
 # Camera de menu : orbite lente au-dessus de la baie, navires a flot.
@@ -3186,7 +3436,7 @@ func _menu_camera(dt: float) -> void:
 	var a := time * 0.045
 	cam.position = center + Vector3(sin(a) * 175.0, 62.0, cos(a) * 175.0)
 	cam.look_at(Vector3(30.0, 8.0, 0.0), Vector3.UP)
-	if minimap:
+	if minimap and minimap.visible:
 		minimap.queue_redraw()
 
 # Objectif courant, une phrase, toujours à jour.
@@ -3207,7 +3457,10 @@ func _objective_text(player: Dictionary) -> String:
 		return "Un allie porte le drapeau rouge : escorte-le."
 	return "Objectif : voler le drapeau rouge, à %d m." % int(player.pos.distance_to(theirs.pos))
 
-# Marqueurs ecran pour les drapeaux hors champ, distance incluse.
+# Marqueurs ecran pour les drapeaux hors champ : un losange colore
+# au bord, sans pastille. Distance seulement a moins de 140 m ou
+# juste apres un evenement de drapeau, opacite selon la distance.
+# Drapeau visible dans le monde : pas de marqueur, le monde parle.
 func _update_flag_markers(player: Dictionary) -> void:
 	var vp_size := get_viewport().get_visible_rect().size
 	for team in 2:
@@ -3217,7 +3470,7 @@ func _update_flag_markers(player: Dictionary) -> void:
 		var dist := int(player.pos.distance_to(f.pos))
 		var behind := cam.is_position_behind(world)
 		var sp := cam.unproject_position(world)
-		var margin := 86.0
+		var margin := 70.0
 		var on_screen := not behind and sp.x > margin and sp.x < vp_size.x - margin \
 			and sp.y > margin and sp.y < vp_size.y - margin
 		if on_screen or game_state != "playing":
@@ -3228,11 +3481,18 @@ func _update_flag_markers(player: Dictionary) -> void:
 			continue
 		if behind:
 			sp = Vector2(vp_size.x - sp.x, vp_size.y - 40.0)
-		mk.text = "◆ %s · %d m" % [TEAM_NAMES[team].to_upper(), dist]
+		var show_dist := dist < 140 or marker_flash_t > 0.0
+		mk.text = "◆ %d m" % dist if show_dist else "◆"
 		mk.reset_size()
 		mk.position = Vector2(
 			clampf(sp.x - mk.size.x / 2.0, 10.0, vp_size.x - mk.size.x - 10.0),
-			clampf(sp.y - mk.size.y / 2.0, 64.0, vp_size.y - mk.size.y - 70.0))
+			clampf(sp.y - mk.size.y / 2.0, 56.0, vp_size.y - mk.size.y - 56.0))
+		if marker_flash_t > 0.0 or dist < 140:
+			mk.modulate.a = 0.95
+		elif dist < 260:
+			mk.modulate.a = 0.6
+		else:
+			mk.modulate.a = 0.42
 		mk.visible = true
 
 func _draw_minimap() -> void:
@@ -3286,6 +3546,8 @@ func _draw_minimap() -> void:
 func _restart() -> void:
 	logic = Logic.new(bases)
 	match_time = 0.0
+	day_phase = DAY_START_PHASE
+	_update_sky(0.0)
 	stat_shots = 0
 	stat_hits = 0
 	stat_sunk = 0
@@ -3306,6 +3568,7 @@ func _restart() -> void:
 	end_panel.visible = false
 	_play_ui("ui_open")
 	_show_msg("Nouvelle bataille !")
+	_show_hud_banner(5.0)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if fps and fps.handle_input(event):
@@ -3830,10 +4093,14 @@ func _process(dt: float) -> void:
 	time += dt
 	_update_dynamic_resolution(dt)
 	if not player_is_bot:
-		sky_timer -= dt
-		if sky_timer <= 0.0:
-			_update_sky(0.1)
-			sky_timer = 0.1
+		# Pas fixe de 0,1 s avant : à 24 fps le cycle perdait 20 %
+		# du temps réel (dépassement jeté à chaque mise à jour).
+		# Accumulateur : on avance du temps réellement écoulé.
+		# dt = 0 force l'application (scripts de capture).
+		sky_timer += dt
+		if sky_timer >= 0.1 or dt == 0.0:
+			_update_sky(sky_timer)
+			sky_timer = 0.0
 	_update_wind()
 	if wake_mat and not player_is_bot:
 		wake_mat.set_shader_parameter("wake_time", time)
@@ -3844,10 +4111,6 @@ func _process(dt: float) -> void:
 			water_ship_data[i] = Vector4(ship.pos.x, ship.pos.y,
 				ship.heading, ship.speed if ship.sinking == 0.0 else 0.0)
 		water_mat.set_shader_parameter("ships", water_ship_data)
-	if msg_label and msg_label.modulate.a > 0.0:
-		msg_label.modulate.a = maxf(0.0, msg_label.modulate.a - dt * 0.22)
-		if msg_label.modulate.a <= 0.0:
-			msg_label.visible = false
 	var player: Dictionary = ships[0]
 	for ship in ships:
 		for side in [-1.0, 1.0]:
@@ -4151,11 +4414,36 @@ func _process(dt: float) -> void:
 		fps.update(dt)
 	if player_is_bot:
 		return
-	# HUD épuré : score, objectif, marqueurs, minimap réduite.
-	score_label.text = "VIOLETS  %d : %d  ROUGES" % [logic.score[0], logic.score[1]]
-	objective_label.text = _objective_text(player)
+	_update_hud_epure(dt, player)
+
+# HUD contextuel : banniere et message en fondu, marqueurs discrets,
+# minimap seulement si l'option est active, tactile transparent.
+func _update_hud_epure(dt: float, player: Dictionary) -> void:
+	var key := _objective_key()
+	if last_objective_key != "" and key != last_objective_key \
+			and game_state == "playing":
+		_show_hud_banner()
+	last_objective_key = key
+	hud_banner_t = maxf(0.0, hud_banner_t - dt)
+	marker_flash_t = maxf(0.0, marker_flash_t - dt)
+	if top_panel:
+		if hud_banner_t > 0.0:
+			score_label.text = "VIOLETS  %d : %d  ROUGES" % [
+				logic.score[0], logic.score[1]]
+			objective_label.text = _objective_text(player)
+		var target := 1.0 if hud_banner_t > 0.0 else 0.0
+		top_panel.modulate.a = DS.fade_toward(
+			top_panel.modulate.a, target, dt)
+		top_panel.visible = top_panel.modulate.a > 0.01
+	if msg_label:
+		msg_t = maxf(0.0, msg_t - dt)
+		msg_label.modulate.a = clampf(msg_t / 0.8, 0.0, 1.0)
+		msg_label.visible = msg_label.modulate.a > 0.01
 	_update_flag_markers(player)
-	minimap_timer -= dt
-	if minimap_timer <= 0.0:
-		minimap_timer = 1.0 / 12.0
-		minimap.queue_redraw()
+	if minimap and minimap.visible:
+		minimap_timer -= dt
+		if minimap_timer <= 0.0:
+			minimap_timer = 1.0 / 12.0
+			minimap.queue_redraw()
+	if touch_mode:
+		_update_touch_hud()

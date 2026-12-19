@@ -262,18 +262,19 @@ func _run() -> void:
 	scene.fps.station = ""
 	scene.fps.mode = "deck"
 	scene.fps.local_pos = Vector3(0, scene.fps.deck_y(-1.0), -1.0)
-	scene.fps._update_hud()
+	for i in 90:
+		scene.fps._update_hud(1.0 / 30.0)
 	check(scene.fps.prompt == "" and not scene.fps.prompt_label.visible,
-		"prompt masque quand il est vide")
+		"prompt vide, fondu sortant termine, masque")
 	check(scene.fps._touch_prompt("[F] Ramasser la banane")
 		== "ACTION Ramasser la banane",
 		"prompt tactile sans touche clavier")
 	check(not scene.fps._touch_prompt("Canon : viser · clic tirer")
 		.contains("clic"), "prompt canon tactile sans clic")
-	check(scene.fps.time_label.get_global_rect().position.x > 900.0
-		and scene.minimap.get_global_rect().position.x > 900.0
-		and scene.fps.weapon_label.get_global_rect().position.y > 400.0,
-		"ancres HUD resolues dans l'ecran")
+	check(scene.fps.health_bar.get_global_rect().position.y > 400.0
+		and scene.fps.weapon_label.get_global_rect().position.y > 400.0
+		and scene.minimap.get_global_rect().position.x > 900.0,
+		"ancres HUD resolues dans l'ecran, sante bas gauche")
 	# Roue : son de survol seulement au changement, rayon responsive.
 	var wheel = scene.fps.wheel
 	wheel.center = Vector2(640, 360)
@@ -305,6 +306,89 @@ func _run() -> void:
 		and scene.fps.ship_label.offset_top <= -260.0
 		and scene.fps.prompt_label.offset_top <= -260.0,
 		"HUD tactile au-dessus des boutons et du joystick")
+	# HUD epure : rien de permanent, tout en fondu contextuel.
+	scene._on_minimap_chosen("non")
+	check(not scene.minimap.visible and not scene.minimap_enabled,
+		"minimap masquee par defaut")
+	scene._on_minimap_chosen("oui")
+	check(scene.minimap.visible, "minimap affichee si option activee")
+	scene._on_minimap_chosen("non")
+	var cfg2 := ConfigFile.new()
+	check(cfg2.load(scene.SETTINGS_PATH) == OK
+		and not bool(cfg2.get_value("jeu", "minimap", true)),
+		"option minimap persistee")
+	scene._show_hud_banner(4.5)
+	for i in 15:
+		scene._update_hud_epure(1.0 / 30.0, scene.ships[0])
+	check(scene.top_panel.visible and scene.top_panel.modulate.a > 0.5
+		and scene.score_label.text.contains("VIOLETS"),
+		"banniere score et objectif en contexte")
+	scene.hud_banner_t = 0.0
+	for i in 60:
+		scene._update_hud_epure(1.0 / 30.0, scene.ships[0])
+	check(not scene.top_panel.visible,
+		"banniere effacee au repos, score non permanent")
+	scene.fps.hp = 100.0
+	scene.fps.health_hide_t = 0.0
+	scene.fps.equip("pistol")
+	scene.fps.weapon_show_t = 0.0
+	for i in 90:
+		scene.fps._update_hud(1.0 / 30.0)
+	check(not scene.fps.health_bar.visible
+		and not scene.fps.weapon_label.visible,
+		"sante pleine et arme au repos : ecran vide")
+	scene.fps.hp = 62.0
+	for i in 30:
+		scene.fps._update_hud(1.0 / 30.0)
+	check(scene.fps.health_bar.visible
+		and scene.fps.health_bar.modulate.a > 0.9,
+		"sante en segments visible quand blesse")
+	scene.fps.hp = 100.0
+	scene.fps.health_hide_t = 0.0
+	scene.fps.equip("sniper")
+	for i in 10:
+		scene.fps._update_hud(1.0 / 30.0)
+	check(scene.fps.weapon_label.visible
+		and scene.fps.weapon_label.text.contains("Eye of Reach"),
+		"arme et munition affichees au changement")
+	scene.fps.equip("pistol")
+	scene.fps.station = ""
+	scene.fps.mode = "deck"
+	scene.fps._update_hud(1.0 / 30.0)
+	scene.fps.ship_show_t = 0.0
+	for i in 90:
+		scene.fps._update_hud(1.0 / 30.0)
+	check(not scene.fps.ship_label.visible,
+		"etat du navire efface hors station et sans changement")
+	check(scene.fps.crosshair.visible,
+		"point de visee discret arme en main")
+	scene.fps.station = "helm"
+	scene.fps._update_hud(1.0 / 30.0)
+	check(not scene.fps.crosshair.visible
+		and scene.fps.ship_label.modulate.a > 0.0,
+		"a la barre : pas de visee, etat du navire revient")
+	scene.fps.station = ""
+	scene.marker_flash_t = 0.0
+	scene.cam.rotation.y += PI
+	scene._update_flag_markers(scene.ships[0])
+	check(scene.flag_markers[1].text == "◆",
+		"marqueur drapeau lointain : losange seul, pas de distance")
+	scene._update_touch_hud()
+	check(not scene.touch_buttons["CANON G"].visible
+		and not scene.touch_buttons["PLONGER"].visible
+		and scene.touch_buttons["TIRER"].visible
+		and scene.touch_buttons["TIRER"].modulate.a < 0.6,
+		"tactile contextuel et transparent au repos")
+	scene.fps.station = "cannon"
+	scene._update_touch_hud()
+	check(scene.touch_buttons["CANON G"].visible,
+		"bouton canon humain seulement au canon")
+	scene.fps.station = ""
+	scene.fps.mode = "swim"
+	scene._update_touch_hud()
+	check(scene.touch_buttons["PLONGER"].visible,
+		"bouton plonger seulement en nage")
+	scene.fps.mode = "deck"
 	scene.touch_mode = false
 	scene.fps._update_hud()
 	# Pause utile et tutoriel coherent.

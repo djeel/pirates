@@ -120,7 +120,10 @@ en rôle `butin` : il navigue vers le point, les deux autres tiennent
 défense et attaque. Jamais pendant une prise, une double prise ou
 une interception. Si `loot_points` est vide, comportement inchangé.
 La collecte elle-même, la valeur et la renommée restent au système
-de butin.
+de butin. Branché à l'intégration : `loot_points` est rempli
+depuis les coffres actifs avant chaque assignation, le rôle
+`butin` devient un vrai chasseur du bloc butin, un seul par
+équipe. Voir docs/BUTIN-ET-RENOMMEE.md.
 
 ## Limites
 

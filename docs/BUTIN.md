@@ -30,22 +30,24 @@ renommée sont la progression de la manche, pas un second score qui
   profondeur, perdu à 7 m. Mort du porteur : le coffre tombe sur
   place, comme le drapeau.
 - Valeurs lisibles dans le prompt : commun 80 à 140 or, rare 220 à
-  320, maudit 450. Renommée = or / 50 arrondi. Titres de renommée
-  des violets en pause : Moussaillon, Marin confirmé, Corsaire,
-  Terreur des mers.
+  320, maudit 450. Renommée de livraison, comptée dans
+  renommee.gd : 25 + or / 20. Titres, une seule échelle dans tout
+  le jeu : Mousse, Flibustier, Capitaine, Légende.
 - Coffre maudit rare (8 %, jamais dans les 4 premiers, un seul
   actif) : ralentit plus fort et murmure toutes les 5 à 8 s,
   audible aux alentours, donc il signale son porteur. Les bots
   navires le refusent : pari réservé au joueur.
-- Livraison : or et renommée par équipe, bannière contextuelle
-  sobre (la bannière de score gagne un suffixe OR seulement quand
-  de l'or a été livré), son de pièces synthétisé, gerbe dorée au
-  fort. Pause et écran de fin relisent les totaux. Rien de
-  permanent à l'écran, conformément au GUI épuré.
+- Livraison : or et renommée par équipe via le hook
+  `butin_deliver_chest`, source unique renommee.gd, bannière
+  contextuelle sobre (ligne de contexte or et renommée, aucun
+  suffixe sur le score), son de pièces synthétisé, gerbe dorée au
+  fort. Pause, carte et écran de fin relisent les mêmes totaux.
+  Rien de permanent à l'écran, conformément au GUI épuré.
 - Bots navires : au plus un chasseur de butin par équipe, seulement
   si le CTF est calme (drapeau propre à la maison, pas d'escorte en
   cours), rôle attaquant ou défenseur, coque saine, coffre à moins
-  de 190 m et pas sous le nez du joueur. Prise à portée de
+  de 150 m et pas sous le nez du joueur. Cadence raréfiée après
+  mesure en simulation intégrée, voir docs/BUTIN-ET-RENOMMEE.md. Prise à portée de
   chaloupe près de la côte, retour au fort, abandon immédiat si le
   CTF reprend la main (rôle porteur, intercepteur, retour,
   réparation) ou si la coque passe sous 40 %. Coque sous 28 % ou
@@ -135,7 +137,8 @@ Dans `fps.gd`, tous les hooks passent par `_butin_carrying()` :
   pont du joueur.
 - Le glint ne traverse pas le terrain : un coffre derrière une
   crête se découvre en contournant, comme dans la référence.
-- Or et renommée vivent le temps de la manche, pas de persistance
-  entre parties ni de boutique.
+- Or et renommée de manche vivent le temps de la partie ; le
+  meilleur titre et l'or total livré persistent en local via
+  renommee.gd. Pas de boutique.
 - Tactile : F et X passent par les boutons existants (interagir) ;
   lâcher au tactile n'a pas de bouton dédié dans ce bloc.

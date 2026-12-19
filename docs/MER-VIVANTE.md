@@ -57,9 +57,11 @@ Hooks dans le reste du jeu, 14 lignes au total :
   mode monde ou nage, le prompt contextuel affiche
   `mer.prompt_text()` quand rien d'autre n'est à portée.
 
-Intégration butin et renommée : écouter le signal
-`secret_delivered(kind, value, total_gold)` ou lire
-`mer.gold_secrets` et `mer.delivered_count`. Aucun couplage
+Intégration butin et renommée, branchée : main connecte le signal
+`secret_delivered(kind, value, total_gold)` vers
+`butin_add_gold(0, valeur, 10 + valeur/20)`, même voie que les
+coffres. `mer.gold_secrets` reste un sous-total de secrets.
+Mains pleines de coffre, le ramassage est refusé. Aucun couplage
 inverse, le module ne connaît ni les coffres ni les titres.
 
 ## Budgets mesurés

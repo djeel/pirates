@@ -54,12 +54,12 @@ async fn deux_clients_presence_position_chat_ping_depart() {
     let mut alice = connect(&url).await;
     let mut bob = connect(&url).await;
 
-    send(&mut alice, json!({"type": "join", "room": "TEST1", "name": "Alice"})).await;
+    send(&mut alice, json!({"type": "join", "room": "TEST1234", "name": "Alice"})).await;
     let welcome_a = recv_type(&mut alice, "welcome").await;
     assert_eq!(welcome_a["slot"], 0);
     assert_eq!(welcome_a["peers"].as_array().unwrap().len(), 1);
 
-    send(&mut bob, json!({"type": "join", "room": "test1", "name": "Bob"})).await;
+    send(&mut bob, json!({"type": "join", "room": "test1234", "name": "Bob"})).await;
     let welcome_b = recv_type(&mut bob, "welcome").await;
     // Code room normalise en majuscules : les deux sont dans la meme room.
     assert_eq!(welcome_b["slot"], 1);
@@ -129,9 +129,9 @@ async fn rooms_isolees_et_join_obligatoire() {
     let mut alice = connect(&url).await;
     let mut carol = connect(&url).await;
 
-    send(&mut alice, json!({"type": "join", "room": "AAAA", "name": "Alice"})).await;
+    send(&mut alice, json!({"type": "join", "room": "AAAAAAAA", "name": "Alice"})).await;
     recv_type(&mut alice, "welcome").await;
-    send(&mut carol, json!({"type": "join", "room": "BBBB", "name": "Carol"})).await;
+    send(&mut carol, json!({"type": "join", "room": "BBBBBBBB", "name": "Carol"})).await;
     recv_type(&mut carol, "welcome").await;
 
     send(&mut alice, json!({"type": "chat", "text": "secret"})).await;
@@ -144,4 +144,88 @@ async fn rooms_isolees_et_join_obligatoire() {
     send(&mut dave, json!({"type": "chat", "text": "salut"})).await;
     let err = recv_type(&mut dave, "error").await;
     assert_eq!(err["code"], "join_required");
+}
+
+#[tokio::test]
+async fn hote_autoritaire_input_snapshot_signal_promotion() {
+    let url = start_server().await;
+    let mut host = connect(&url).await;
+    let mut guest = connect(&url).await;
+
+    // Premier arrive = hote, second = invite.
+    send(&mut host, json!({"type": "join", "room": "HOST1234", "name": "Host"})).await;
+    let welcome_h = recv_type(&mut host, "welcome").await;
+    assert_eq!(welcome_h["is_host"], true);
+    let host_id = welcome_h["id"].as_u64().unwrap();
+    assert_eq!(welcome_h["host_id"].as_u64().unwrap(), host_id);
+
+    send(&mut guest, json!({"type": "join", "room": "HOST1234", "name": "Guest"})).await;
+    let welcome_g = recv_type(&mut guest, "welcome").await;
+    assert_eq!(welcome_g["is_host"], false);
+    assert_eq!(welcome_g["host_id"].as_u64().unwrap(), host_id);
+    let guest_id = welcome_g["id"].as_u64().unwrap();
+    recv_type(&mut host, "peer_joined").await;
+
+    // Input invite vers hote seul, tamponne par le relais.
+    send(
+        &mut guest,
+        json!({"type": "input", "seq": 7, "data": {"throttle": 1, "turn": -1}}),
+    )
+    .await;
+    let input = recv_type(&mut host, "input").await;
+    assert_eq!(input["seq"], 7);
+    assert_eq!(input["slot"], 1);
+    assert_eq!(input["data"]["throttle"], 1);
+
+    // L hote n envoie pas d input, il simule ses propres entrees.
+    send(&mut host, json!({"type": "input", "seq": 1, "data": {}})).await;
+    let err = recv_type(&mut host, "error").await;
+    assert_eq!(err["code"], "input_from_host");
+
+    // Snapshot hote vers invite.
+    send(
+        &mut host,
+        json!({"type": "snapshot", "tick": 42, "data": {"ships": [[10.0, 20.0]]}}),
+    )
+    .await;
+    let snap = recv_type(&mut guest, "snapshot").await;
+    assert_eq!(snap["tick"], 42);
+    assert_eq!(snap["from"].as_u64().unwrap(), host_id);
+
+    // Un invite ne peut pas diffuser d etat : une seule autorite.
+    send(&mut guest, json!({"type": "snapshot", "tick": 43, "data": {}})).await;
+    let err = recv_type(&mut guest, "error").await;
+    assert_eq!(err["code"], "not_host");
+
+    // Signal cible, base de la signalisation WebRTC, dans la room.
+    send(
+        &mut guest,
+        json!({"type": "signal", "to": host_id, "data": {"kind": "offer", "sdp": "x"}}),
+    )
+    .await;
+    let signal = recv_type(&mut host, "signal").await;
+    assert_eq!(signal["from"].as_u64().unwrap(), guest_id);
+    assert_eq!(signal["data"]["kind"], "offer");
+
+    // Signal vers un pair absent : erreur explicite, pas de fuite.
+    send(&mut guest, json!({"type": "signal", "to": 999999, "data": {}})).await;
+    let err = recv_type(&mut guest, "error").await;
+    assert_eq!(err["code"], "peer_gone");
+
+    // Depart de l hote : l invite restant est promu et prevenu.
+    send(&mut host, json!({"type": "leave"})).await;
+    let changed = recv_type(&mut guest, "host_changed").await;
+    assert_eq!(changed["host_id"].as_u64().unwrap(), guest_id);
+    assert_eq!(changed["slot"], 1);
+
+    // Le promu peut desormais diffuser des snapshots, un troisieme
+    // client le voit comme hote des son arrivee.
+    let mut third = connect(&url).await;
+    send(&mut third, json!({"type": "join", "room": "HOST1234", "name": "Third"})).await;
+    let welcome_t = recv_type(&mut third, "welcome").await;
+    assert_eq!(welcome_t["is_host"], false);
+    assert_eq!(welcome_t["host_id"].as_u64().unwrap(), guest_id);
+    send(&mut guest, json!({"type": "snapshot", "tick": 44, "data": {"ships": []}})).await;
+    let snap = recv_type(&mut third, "snapshot").await;
+    assert_eq!(snap["tick"], 44);
 }

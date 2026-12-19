@@ -49,9 +49,9 @@ const alice = client("Alice");
 const bob = client("Bob");
 await Promise.all([alice.open(), bob.open()]);
 
-alice.send({ type: "join", room: "NODE1", name: "Alice" });
+alice.send({ type: "join", room: "NODE1234", name: "Alice" });
 const welcomeA = await alice.waitFor("welcome");
-bob.send({ type: "join", room: "NODE1", name: "Bob" });
+bob.send({ type: "join", room: "NODE1234", name: "Bob" });
 const welcomeB = await bob.waitFor("welcome");
 const joined = await alice.waitFor("peer_joined");
 console.log(

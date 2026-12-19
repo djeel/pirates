@@ -149,7 +149,8 @@ func _init() -> void:
 	print("DIFFICULTE facile vitesse=%.2f dispersion=%.2f reaction=%.2f | normal 1/1/1 | difficile vitesse=%.2f dispersion=%.2f reaction=%.2f" % [
 		facile.speed, facile.spread, facile.reaction,
 		difficile.speed, difficile.spread, difficile.reaction])
-	# Roles : scenario de depart, un defenseur et deux attaquants.
+	# Roles : scenario de depart, un defenseur, un attaquant et un
+	# abordage qui epingle le defenseur ennemi (raid coordonne).
 	var mk := func(id: int, team: int, pos: Vector2, hp := 100.0) -> Dictionary:
 		return {"id": id, "team": team, "pos": pos, "hp": hp,
 			"sail_hp": 100.0, "repairing": false, "sinking": 0.0}
@@ -165,7 +166,8 @@ func _init() -> void:
 			if int(id) / 3 == team:
 				counts[roles0[id]] = int(counts.get(roles0[id], 0)) + 1
 		assert(int(counts.get("defenseur", 0)) == 1, "un defenseur par equipe: %s" % str(counts))
-		assert(int(counts.get("attaquant", 0)) == 2, "deux attaquants: %s" % str(counts))
+		assert(int(counts.get("attaquant", 0)) == 1, "un attaquant: %s" % str(counts))
+		assert(int(counts.get("abordage", 0)) == 1, "un abordage: %s" % str(counts))
 	# Porteur allie : escorte designee, pas tous sur le porteur.
 	var flags1 = [{"carrier": -1, "pos": bases[0], "dropped": false},
 		{"carrier": 0, "pos": Vector2(60, 0), "dropped": false}]
@@ -252,6 +254,51 @@ func _init() -> void:
 	assert(carrier_roles[0] == "porteur"
 		and "escorte" in [carrier_roles[1], carrier_roles[2]],
 		"escorte bot pour le joueur porteur: %s" % str(carrier_roles))
+	# Equilibrage : difficulte seulement pour les rouges.
+	assert(Logic.difficulty_params_for_team("facile", 0).speed == normal.speed,
+		"allies toujours en normal")
+	assert(Logic.difficulty_params_for_team("facile", 1).speed == facile.speed)
+	assert(Logic.difficulty_params_for_team("difficile", 1).speed == difficile.speed)
+	assert(Logic.BOT_RESPAWN_TIME > Logic.RESPAWN_TIME,
+		"respawn bot plus long que celui du joueur")
+	# Double prise : deux intercepteurs, aucune escorte, des deux cotes.
+	var flags_standoff = [{"carrier": 4, "pos": Vector2(-40, 0), "dropped": false},
+		{"carrier": 0, "pos": Vector2(40, 0), "dropped": false}]
+	var info_standoff = [mk.call(0, 0, Vector2(40, 0)), mk.call(1, 0, Vector2(-60, 10)),
+		mk.call(2, 0, Vector2(-20, -30)), mk.call(3, 1, Vector2(60, -10)),
+		mk.call(4, 1, Vector2(-40, 0)), mk.call(5, 1, Vector2(20, 30))]
+	var roles_standoff: Dictionary = Logic.assign_roles(
+		info_standoff, flags_standoff, bases, 30.0)
+	assert(roles_standoff[0] == "porteur" and roles_standoff[4] == "porteur")
+	assert(roles_standoff[1] == "intercepteur" and roles_standoff[2] == "intercepteur",
+		"double prise violette, deux intercepteurs: %s" % str(roles_standoff))
+	assert(roles_standoff[3] == "intercepteur" and roles_standoff[5] == "intercepteur",
+		"double prise rouge, deux intercepteurs: %s" % str(roles_standoff))
+	# Butin secondaire : proche et valable, drapeaux a la maison.
+	var loot = [{"pos": Vector2(-90, 10), "value": 80.0, "taken": false}]
+	var roles_loot: Dictionary = Logic.assign_roles(
+		start_info, flags0, bases, 30.0, 1.0, [], [], loot)
+	var loot_roles := 0
+	for id in roles_loot:
+		if roles_loot[id] == "butin":
+			loot_roles += 1
+	assert(loot_roles == 1, "un seul bot detourne vers le butin: %s" % str(roles_loot))
+	var loot_far = [{"pos": Vector2(0, 400), "value": 80.0, "taken": false}]
+	var roles_loot_far: Dictionary = Logic.assign_roles(
+		start_info, flags0, bases, 30.0, 1.0, [], [], loot_far)
+	assert(not ("butin" in roles_loot_far.values()),
+		"butin trop loin ignore: %s" % str(roles_loot_far))
+	# Drapeau tombe : retour automatique apres FLAG_RETURN_TIME.
+	var auto = Logic.new(bases)
+	assert(auto.touch_flag(3, 1, 0) == "pickup")
+	assert(auto.drop_flag(3, Vector2(10, 10)))
+	assert(auto.tick_flags(Logic.FLAG_RETURN_TIME - 1.0).is_empty(),
+		"pas de retour avant le delai")
+	assert(auto.tick_flags(2.0) == [0], "retour automatique a l'echeance")
+	assert(not auto.flags[0].dropped and auto.flags[0].pos == bases[0])
+	assert(auto.is_carrier(3) == false)
+	print("EQUILIBRAGE roles_depart=%s double_prise=%s butin=%s" % [
+		str(roles0), str(roles_standoff), str(roles_loot)])
 	# Qualite adaptative : presets et resolution dynamique.
 	var basse: Dictionary = Logic.quality_preset("basse")
 	var normale: Dictionary = Logic.quality_preset("normale")

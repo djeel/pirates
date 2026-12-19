@@ -32,6 +32,18 @@ func _run() -> void:
 	var sinkings := 0
 	var role_counts := {}
 	var role_samples := 0
+	var pickups := [0, 0]
+	var drops := 0
+	var returns := 0
+	var carried_time := 0.0
+	var both_carried_time := 0.0
+	var carrier_wait_time := 0.0
+	var speed_sum := 0.0
+	var speed_samples := 0
+	var decided := 0
+	var slow_samples := 0
+	var near_island_samples := 0
+	var alive_samples := 0
 	for match_i in matches:
 		var mrng := RandomNumberGenerator.new()
 		mrng.seed = 91000 + match_i * 131
@@ -45,6 +57,8 @@ func _run() -> void:
 		var last_capture_time: float = scene.time
 		var last_score := [0, 0]
 		var was_sinking := {}
+		var prev_carrier := [-1, -1]
+		var prev_dropped := [false, false]
 		var winner := -1
 		var max_steps := int(max_seconds / DT)
 		for step in max_steps:
@@ -53,6 +67,36 @@ func _run() -> void:
 				role_samples += 1
 				for ship in scene.ships:
 					role_counts[ship.role] = int(role_counts.get(ship.role, 0)) + 1
+					if ship.sinking == 0.0:
+						speed_sum += absf(ship.speed)
+						speed_samples += 1
+						alive_samples += 1
+						if absf(ship.speed) < 2.0:
+							slow_samples += 1
+						for isl in scene.islands:
+							if ship.pos.distance_to(isl.pos) < float(isl.r) + 8.0:
+								near_island_samples += 1
+								break
+			var carriers_now := 0
+			for home in 2:
+				var f: Dictionary = scene.logic.flags[home]
+				if int(f.carrier) != -1:
+					carriers_now += 1
+					carried_time += DT
+					var carrier_ship: Dictionary = scene.ships[int(f.carrier)]
+					if carrier_ship.pos.distance_to(scene.bases[carrier_ship.team]) < 60.0:
+						carrier_wait_time += DT
+					if int(prev_carrier[home]) == -1:
+						pickups[1 - home] += 1
+				elif bool(f.dropped) and not prev_dropped[home]:
+					drops += 1
+				elif not bool(f.dropped) and prev_dropped[home] \
+						and int(f.carrier) == -1:
+					returns += 1
+				prev_carrier[home] = int(f.carrier)
+				prev_dropped[home] = bool(f.dropped)
+			if carriers_now == 2:
+				both_carried_time += DT
 			if step % 1800 == 1799:
 				await process_frame
 			for ship in scene.ships:
@@ -68,6 +112,8 @@ func _run() -> void:
 			if scene.logic.winner != -1:
 				winner = scene.logic.winner
 				break
+		if winner != -1:
+			decided += 1
 		if winner == -1:
 			timeouts += 1
 			if scene.logic.score[0] > scene.logic.score[1]:
@@ -104,4 +150,16 @@ func _run() -> void:
 		role_parts.append("%s %.0f%%" % [role,
 			100.0 * float(role_counts[role]) / maxf(1.0, float(role_samples * 6))])
 	print("SIM roles (echantillons %d) : %s" % [role_samples, ", ".join(role_parts)])
+	var sorted_durations := durations.duplicate()
+	sorted_durations.sort()
+	var median_duration: float = sorted_durations[sorted_durations.size() / 2] \
+		if not sorted_durations.is_empty() else 0.0
+	print("SIM decidees=%d/%d duree_mediane=%.0fs prises violets=%d rouges=%d pertes_drapeau=%d retours=%d" % [
+		decided, matches, median_duration, pickups[0], pickups[1], drops, returns])
+	print("SIM temps_porte=%.0fs dont_double_prise=%.0fs porteur_attente_base=%.0fs vitesse_moy=%.1f" % [
+		carried_time, both_carried_time, carrier_wait_time,
+		speed_sum / maxf(1.0, float(speed_samples))])
+	print("SIM lenteur vitesse<2: %.0f%% pres_ile: %.0f%% des echantillons vivants" % [
+		100.0 * float(slow_samples) / maxf(1.0, float(alive_samples)),
+		100.0 * float(near_island_samples) / maxf(1.0, float(alive_samples))])
 	quit(0)

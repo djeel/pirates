@@ -82,6 +82,7 @@ func _run() -> void:
 		ship.erase("butin_coffre")
 	for chest in butin.chests:
 		chest.reserve_ship = -1
+	butin.team_cooldown = [0.0, 0.0]
 	var hunter: Dictionary = scene.ships[4]
 	hunter.role = "butin"
 	butin.update(0.05)

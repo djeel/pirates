@@ -50,7 +50,7 @@ var player_chest_id := -1
 var respawn_queue: Array = []
 var spawn_count := 0
 var next_id := 1
-var team_cooldown := [18.0, 26.0]
+var team_cooldown := [45.0, 60.0]
 var bot_check_t := 2.0
 var crew_check_t := 1.0
 var carry_prompt_t := 0.0
@@ -480,7 +480,7 @@ func reset() -> void:
 	player_chest_id = -1
 	respawn_queue.clear()
 	spawn_count = 0
-	team_cooldown = [18.0, 26.0]
+	team_cooldown = [45.0, 60.0]
 	carry_prompt_t = 0.0
 	for ship in m.ships:
 		ship.erase("butin_cible")
@@ -1027,7 +1027,7 @@ func _update_bot_ships(dt: float) -> void:
 		if String(ship.role) != "butin" or ship.has("butin_cible") \
 				or ship.has("butin_coffre"):
 			continue
-		var busy := false
+		var busy: bool = team_cooldown[int(ship.team)] > 0.0
 		for other in m.ships:
 			if other.id != ship.id and other.team == ship.team \
 					and (other.has("butin_cible")
@@ -1069,7 +1069,7 @@ func _update_bot_ships(dt: float) -> void:
 				team_cooldown[int(ship.team)] = 40.0
 			elif ship.pos.distance_to(m.bases[int(ship.team)]) < 52.0:
 				deliver(chest, int(ship.team), "bot")
-				team_cooldown[int(ship.team)] = rng.randf_range(60.0, 90.0)
+				team_cooldown[int(ship.team)] = rng.randf_range(150.0, 210.0)
 			continue
 		if not ship.has("butin_cible"):
 			continue
@@ -1146,7 +1146,7 @@ func _update_bot_ships(dt: float) -> void:
 					continue
 				var chest2 := Vector2(chest.pos.x, chest.pos.z)
 				var d: float = ship.pos.distance_to(chest2)
-				if d > 190.0:
+				if d > 150.0:
 					continue
 				if chest2.distance_to(ppos) < (40.0 if team == 1 else 25.0):
 					continue
@@ -1155,7 +1155,7 @@ func _update_bot_ships(dt: float) -> void:
 					best_score = score
 					best_ship = ship
 					best_chest = chest
-		if not best_ship.is_empty() and rng.randf() < 0.40:
+		if not best_ship.is_empty() and rng.randf() < 0.15:
 			force_assign_bot(best_ship, best_chest)
 			team_cooldown[team] = 20.0
 

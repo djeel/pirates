@@ -3784,6 +3784,8 @@ func _finish_match(winner: int, by: String) -> void:
 		stat_shots, stat_hits, acc, stat_sunk,
 		String(persist.best_title), int(persist.lifetime_gold)]
 	end_panel.visible = true
+	if map_overlay:
+		map_overlay.visible = false
 	game_state = "ended"
 	_refresh_hud_visibility()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

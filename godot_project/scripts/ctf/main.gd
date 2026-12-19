@@ -21,6 +21,7 @@ const WATER_SUBDIV := 256
 
 var bases := [Vector2(-190, 0), Vector2(190, 0)]
 var islands: Array = []  # {pos:Vector2, r:float}
+var bush_points: Array = []  # {pos:Vector2, r:float} buissons, pour degager les recoins de secrets
 var colliders: Array = []  # cercles {pos,r,top,bottom} et murs {a,b,r,top,bottom}
 var collider_grid := {}  # Vector2i cellule 16 m > indices dans colliders
 var collider_grid_count := -1
@@ -35,6 +36,7 @@ var ships: Array = []
 var balls: Array = []
 var logic: RefCounted
 var fps: Node3D  # module première personne (fps.gd)
+var mer: Node3D  # module mer vivante et secrets (mer_vivante.gd)
 var cam: Camera3D
 var cam_yaw := 0.0
 var cam_pitch := 0.42
@@ -256,6 +258,9 @@ func _ready() -> void:
 	fps = preload("res://scripts/ctf/fps.gd").new()
 	add_child(fps)
 	fps.setup(self)
+	mer = preload("res://scripts/ctf/mer_vivante.gd").new()
+	add_child(mer)
+	mer.setup(self)
 	_optimize_static_scene()
 	_report_mesh_counts()
 	_setup_audio()
@@ -905,6 +910,7 @@ func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 		if flat_r > 0.0 and p.length() < flat_r + 1.5:
 			continue
 		var rad := lrng.randf_range(0.8, 1.7)
+		bush_points.append({"pos": cfg.pos + p, "r": rad})
 		var col := Color(0.10, 0.42, 0.19).lerp(Color(0.30, 0.58, 0.24), lrng.randf())
 		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.35, p.y), Vector3(rad, rad * 0.62, rad), col, 7, 4, 0.20, lrng, lrng.randf() * TAU)
 	var tufts := mini(430, int(r * r * 0.55))
@@ -2983,6 +2989,8 @@ func _apply_quality_runtime() -> void:
 				if child is MeshInstance3D:
 					(child as MeshInstance3D).visibility_range_end = \
 						maxf(detail_range, 180.0) if detail_range > 0.0 else 0.0
+	if mer:
+		mer.set_quality(quality_name)
 	_refresh_option_buttons()
 
 func _apply_audio_volumes() -> void:
@@ -3625,6 +3633,8 @@ func _draw_minimap() -> void:
 
 func _restart() -> void:
 	logic = Logic.new(bases)
+	if mer:
+		mer.reset_match()
 	match_time = 0.0
 	day_phase = DAY_START_PHASE
 	_update_sky(0.0)

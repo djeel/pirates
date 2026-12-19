@@ -1597,6 +1597,10 @@ func nearest_hull_ladder() -> Array:
 	return best
 
 func interact() -> void:
+	# Secret de mer vivante a portee : prioritaire, rien d'autre
+	# n'est interactif sur une ile a cette distance.
+	if mode in ["world", "swim"] and m.mer and m.mer.try_pickup():
+		return
 	if mode == "climb":
 		if climb_kind == "hull":
 			# En haut de l'echelle de coque : on enjambe le pavois.
@@ -2229,6 +2233,8 @@ func _update_hud(dt := 1.0 / 60.0) -> void:
 		if not pk.is_empty():
 			prompt = "F > " + ("banane" if pk.kind == "food"
 				else "munitions")
+		elif m.mer and m.mer.prompt_text() != "":
+			prompt = m.mer.prompt_text()
 		elif mode == "swim":
 			prompt = "Souffle %d s · Espace surface" % int(ceil(breath)) \
 				if breath < 8.0 else "Nage · Espace surface · Ctrl plonger"

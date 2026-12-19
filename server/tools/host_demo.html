@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Pirates, prototype hote autoritaire, deux onglets</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #101418; color: #e8e4d8; margin: 24px; }
+  canvas { background: #14586e; border: 1px solid #3a4a52; display: block; }
+  code { background: #1d262c; padding: 1px 5px; border-radius: 4px; }
+  #etat { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Pirates, prototype hote autoritaire</h1>
+<p id="etat">Connexion...</p>
+<canvas id="mer" width="720" height="420"></canvas>
+<p>
+  Ouvrir cette page dans <strong>deux onglets</strong> (ou deux navigateurs) :
+  le premier onglet est l'hote, il simule les deux navires et diffuse
+  l'etat 20 fois par seconde. Le second envoie seulement ses entrees.
+  Fleches ou ZQSD pour naviguer. Fermer l'onglet hote : l'invite est
+  promu hote et continue depuis le dernier etat recu.
+</p>
+<p>
+  Lancement : <code>PORT=9001 cargo run --release</code> dans
+  <code>server/</code>, puis servir ce dossier, par exemple
+  <code>python3 -m http.server 8000</code> dans <code>server/tools/</code>,
+  et ouvrir <code>http://127.0.0.1:8000/host_demo.html</code> deux fois.
+  Parametres possibles : <code>?room=CODE</code> et
+  <code>?relay=ws://127.0.0.1:9001</code>.
+  Prototype hors jeu : rien ici n'est branche dans le client Godot.
+</p>
+<script>
+"use strict";
+var params = new URLSearchParams(location.search);
+var relayUrl = params.get("relay") || "ws://127.0.0.1:9001";
+var room = (params.get("room") || "DEMO1234").toUpperCase();
+var etat = document.getElementById("etat");
+var canvas = document.getElementById("mer");
+var ctx = canvas.getContext("2d");
+
+// Etat simule par l'hote, recu par l'invite. Deux navires pour la demo,
+// le vrai jeu en compte six : seul le contenu du snapshot change.
+var navires = [
+  { x: 140, y: 210, cap: 0, vitesse: 0 },
+  { x: 580, y: 210, cap: Math.PI, vitesse: 0 }
+];
+var monSlot = null;
+var monId = null;
+var hoteId = null;
+var tick = 0;
+var seq = 0;
+var touches = {};
+var derniereEntreeInvite = { avant: 0, tourne: 0 };
+var rttMs = null;
+
+var ws = new WebSocket(relayUrl);
+function envoyer(msg) {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+function jeSuisHote() { return monId !== null && monId === hoteId; }
+function majEtat() {
+  var role = monSlot === null ? "connexion" : (jeSuisHote() ? "HOTE, je simule" : "invite, j'envoie mes entrees");
+  etat.textContent = "Room " + room + " > slot " + monSlot + " > " + role +
+    (rttMs === null ? "" : " > ping relais " + Math.round(rttMs) + " ms");
+}
+
+ws.addEventListener("open", function () {
+  envoyer({ type: "join", room: room, name: "Onglet" });
+});
+ws.addEventListener("close", function () {
+  etat.textContent = "Relais injoignable ou ferme. Lancer cargo run dans server/ puis recharger.";
+});
+ws.addEventListener("message", function (event) {
+  var msg = JSON.parse(event.data);
+  if (msg.type === "welcome") {
+    monId = msg.id; monSlot = msg.slot; hoteId = msg.host_id;
+  } else if (msg.type === "host_changed") {
+    hoteId = msg.host_id;
+    // Promotion : on continue depuis le dernier snapshot recu, qui est
+    // deja dans navires. Aucun etat n'est transfere par le relais.
+  } else if (msg.type === "input" && jeSuisHote()) {
+    derniereEntreeInvite = msg.data;
+  } else if (msg.type === "snapshot" && !jeSuisHote()) {
+    navires = msg.data.navires;
+    tick = msg.tick;
+  } else if (msg.type === "pong") {
+    rttMs = performance.now() - msg.t;
+  }
+  majEtat();
+});
+
+addEventListener("keydown", function (e) { touches[e.key.toLowerCase()] = true; });
+addEventListener("keyup", function (e) { touches[e.key.toLowerCase()] = false; });
+function monEntree() {
+  var avant = (touches["arrowup"] || touches["z"] ? 1 : 0) - (touches["arrowdown"] || touches["s"] ? 1 : 0);
+  var tourne = (touches["arrowright"] || touches["d"] ? 1 : 0) - (touches["arrowleft"] || touches["q"] ? 1 : 0);
+  return { avant: avant, tourne: tourne };
+}
+
+// Simulation hote a pas fixe 30 Hz, snapshot 20 Hz. L'invite envoie ses
+// entrees a 20 Hz et ne simule rien : son ecran est le snapshot de l'hote.
+var dernierPas = performance.now();
+var accumulateurSnapshot = 0;
+setInterval(function () {
+  var maintenant = performance.now();
+  var dt = Math.min(0.1, (maintenant - dernierPas) / 1000);
+  dernierPas = maintenant;
+  if (monSlot === null) return;
+  if (jeSuisHote()) {
+    var entrees = [monEntree(), derniereEntreeInvite];
+    // L'hote occupe le slot de son arrivee, l'invite l'autre navire.
+    var parSlot = {};
+    parSlot[monSlot] = entrees[0];
+    parSlot[monSlot === 0 ? 1 : 0] = entrees[1];
+    for (var i = 0; i < 2; i++) {
+      var e = parSlot[i] || { avant: 0, tourne: 0 };
+      var n = navires[i];
+      n.cap += e.tourne * 1.6 * dt;
+      n.vitesse += (e.avant * 90 - n.vitesse) * Math.min(1, 1.8 * dt);
+      n.x = Math.max(16, Math.min(canvas.width - 16, n.x + Math.cos(n.cap) * n.vitesse * dt));
+      n.y = Math.max(16, Math.min(canvas.height - 16, n.y + Math.sin(n.cap) * n.vitesse * dt));
+    }
+    tick++;
+    accumulateurSnapshot += dt;
+    if (accumulateurSnapshot >= 0.05) {
+      accumulateurSnapshot = 0;
+      envoyer({ type: "snapshot", tick: tick, data: { navires: navires } });
+    }
+  } else {
+    seq++;
+    envoyer({ type: "input", seq: seq, data: monEntree() });
+  }
+}, 33);
+
+setInterval(function () { envoyer({ type: "ping", t: performance.now() }); }, 1000);
+
+function dessiner() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (var i = 0; i < navires.length; i++) {
+    var n = navires[i];
+    ctx.save();
+    ctx.translate(n.x, n.y);
+    ctx.rotate(n.cap);
+    ctx.fillStyle = i === monSlot ? "#f2c14e" : "#e8e4d8";
+    ctx.beginPath();
+    ctx.moveTo(18, 0); ctx.lineTo(-12, 8); ctx.lineTo(-7, 0); ctx.lineTo(-12, -8);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#e8e4d8";
+    ctx.fillText("slot " + i + (i === monSlot ? " (moi)" : ""), n.x - 18, n.y - 18);
+  }
+  requestAnimationFrame(dessiner);
+}
+dessiner();
+</script>
+</body>
+</html>

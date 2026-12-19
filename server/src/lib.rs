@@ -1,10 +1,13 @@
 //! Prototype de relais WebSocket pour Pirates.
 //!
 //! But : prouver le transport et le protocole minimal (join, presence,
-//! position, chat, ping) entre deux clients reels. Ce relais ne simule
-//! rien, ne valide aucun tir et n est branche dans aucun client du jeu.
-//! L autorite de partie reste une decision a prendre, voir
-//! docs/MULTIJOUEUR.md a la racine du depot.
+//! position, chat, ping) entre deux clients reels, plus le protocole
+//! hote autoritaire sans serveur de partie dedie : le premier client
+//! d une room est hote, les invites lui envoient leurs entrees
+//! (input), lui seul diffuse l etat (snapshot), et un message signal
+//! cible permet la signalisation WebRTC si cette voie est retenue un
+//! jour. Ce relais ne simule rien, ne valide aucun tir et n est
+//! branche dans aucun client du jeu. Voir docs/MULTIJOUEUR.md.
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -47,6 +50,9 @@ pub struct Stats {
     pub connections: AtomicU64,
     pub joins: AtomicU64,
     pub positions_relayed: AtomicU64,
+    pub inputs_relayed: AtomicU64,
+    pub snapshots_relayed: AtomicU64,
+    pub signals_relayed: AtomicU64,
     pub chats_relayed: AtomicU64,
     pub pings: AtomicU64,
     pub rejected: AtomicU64,
@@ -61,6 +67,11 @@ struct ClientInfo {
 #[derive(Default)]
 struct Room {
     clients: HashMap<u64, ClientInfo>,
+    /// Hote autoritaire de la room : premier client arrive, puis le
+    /// plus petit slot restant si l hote part. Le relais ne transfere
+    /// aucun etat de partie lors d une promotion, c est au client
+    /// promu de repartir du dernier snapshot recu.
+    host_id: Option<u64>,
 }
 
 struct State {
@@ -80,7 +91,10 @@ fn server_ms() -> u64 {
 
 fn sanitize_room(raw: &str) -> Option<String> {
     let room = raw.trim().to_ascii_uppercase();
-    if room.len() < 2 || room.len() > 16 {
+    // 8 caracteres minimum : le code de room est le seul secret
+    // d une partie privee, un code court s enumere. Le client doit
+    // generer le code, pas le laisser choisir a l humain.
+    if room.len() < 8 || room.len() > 16 {
         return None;
     }
     if room
@@ -133,6 +147,28 @@ async fn broadcast(state: &State, room: &str, except: Option<u64>, text: String)
         // Un destinataire mort sera nettoye par sa propre tache de lecture.
         let _ = tx.send(Message::Text(text.clone().into()));
     }
+}
+
+/// Envoie un message a un seul client de la room. Retourne false si
+/// le destinataire n est pas (ou plus) dans la room.
+async fn send_to(state: &State, room: &str, target: u64, text: String) -> bool {
+    let tx = {
+        let rooms = state.rooms.lock().await;
+        rooms
+            .get(room)
+            .and_then(|r| r.clients.get(&target))
+            .map(|c| c.tx.clone())
+    };
+    match tx {
+        Some(tx) => tx.send(Message::Text(text.into())).is_ok(),
+        None => false,
+    }
+}
+
+/// Hote actuel de la room, si elle existe et n est pas vide.
+async fn room_host(state: &State, room: &str) -> Option<u64> {
+    let rooms = state.rooms.lock().await;
+    rooms.get(room).and_then(|r| r.host_id)
 }
 
 fn error_message(code: &str) -> String {
@@ -250,8 +286,9 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
     };
     let name = sanitize_name(join.get("name").and_then(Value::as_str).unwrap_or(""));
 
-    // Inscription dans la room, slot libre le plus bas.
-    let (slot, peers) = {
+    // Inscription dans la room, slot libre le plus bas. Le premier
+    // client d une room neuve en devient l hote autoritaire.
+    let (slot, peers, host_id) = {
         let mut rooms = state.rooms.lock().await;
         if !rooms.contains_key(&room_name) && rooms.len() >= state.config.max_rooms {
             let _ = tx.send(Message::Text(error_message("too_many_rooms").into()));
@@ -276,12 +313,18 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
                 tx: tx.clone(),
             },
         );
+        if room.host_id.is_none() {
+            room.host_id = Some(id);
+        }
+        let host_id = room.host_id.unwrap_or(id);
         let peers: Vec<Value> = room
             .clients
             .iter()
-            .map(|(pid, c)| json!({"id": pid, "name": c.name, "slot": c.slot}))
+            .map(|(pid, c)| {
+                json!({"id": pid, "name": c.name, "slot": c.slot, "host": *pid == host_id})
+            })
             .collect();
-        (slot, peers)
+        (slot, peers, host_id)
     };
     state.stats.joins.fetch_add(1, Ordering::Relaxed);
     let _ = tx.send(Message::Text(
@@ -290,6 +333,8 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
             "id": id,
             "slot": slot,
             "room": room_name,
+            "host_id": host_id,
+            "is_host": host_id == id,
             "peers": peers,
             "server_ms": server_ms(),
         })
@@ -300,10 +345,11 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
         &state,
         &room_name,
         Some(id),
-        json!({"type": "peer_joined", "id": id, "name": name, "slot": slot}).to_string(),
+        json!({"type": "peer_joined", "id": id, "name": name, "slot": slot, "host_id": host_id})
+            .to_string(),
     )
     .await;
-    println!("join id={id} slot={slot} room={room_name} name={name}");
+    println!("join id={id} slot={slot} room={room_name} name={name} host={}", host_id == id);
 
     // Boucle de lecture, limite de debit par fenetre d une seconde.
     let mut window_start = Instant::now();
@@ -370,6 +416,115 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
                             let _ = tx.send(Message::Text(error_message("bad_position").into()));
                         }
                     }
+                    // Entrees d un invite, relayees a l hote seul. Le
+                    // contenu data est opaque pour le relais (borne par
+                    // la taille maximale de message), c est l hote qui
+                    // valide et simule. L hote n envoie pas d input, il
+                    // simule directement ses propres entrees.
+                    Some("input") => {
+                        let seq = value.get("seq").and_then(Value::as_u64);
+                        let data = value.get("data").filter(|d| d.is_object());
+                        match (seq, data, room_host(&state, &room_name).await) {
+                            (Some(seq), Some(data), Some(host)) if host != id => {
+                                let text = json!({
+                                    "type": "input",
+                                    "from": id,
+                                    "slot": slot,
+                                    "seq": seq,
+                                    "data": data,
+                                    "server_ms": server_ms(),
+                                })
+                                .to_string();
+                                if send_to(&state, &room_name, host, text).await {
+                                    state.stats.inputs_relayed.fetch_add(1, Ordering::Relaxed);
+                                } else {
+                                    let _ = tx.send(Message::Text(
+                                        error_message("host_gone").into(),
+                                    ));
+                                }
+                            }
+                            (Some(_), Some(_), Some(_)) => {
+                                let _ = tx.send(Message::Text(
+                                    error_message("input_from_host").into(),
+                                ));
+                            }
+                            _ => {
+                                let _ = tx.send(Message::Text(
+                                    error_message("bad_input").into(),
+                                ));
+                            }
+                        }
+                    }
+                    // Etat de partie diffuse par l hote seul, a tous les
+                    // autres clients de la room. Un invite qui tente de
+                    // diffuser un snapshot recoit une erreur explicite :
+                    // une seule autorite par room, sinon les etats se
+                    // contredisent.
+                    Some("snapshot") => {
+                        let tick = value.get("tick").and_then(Value::as_u64);
+                        let data = value.get("data").filter(|d| d.is_object());
+                        match (tick, data, room_host(&state, &room_name).await) {
+                            (Some(tick), Some(data), Some(host)) if host == id => {
+                                state.stats.snapshots_relayed.fetch_add(1, Ordering::Relaxed);
+                                broadcast(
+                                    &state,
+                                    &room_name,
+                                    Some(id),
+                                    json!({
+                                        "type": "snapshot",
+                                        "from": id,
+                                        "tick": tick,
+                                        "data": data,
+                                        "server_ms": server_ms(),
+                                    })
+                                    .to_string(),
+                                )
+                                .await;
+                            }
+                            (Some(_), Some(_), Some(_)) => {
+                                let _ = tx.send(Message::Text(
+                                    error_message("not_host").into(),
+                                ));
+                            }
+                            _ => {
+                                let _ = tx.send(Message::Text(
+                                    error_message("bad_snapshot").into(),
+                                ));
+                            }
+                        }
+                    }
+                    // Signalisation ciblee, pour WebRTC (offre, reponse,
+                    // candidats ICE) ou tout echange pair a pair. Le
+                    // relais ne lit pas data, il verifie seulement que
+                    // le destinataire est dans la meme room.
+                    Some("signal") => {
+                        let to = value.get("to").and_then(Value::as_u64);
+                        let data = value.get("data").filter(|d| !d.is_null());
+                        match (to, data) {
+                            (Some(to), Some(data)) if to != id => {
+                                let text = json!({
+                                    "type": "signal",
+                                    "from": id,
+                                    "slot": slot,
+                                    "data": data,
+                                    "server_ms": server_ms(),
+                                })
+                                .to_string();
+                                if send_to(&state, &room_name, to, text).await {
+                                    state.stats.signals_relayed.fetch_add(1, Ordering::Relaxed);
+                                } else {
+                                    let _ = tx.send(Message::Text(
+                                        error_message("peer_gone").into(),
+                                    ));
+                                }
+                            }
+                            _ => {
+                                let _ = tx.send(Message::Text(
+                                    error_message("bad_signal").into(),
+                                ));
+                            }
+                        }
+                    }
                     Some("chat") => {
                         let text: String = value
                             .get("text")
@@ -417,15 +572,31 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
     }
 
     // Sortie : retrait, notification, suppression des rooms vides.
-    {
+    // Si l hote part et qu il reste des clients, le plus petit slot
+    // restant est promu hote et tout le monde est prevenu. Aucun etat
+    // n est transfere par le relais : le promu repart du dernier
+    // snapshot qu il a recu, ou la partie s arrete proprement cote
+    // client. C est la limite assumee de l autorite hote.
+    let promoted: Option<(u64, usize)> = {
         let mut rooms = state.rooms.lock().await;
+        let mut promoted = None;
         if let Some(room) = rooms.get_mut(&room_name) {
             room.clients.remove(&id);
             if room.clients.is_empty() {
                 rooms.remove(&room_name);
+            } else if room.host_id == Some(id) {
+                let (new_host, new_slot) = room
+                    .clients
+                    .iter()
+                    .min_by_key(|(_, c)| c.slot)
+                    .map(|(pid, c)| (*pid, c.slot))
+                    .unwrap();
+                room.host_id = Some(new_host);
+                promoted = Some((new_host, new_slot));
             }
         }
-    }
+        promoted
+    };
     broadcast(
         &state,
         &room_name,
@@ -433,6 +604,22 @@ async fn handle_client(stream: TcpStream, state: Arc<State>) {
         json!({"type": "peer_left", "id": id, "slot": slot}).to_string(),
     )
     .await;
+    if let Some((new_host, new_slot)) = promoted {
+        broadcast(
+            &state,
+            &room_name,
+            None,
+            json!({
+                "type": "host_changed",
+                "host_id": new_host,
+                "slot": new_slot,
+                "server_ms": server_ms(),
+            })
+            .to_string(),
+        )
+        .await;
+        println!("host_changed room={room_name} host_id={new_host} slot={new_slot}");
+    }
     println!("leave id={id} slot={slot} room={room_name}");
     close_writer(tx, writer).await;
 }

@@ -247,6 +247,7 @@ func _ready() -> void:
 	fps = preload("res://scripts/ctf/fps.gd").new()
 	add_child(fps)
 	fps.setup(self)
+	_optimize_static_scene()
 	_report_mesh_counts()
 	_setup_audio()
 	_apply_audio_volumes()
@@ -556,6 +557,11 @@ func _bld_finish(b: Dictionary, parent: Node3D, mats: Dictionary) -> int:
 		var mi := MeshInstance3D.new()
 		mi.mesh = (entry[0] as SurfaceTool).commit()
 		mi.material_override = mats[key]
+		# Ecume plate sur l'eau et pieces emissives (lanternes,
+		# fenetres, pointes de bouees) : leur ombre est invisible,
+		# les sortir des splits d'ombre ne change pas le rendu.
+		if key in ["foam", "emissive"]:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(mi)
 		made += 1
 	return made
@@ -1265,6 +1271,138 @@ func _report_mesh_counts() -> void:
 		ship_count = _count_mesh_instances(ships[0].node)
 	print("[pirates] MeshInstance total=%d iles=%s forts=%s navire=%d" % [
 		_count_mesh_instances(self), str(per_island), str(per_fort), ship_count])
+
+# --- Passe performance 2026-12-19, mesures dans docs/PERFORMANCE.md ---
+# Deux postes trouves par perf_report sur le main commite : les
+# echelles de navire en 44 petites pieces par navire (264
+# MeshInstance, cylindres aux 64 segments par defaut de Godot), et
+# les items de viewmodel aux memes segments par defaut (110 102
+# triangles pour 72 pieces, presque toutes invisibles). La passe
+# ci-dessous tourne apres fps.setup, sans toucher fps.gd : elle
+# plafonne les segments des primitives et fusionne les pieces
+# statiques par materiau. Rendu identique aux facettes pres sur des
+# pieces de quelques centimetres.
+
+var _fused_static_cache := {}
+
+func _clamp_primitive_segments(node: Node, cyl_max: int,
+		sphere_radial: int, sphere_rings: int, capsule_radial: int,
+		seen: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mesh := (node as MeshInstance3D).mesh
+		if mesh and not seen.has(mesh.get_instance_id()):
+			seen[mesh.get_instance_id()] = true
+			if mesh is CylinderMesh:
+				var c := mesh as CylinderMesh
+				c.radial_segments = mini(c.radial_segments, cyl_max)
+			elif mesh is SphereMesh:
+				var s := mesh as SphereMesh
+				s.radial_segments = mini(s.radial_segments, sphere_radial)
+				s.rings = mini(s.rings, sphere_rings)
+			elif mesh is CapsuleMesh:
+				var cap := mesh as CapsuleMesh
+				cap.radial_segments = mini(cap.radial_segments, capsule_radial)
+				cap.rings = mini(cap.rings, 6)
+			elif mesh is TorusMesh:
+				var t := mesh as TorusMesh
+				t.rings = mini(t.rings, 24)
+				t.ring_segments = mini(t.ring_segments, 8)
+	for child in node.get_children():
+		_clamp_primitive_segments(child, cyl_max, sphere_radial,
+			sphere_rings, capsule_radial, seen)
+
+# Fusionne, sous chaque racine anonyme directe du navire (nom
+# automatique, sans script), les pieces MeshInstance sans script ni
+# enfant, par materiau, ombre et distance de visibilite egales.
+# Les racines nommees (stations, items) et les noeuds a script
+# (pickups, roue) sont laisses tels quels : rien d'anime ni de
+# reference ailleurs ne peut etre fusionne par erreur.
+func _fuse_anonymous_static(ship_root: Node3D) -> void:
+	for child in ship_root.get_children():
+		if not child is Node3D or child is MeshInstance3D:
+			continue
+		if child.get_script() != null:
+			continue
+		if not String(child.name).begins_with("@"):
+			continue
+		var pieces: Array = []
+		var ok := true
+		for gc in child.get_children():
+			if not gc is MeshInstance3D or gc.get_script() != null \
+					or gc.get_child_count() > 0:
+				ok = false
+				break
+			pieces.append(gc)
+		if not ok or pieces.size() < 6:
+			continue
+		var groups := {}
+		for mi in pieces:
+			var material: Material = mi.material_override
+			if material == null and mi.mesh \
+					and mi.mesh.get_surface_count() > 0:
+				material = mi.mesh.surface_get_material(0)
+			if material == null or material is ShaderMaterial:
+				continue
+			var key := "%d|%d|%.1f" % [material.get_instance_id(),
+				mi.cast_shadow, mi.visibility_range_end]
+			if not groups.has(key):
+				groups[key] = {"material": material, "pieces": []}
+			groups[key].pieces.append(mi)
+		for key in groups:
+			var group: Dictionary = groups[key]
+			var group_pieces: Array = group.pieces
+			if group_pieces.size() < 4:
+				continue
+			# Signature complete des pieces : les 6 navires partagent
+			# le meme mesh fusionne, aucune collision entre formes
+			# differentes de meme nombre de pieces.
+			var sig := ""
+			for mi in group_pieces:
+				sig += "%s;%s|" % [str(mi.transform),
+					str(mi.mesh.get_aabb().size)]
+			var cache_key := sig.hash()
+			var mesh: Mesh
+			if _fused_static_cache.has(cache_key):
+				mesh = _fused_static_cache[cache_key]
+			else:
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				for mi in group_pieces:
+					for surf in mi.mesh.get_surface_count():
+						st.append_from(mi.mesh, surf, mi.transform)
+				mesh = st.commit()
+				_fused_static_cache[cache_key] = mesh
+			var node := MeshInstance3D.new()
+			node.mesh = mesh
+			node.material_override = group.material
+			node.cast_shadow = group_pieces[0].cast_shadow
+			node.visibility_range_end = group_pieces[0].visibility_range_end
+			child.add_child(node)
+			for mi in group_pieces:
+				child.remove_child(mi)
+				mi.queue_free()
+
+func _optimize_static_scene() -> void:
+	var seen := {}
+	for ship in ships:
+		var ship_node := ship.node as Node3D
+		# Pieces de pont petites et vues de loin : 10 segments
+		# suffisent, les primitives par defaut en ont 64.
+		_clamp_primitive_segments(ship_node, 10, 12, 8, 12, seen)
+		_fuse_anonymous_static(ship_node)
+		# Fenetres et lanternes emissives fusionnees du navire :
+		# ombre invisible, hors des splits d'ombre.
+		for child in ship_node.get_children():
+			if child is MeshInstance3D:
+				var m := (child as MeshInstance3D).material_override
+				if m is StandardMaterial3D \
+						and (m as StandardMaterial3D).emission_enabled:
+					(child as MeshInstance3D).cast_shadow = \
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if cam:
+		# Viewmodel vu de tres pres : plafond plus doux, toujours
+		# loin des 64 segments par defaut.
+		_clamp_primitive_segments(cam, 20, 16, 8, 16, seen)
 
 
 func _make_flag(color: Color, w: float) -> Node3D:

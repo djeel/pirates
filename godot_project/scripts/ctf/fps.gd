@@ -11,6 +11,8 @@ extends Node3D
 ## lanterne, carte, seau, banane, caisse de munitions.
 
 const DS := preload("res://scripts/ui/design.gd")
+const Items := preload("res://scripts/ctf/assets_items.gd")
+const Stations := preload("res://scripts/ctf/assets_stations.gd")
 var m: Node3D  # main.gd
 var active := false
 
@@ -58,7 +60,9 @@ var hand_anchor: Node3D
 var view_nodes := {}  # nom > Node3D en main (armes et objets)
 var compass_needle: Node3D
 var lantern_light: OmniLight3D
-var lantern_flame: MeshInstance3D
+var lantern_flame: Node3D
+var bucket_handle: Node3D
+var bucket_water: Node3D
 var scope_overlay: Control
 var ammo_label: Label
 var time_label: Label
@@ -282,37 +286,12 @@ func _append_primitive(st: SurfaceTool, mesh: Mesh,
 	st.append_from(mesh, 0, Transform3D(Basis.from_euler(rot), pos))
 
 func _add_wheel(ship: Dictionary) -> void:
-	# Barre visible devant le château arrière, tourne avec le
-	# gouvernail. Jante, rayons et pied fusionnes en un mesh partage.
-	if _wheel_mesh == null:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.52
-		torus.outer_radius = 0.62
-		torus.rings = 18
-		torus.ring_segments = 8
-		_append_primitive(st, torus, Vector3.ZERO)
-		for i in 4:
-			var spoke := CylinderMesh.new()
-			spoke.top_radius = 0.035
-			spoke.bottom_radius = 0.035
-			spoke.height = 1.5
-			spoke.radial_segments = 6
-			_append_primitive(st, spoke, Vector3.ZERO,
-				Vector3(0, 0, float(i) * PI / 4.0))
-		var post := BoxMesh.new()
-		post.size = Vector3(0.22, 1.1, 0.22)
-		_append_primitive(st, post, Vector3(0, -0.75, 0.12))
-		_wheel_mesh = st.commit()
-	var root := Node3D.new()
-	root.position = Vector3(0, deck_y(ST_HELM.y) + 1.05, ST_HELM.y)
-	var mi := MeshInstance3D.new()
-	mi.mesh = _wheel_mesh
-	mi.material_override = _shared_wood_mat()
-	root.add_child(mi)
-	(ship.node as Node3D).add_child(root)
-	ship["wheel"] = root
+	# Barre refaite (assets_stations.gd) : anneau plan XY transversal,
+	# manches radiaux coplanaires, rotor pivotant sur l'axe du moyeu (Z).
+	var helm: Node3D = Stations.make_helm()
+	helm.position = Vector3(0, deck_y(ST_HELM.y), ST_HELM.y)
+	(ship.node as Node3D).add_child(helm)
+	ship["wheel"] = helm.get_node("wheel_rotor")
 
 var _mat_cache := {}
 
@@ -370,30 +349,36 @@ func _add_station_props(ship: Dictionary) -> void:
 	(ship.node as Node3D).add_child(root)
 	var wood := Color(0.42, 0.29, 0.16)
 	var dark := Color(0.16, 0.15, 0.17)
-	# Treuil des voiles, babord entre les deux mats avant.
+	# Stations refaites (assets_stations.gd), pivots documentes.
 	var wy := deck_y(ST_SAIL.y)
-	_box(root, Vector3(0.9, 0.55, 0.7), Vector3(ST_SAIL.x, wy + 0.28, ST_SAIL.y), wood)
-	_cyl(root, 0.22, 0.22, 0.95, Vector3(ST_SAIL.x, wy + 0.72, ST_SAIL.y),
-		dark, Vector3(0, 0, PI / 2.0))
+	var winch: Node3D = Stations.make_sail_winch()
+	winch.position = Vector3(ST_SAIL.x, wy, ST_SAIL.y)
+	root.add_child(winch)
+	ship["winch_rotor"] = winch.get_node("winch_rotor")
 	_beam_local(root, Vector3(ST_SAIL.x, wy + 0.8, ST_SAIL.y),
 		Vector3(0, 6.4, 0.15), 0.03, Color(0.55, 0.45, 0.30))
-	# Cabestan d'ancre a la proue, chaine vers l'etrave.
 	var ay := deck_y(ST_ANCHOR.y)
-	_cyl(root, 0.42, 0.58, 1.05, Vector3(0, ay + 0.52, ST_ANCHOR.y), wood)
-	_cyl(root, 0.62, 0.62, 0.16, Vector3(0, ay + 1.08, ST_ANCHOR.y), dark)
-	for i in 4:
-		var a := TAU * float(i) / 4.0 + 0.4
-		_beam_local(root, Vector3(0, ay + 0.95, ST_ANCHOR.y),
-			Vector3(cos(a) * 1.05, ay + 0.95, ST_ANCHOR.y + sin(a) * 1.05), 0.045, wood)
-	_beam_local(root, Vector3(0, ay + 0.7, ST_ANCHOR.y),
-		Vector3(0, deck_y(-9.2) + 0.25, -9.2), 0.05, dark)
-	# Trappe de reparation tribord : cadre, planches, seau.
+	var capstan: Node3D = Stations.make_anchor_capstan()
+	capstan.position = Vector3(0, ay, ST_ANCHOR.y)
+	root.add_child(capstan)
+	ship["capstan_rotor"] = capstan.get_node("capstan_rotor")
 	var ry := deck_y(ST_REPAIR.y)
-	_box(root, Vector3(1.15, 0.14, 1.15), Vector3(ST_REPAIR.x, ry + 0.07, ST_REPAIR.y), dark)
-	_box(root, Vector3(0.95, 0.10, 0.30), Vector3(ST_REPAIR.x, ry + 0.18, ST_REPAIR.y - 0.25), wood, Vector3(0, 0.25, 0))
-	_box(root, Vector3(0.95, 0.10, 0.30), Vector3(ST_REPAIR.x, ry + 0.28, ST_REPAIR.y + 0.18), wood, Vector3(0, -0.18, 0))
-	_cyl(root, 0.24, 0.18, 0.38, Vector3(ST_REPAIR.x - 0.85, ry + 0.19, ST_REPAIR.y + 0.55),
-		Color(0.50, 0.40, 0.30))
+	var hatch: Node3D = Stations.make_repair_hatch()
+	hatch.position = Vector3(ST_REPAIR.x, ry, ST_REPAIR.y)
+	root.add_child(hatch)
+	var bucket_prop: Node3D = Items.make_bucket()
+	bucket_prop.scale = Vector3(1.6, 1.6, 1.6)
+	bucket_prop.position = Vector3(ST_REPAIR.x - 0.95, ry + 0.32, ST_REPAIR.y + 0.55)
+	root.add_child(bucket_prop)
+	var barrel_prop: Node3D = Stations.make_barrel()
+	barrel_prop.position = Vector3(2.55, deck_y(-3.4), -3.4)
+	root.add_child(barrel_prop)
+	var ammo_prop: Node3D = Stations.make_ammo_crate()
+	ammo_prop.position = Vector3(-2.35, deck_y(1.75), 1.75)
+	root.add_child(ammo_prop)
+	var banana_prop: Node3D = Stations.make_banana_crate()
+	banana_prop.position = Vector3(2.35, deck_y(-1.75), -1.75)
+	root.add_child(banana_prop)
 	# Escaliers lateraux du chateau arriere, marches visibles.
 	for side in [-1.0, 1.0]:
 		for i in 9:
@@ -416,7 +401,6 @@ func _add_station_props(ship: Dictionary) -> void:
 			_beam_local(root, a1.lerp(top, t), a2.lerp(top, t), 0.022,
 				Color(0.45, 0.36, 0.24))
 
-	_merge_props(root)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color,
 		rot := Vector3.ZERO) -> MeshInstance3D:
@@ -446,44 +430,19 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float,
 
 func _build_viewmodel() -> void:
 	# Ancre de main d'origine : Vector3(0.35, -0.25, -0.5).
+	# Modeles refaits assets_items.gd : avant -Z, pivot a la prise.
+	# Scripts d'origine Pistol/Sniper gardes pour stats et logique,
+	# visuels remplaces par la fabrique orientee.
 	hand_anchor = Node3D.new()
 	hand_anchor.name = "HandAnchor"
 	hand_anchor.position = Vector3(0.35, -0.25, -0.5)
 	m.cam.add_child(hand_anchor)
-	# Pistolet et Eye of Reach : les scripts d'origine, tels quels.
-	var pistol: Node3D = load("res://scripts/player/Pistol.gd").new()
-	pistol.name = "PistolInstance"
-	hand_anchor.add_child(pistol)
-	view_nodes["pistol"] = pistol
-	var sniper: Node3D = load("res://scripts/player/Sniper.gd").new()
-	sniper.name = "SniperInstance"
-	hand_anchor.add_child(sniper)
-	view_nodes["sniper"] = sniper
-	# Sabre, ajout de la refonte conservé en touche 3.
-	var saber := Node3D.new()
-	_box(saber, Vector3(0.012, 0.055, 0.78), Vector3(0, 0.10, -0.42),
-		Color(0.78, 0.82, 0.86), Vector3(-0.12, 0, 0))
-	_box(saber, Vector3(0.10, 0.02, 0.10), Vector3(0, 0.0, -0.04),
-		Color(0.72, 0.55, 0.20))
-	_box(saber, Vector3(0.04, 0.05, 0.16), Vector3(0, -0.02, 0.06),
-		Color(0.20, 0.12, 0.07))
-	# DA low-poly : garde courbee en facettes, pommeau or, fil clair.
-	_box(saber, Vector3(0.014, 0.02, 0.72), Vector3(0, 0.135, -0.42),
-		Color(0.92, 0.95, 0.97), Vector3(-0.12, 0, 0))
-	for i in 5:
-		var a := -0.9 + i * 0.45
-		_box(saber, Vector3(0.018, 0.018, 0.07),
-			Vector3(sin(a) * 0.055, -0.045 + cos(a) * 0.045, -0.02),
-			Color(0.72, 0.55, 0.20), Vector3(a, 0, 0))
-	_cyl(saber, 0.028, 0.028, 0.03, Vector3(0, -0.02, 0.16),
-		Color(0.82, 0.66, 0.28), Vector3(PI / 2.0, 0, 0))
-	saber.position = Vector3(-0.05, -0.03, 0.10)
-	saber.rotation = Vector3(0.3, -0.25, 0.15)
-	saber.visible = false
-	hand_anchor.add_child(saber)
-	view_nodes["saber"] = saber
+	for key in ["pistol", "sniper", "saber"]:
+		var node: Node3D = Items.make_item(key)
+		node.visible = false
+		hand_anchor.add_child(node)
+		view_nodes[key] = node
 	_build_held_items()
-	# Vignette de lunette d'origine (ScopeOverlay.gd), longue-vue et sniper.
 	var scope_layer := CanvasLayer.new()
 	scope_layer.layer = 5
 	add_child(scope_layer)
@@ -493,152 +452,36 @@ func _build_viewmodel() -> void:
 	scope_overlay.visible = false
 	scope_layer.add_child(scope_overlay)
 
+
 func _build_held_items() -> void:
-	# Objets en main reconstruits d'après _create_held_items de
-	# Player.gd : mêmes formes, mêmes couleurs, mêmes positions.
-	# Longue-vue : tube laiton incliné, lentille.
-	var spy := Node3D.new()
-	_cyl(spy, 0.025, 0.035, 0.6, Vector3.ZERO, Color(0.72, 0.55, 0.2),
-		Vector3(0, 0, deg_to_rad(15)))
-	_cyl(spy, 0.04, 0.04, 0.04, Vector3(0, 0.29, 0), Color(0.6, 0.45, 0.15),
-		Vector3(0, 0, deg_to_rad(15)))
-	for ring_y in [-0.18, 0.02, 0.20]:
-		_cyl(spy, 0.042, 0.042, 0.025, Vector3(0, ring_y, 0),
-			Color(0.42, 0.28, 0.14), Vector3(0, 0, deg_to_rad(15)))
-	_cyl(spy, 0.032, 0.032, 0.012, Vector3(0, 0.315, 0),
-		Color(0.35, 0.75, 0.85), Vector3(0, 0, deg_to_rad(15)))
-	spy.scale = Vector3(0.6, 0.6, 0.6)  # tube d'origine trop envahissant en main
-	spy.visible = false
-	hand_anchor.add_child(spy)
-	view_nodes["spyglass"] = spy
-	# Boussole : boîtier laiton, cadran crème, aiguille rouge nord.
-	var comp := Node3D.new()
-	_cyl(comp, 0.06, 0.06, 0.02, Vector3.ZERO, Color(0.65, 0.5, 0.2))
-	_cyl(comp, 0.052, 0.052, 0.005, Vector3(0, 0.012, 0), Color(0.92, 0.9, 0.82))
-	compass_needle = Node3D.new()
-	compass_needle.position.y = 0.012
-	comp.add_child(compass_needle)
-	_box(compass_needle, Vector3(0.005, 0.008, 0.045), Vector3(0, 0, -0.022),
-		Color(0.85, 0.12, 0.1))
-	_box(compass_needle, Vector3(0.005, 0.008, 0.045), Vector3(0, 0, 0.022),
-		Color(0.2, 0.2, 0.5))
-	for i in 8:
-		var a := TAU * float(i) / 8.0
-		_box(comp, Vector3(0.004, 0.006, 0.014),
-			Vector3(sin(a) * 0.044, 0.016, cos(a) * 0.044),
-			Color(0.25, 0.22, 0.18), Vector3(0, a, 0))
-	comp.rotation_degrees = Vector3(-30, 0, 5)
-	comp.position = Vector3(0.0, 0.05, 0.08)
-	comp.scale = Vector3(1.3, 1.3, 1.3)
-	comp.visible = false
-	hand_anchor.add_child(comp)
-	view_nodes["compass"] = comp
-	# Lanterne : anse, anneaux, verre, flamme et vraie lumière.
-	var lant := Node3D.new()
-	_cyl(lant, 0.008, 0.008, 0.12, Vector3(0, 0.15, 0), Color(0.3, 0.25, 0.15),
-		Vector3(0, 0, deg_to_rad(90)))
-	_cyl(lant, 0.04, 0.04, 0.01, Vector3(0, 0.09, 0), Color(0.25, 0.2, 0.1))
-	_cyl(lant, 0.04, 0.04, 0.01, Vector3(0, -0.04, 0), Color(0.25, 0.2, 0.1))
-	_cyl(lant, 0.035, 0.035, 0.12, Vector3(0, 0.025, 0), Color(0.9, 0.85, 0.6, 0.25))
-	lantern_flame = MeshInstance3D.new()
-	var fs := SphereMesh.new()
-	fs.radius = 0.015
-	fs.height = 0.03
-	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.3, 0.25, 0.15)
-	fs.material = fmat
-	lantern_flame.mesh = fs
-	lantern_flame.position.y = 0.02
-	lant.add_child(lantern_flame)
+	# Objets en main refaits (assets_items.gd), memes usages qu'a
+	# l'origine : longue-vue, boussole, lanterne, seau, carte, banane.
+	var poses := {
+		"spyglass": [Vector3(0.02, 0.02, -0.05), Vector3(-0.15, 0.1, 0.0)],
+		"compass": [Vector3(0.0, 0.02, 0.02), Vector3(-0.55, 0.0, 0.05)],
+		"lantern": [Vector3(0.05, 0.18, -0.02), Vector3(0.0, 0.2, 0.0)],
+		"bucket": [Vector3(0.0, -0.02, 0.0), Vector3(0.15, 0.0, 0.0)],
+		"map": [Vector3(-0.28, 0.08, -0.08), Vector3(-0.65, 0.15, 0.05)],
+		"fruit": [Vector3(0.0, 0.12, 0.0), Vector3(0.0, 0.0, 0.3)],
+	}
+	for key in poses:
+		var node: Node3D = Items.make_item(key)
+		node.position = poses[key][0]
+		node.rotation = poses[key][1]
+		node.visible = false
+		hand_anchor.add_child(node)
+		view_nodes[key] = node
+	compass_needle = (view_nodes["compass"] as Node3D).get_node("needle")
+	lantern_flame = (view_nodes["lantern"] as Node3D).get_node("flame")
+	bucket_handle = (view_nodes["bucket"] as Node3D).get_node("handle")
+	bucket_water = (view_nodes["bucket"] as Node3D).get_node("water")
 	lantern_light = OmniLight3D.new()
 	lantern_light.light_color = Color(1.0, 0.85, 0.5)
 	lantern_light.light_energy = 0.0
 	lantern_light.omni_range = 15.0
 	lantern_light.omni_attenuation = 1.0
-	lantern_light.position.y = 0.25
-	lant.add_child(lantern_light)
-	for i in 4:
-		var a := TAU * float(i) / 4.0 + 0.4
-		_cyl(lant, 0.006, 0.006, 0.13,
-			Vector3(cos(a) * 0.04, 0.025, sin(a) * 0.04),
-			Color(0.25, 0.20, 0.10))
-	lant.visible = false
-	hand_anchor.add_child(lant)
-	view_nodes["lantern"] = lant
-	# Seau : corps bois, deux cerclages, anse, échelle 2 comme l'original.
-	var bucket := Node3D.new()
-	_cyl(bucket, 0.06, 0.045, 0.1, Vector3.ZERO, Color(0.5, 0.4, 0.3))
-	_cyl(bucket, 0.062, 0.062, 0.008, Vector3(0, 0.03, 0), Color(0.35, 0.35, 0.3))
-	_cyl(bucket, 0.062, 0.062, 0.008, Vector3(0, -0.02, 0), Color(0.35, 0.35, 0.3))
-	_cyl(bucket, 0.004, 0.004, 0.1, Vector3(0, 0.08, 0), Color(0.35, 0.35, 0.3),
-		Vector3(0, 0, deg_to_rad(90)))
-	_cyl(bucket, 0.052, 0.052, 0.008, Vector3(0, 0.042, 0),
-		Color(0.15, 0.55, 0.70))
-	bucket.scale = Vector3(2.0, 2.0, 2.0)
-	bucket.position = Vector3(0.0, 0.0, 0.05)
-	bucket.visible = false
-	hand_anchor.add_child(bucket)
-	view_nodes["bucket"] = bucket
-	# Carte : parchemin incliné, îles et forts marqués. L'original
-	# rendait le terrain 2000 m dans un SubViewport ; ici la carte
-	# montre notre mer CTF, même usage, même posture en main.
-	var map_obj := Node3D.new()
-	var quad := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.35, 0.25)
-	qm.material = m.mat(Color(0.85, 0.78, 0.58), 0.95)
-	quad.mesh = qm
-	quad.rotation_degrees = Vector3(180, 0, 0)
-	map_obj.add_child(quad)
-	for isl in m.islands:
-		var dot := MeshInstance3D.new()
-		var dm := SphereMesh.new()
-		dm.radius = 0.012
-		dm.height = 0.006
-		dm.material = m.mat(Color(0.35, 0.55, 0.25), 0.9)
-		dot.mesh = dm
-		dot.position = Vector3(clampf(isl.pos.x / 900.0, -0.15, 0.15),
-			clampf(-isl.pos.y / 900.0, -0.10, 0.10), 0.004)
-		map_obj.add_child(dot)
-	for team in 2:
-		var mark := MeshInstance3D.new()
-		var mm := BoxMesh.new()
-		mm.size = Vector3(0.02, 0.02, 0.006)
-		mm.material = m.mat(m.TEAM_COLORS[team], 0.8)
-		mark.mesh = mm
-		mark.position = Vector3(clampf(m.bases[team].x / 900.0, -0.15, 0.15),
-			clampf(-m.bases[team].y / 900.0, -0.10, 0.10), 0.004)
-		map_obj.add_child(mark)
-	map_obj.position = Vector3(-0.2, 0.05, 0.0)
-	map_obj.rotation_degrees = Vector3(-40, 0, 5)
-	map_obj.visible = false
-	hand_anchor.add_child(map_obj)
-	view_nodes["map"] = map_obj
-	# Banane en main : capsule jaune inclinée à 45 degrés.
-	var fruit := Node3D.new()
-	var cap := MeshInstance3D.new()
-	var cm2 := CapsuleMesh.new()
-	cm2.radius = 0.02
-	cm2.height = 0.12
-	cm2.material = m.mat(Color(1.0, 0.9, 0.2), 0.8)
-	cap.mesh = cm2
-	cap.rotation_degrees.z = 45
-	fruit.add_child(cap)
-	for i in 3:
-		var seg := MeshInstance3D.new()
-		var sm := CapsuleMesh.new()
-		sm.radius = 0.016
-		sm.height = 0.09
-		sm.material = m.mat(Color(0.95, 0.82, 0.18), 0.8)
-		seg.mesh = sm
-		seg.position = Vector3(-0.025 + i * 0.025, -0.01, 0.01)
-		seg.rotation_degrees.z = 35 + i * 12
-		fruit.add_child(seg)
-	_cyl(fruit, 0.008, 0.012, 0.04, Vector3(0.045, 0.055, 0),
-		Color(0.35, 0.45, 0.18), Vector3(0, 0, -0.7))
-	fruit.visible = false
-	hand_anchor.add_child(fruit)
-	view_nodes["fruit"] = fruit
+	lantern_flame.add_child(lantern_light)
+
 
 func _build_wheel() -> void:
 	# Roue d'objets d'origine, script tel quel : Tab maintenu,
@@ -1517,15 +1360,7 @@ func _sync_lantern() -> void:
 	if lantern_light:
 		lantern_light.light_energy = 4.0 if lantern_on else 0.0
 	if lantern_flame:
-		var mat := lantern_flame.material_override as StandardMaterial3D
-		if mat == null:
-			mat = (lantern_flame.mesh as SphereMesh).material as StandardMaterial3D
-		if mat:
-			mat.emission_enabled = lantern_on
-			mat.emission = Color(1.0, 0.85, 0.4)
-			mat.emission_energy_multiplier = 2.0 if lantern_on else 0.0
-			mat.albedo_color = Color(1.0, 0.85, 0.4) if lantern_on \
-				else Color(0.3, 0.25, 0.15)
+		lantern_flame.visible = lantern_on
 
 func _fire_weapon(w_name: String) -> void:
 	# Stats d'origine lues dans WeaponStats, rien d'inventé.
@@ -1852,6 +1687,10 @@ func ship_control(ship: Dictionary, dt: float) -> void:
 		if ship.has("wheel"):
 			(ship.wheel as Node3D).rotation.z = lerpf(
 				(ship.wheel as Node3D).rotation.z, -turn * 1.5, dt * 3.0)
+	if ship.has("winch_rotor"):
+		(ship.winch_rotor as Node3D).rotation.x = -float(ship.sail_amount) * 6.0
+	if ship.has("capstan_rotor") and float(ship.get("anchor_t", 0.0)) > 0.0:
+		(ship.capstan_rotor as Node3D).rotation.y += dt * 2.2
 	ship.turn_rate = move_toward(ship.turn_rate,
 		turn * 0.55 * m.Logic.rudder_turn_factor(ship.rudder_timer), 1.4 * dt)
 	ship.heading += ship.turn_rate * dt * clampf(absf(ship.speed) / 9.0 + 0.25, 0.25, 1.0)
@@ -2317,12 +2156,15 @@ func _update_camera(dt: float) -> void:
 		var saber: Node3D = view_nodes["saber"]
 		if swing_t < 0.55:
 			var t := swing_t / 0.55
-			saber.rotation = Vector3(0.3 - sin(t * PI) * 1.5,
-				-0.25 - sin(t * PI) * 0.9, 0.15)
+			saber.rotation = Vector3(-sin(t * PI) * 1.5, -sin(t * PI) * 0.9, 0.1)
 		else:
-			saber.rotation = Vector3(0.3, -0.25, 0.15)
+			saber.rotation = Vector3(0.0, 0.0, 0.1)
 	if compass_needle:
 		compass_needle.rotation.y = yaw  # l'aiguille rouge reste au nord
+	if bucket_handle:
+		bucket_handle.rotation.x = sin(m.time * 2.1) * 0.18
+	if bucket_water:
+		bucket_water.visible = float(m.ships[deck_ship].get("water", 0.0)) > 1.0
 	if lantern_light and item_raised and equipped == "lantern":
 		lantern_light.omni_range = 25.0
 	elif lantern_light:

@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode depth_draw_never, diffuse_lambert, specular_schlick_ggx;
+render_mode depth_draw_never, diffuse_lambert, specular_schlick_ggx, cull_disabled;
 
 // Eau niveau superieur (passe 4) : 4 vagues de Gerstner directionnelles,
 // normales analytiques, ecume de crete, ecume de rive, transparence de
@@ -178,9 +178,16 @@ void fragment() {
 	// Speculaire du soleil, chemin de lumiere sur l'eau.
 	float spec = pow(max(dot(refl_dir, normalize(sun_dir)), 0.0), 180.0);
 	float glint = pow(max(dot(refl_dir, normalize(sun_dir)), 0.0), 36.0) * 0.05;
-	// Transparence de bord de plage : le sable immerge transparait.
-	float alpha = mix(0.38, 0.90, smoothstep(-1.2, 9.0, shore_dist));
+	// Transparence de tablier : le sable immerge, le lagon et les
+	// coraux transparaitent loin du rivage, le large reste profond.
+	float alpha = mix(0.36, 0.90, smoothstep(-1.2, 15.0, shore_dist));
 	alpha = max(alpha, foam * 0.96);
+	// Vue par en dessous en plongee : surface claire et lisible,
+	// on voit ou remonter, sans plaque opaque au-dessus de la tete.
+	if (!FRONT_FACING) {
+		col = mix(col, vec3(0.35, 0.78, 0.82), 0.55);
+		alpha = 0.42;
+	}
 
 	ALBEDO = col;
 	EMISSION = sun_color * (spec * 0.85 + glint) * (1.0 - foam * 0.8);

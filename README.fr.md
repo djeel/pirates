@@ -25,7 +25,7 @@ Sea of Thieves, sans les écrans de chargement ni l'abonnement. Deux équipages,
 
 ## Ce que ça fait
 
-- **Monde ouvert** > océan de Gerstner avec shader d'eau custom, écume de rive et de sillage, neuf îles, bouées de chenal, deux bases fortifiées, cycle jour complet avec nuages qui dérivent.
+- **Monde ouvert** > océan de Gerstner avec shader d'eau custom, écume de rive et de sillage, neuf îles tropicales avec falaises, baies, lagon, chemins et points d’intérêt sur un vrai fond marin avec coraux et caustiques, bouées de chenal, deux bases fortifiées, cycle jour complet avec nuages qui dérivent.
 - **Capture the flag** > vol, transport, drapeau perdu à la mer quand tu coules, retour de ton drapeau au contact, point seulement si le tien est à la maison. Premier équipage à 3 captures.
 - **Première personne de A à Z** > tu vis sur le pont, tu marches pendant la navigation, tu prends la barre, tu hisses et bordes les voiles, tu jettes l'ancre, tu sers les canons à la main, tu abordes, tu nages, tu voles le drapeau à pied.
 - **Une navigation qui se sent** > vent qui récompense ton allure, gîte et tangage transmis à ta vue, rubans de sillage, embruns d'étrave, tonneaux physiques Jolt qui roulent sur le pont.
@@ -55,4 +55,4 @@ Tout le monde est construit en code depuis `godot_project/scripts/ctf/main.gd` :
 
 ## Limites connues
 
-Solo contre bots pour l'instant. Le multijoueur réseau est la prochaine passe, les règles sont déjà séparées du rendu pour le permettre. Navires et îles sont du low-poly stylisé construit en code, pas des modèles sculptés avec textures peintes, et l'eau n'a ni reflets planaires ni caustiques. Les performances web dépendent du GPU : la qualité basse coupe ombres, glow, MSAA, subdivision de l’océan, particules et distance de détail, et la résolution 3D s’adapte en partie. Les FPS réels restent à mesurer sur téléphone et GPU desktop. Les sons d'éclaboussure, de cloche de capture et d'impact de coque restent synthétisés, le repo n'a pas d'originaux pour ces trois-là.
+Solo contre bots pour l'instant. Le multijoueur réseau est la prochaine passe, les règles sont déjà séparées du rendu pour le permettre. Navires et îles sont du low-poly stylisé construit en code, pas des modèles sculptés avec textures peintes, et l'eau n'a pas de reflets planaires, les caustiques sont un motif procédural simple sur le sable peu profond. Les performances web dépendent du GPU : la qualité basse coupe ombres, glow, MSAA, subdivision de l’océan, particules et distance de détail, et la résolution 3D s’adapte en partie. Les FPS réels restent à mesurer sur téléphone et GPU desktop. Les sons d'éclaboussure, de cloche de capture et d'impact de coque restent synthétisés, le repo n'a pas d'originaux pour ces trois-là.

@@ -33,6 +33,10 @@ var wave_emitters: Array = []  # AudioStreamPlayer3D vagues spatialisees
 var shore_emitters: Array = []  # {node, pos:Vector2, r} rivage le plus proche
 var wind_player: AudioStreamPlayer
 var underwater_audio := false
+var underwater_factor := 0.0  # 0 air libre, 1 camera immergee
+var surface_fog_color := Color(0.62, 0.80, 0.94)
+var surface_ambient_color := Color(0.6, 0.7, 0.9)
+var surface_ambient_energy := 0.84
 var ambience_timer := 0.0
 var ships: Array = []
 var balls: Array = []
@@ -457,10 +461,15 @@ func _update_sky(dt: float) -> void:
 		sky_mat.set_shader_parameter("moon_dir", Vector3(-sun_dir.x, lerpf(0.62, 0.85, night), -sun_dir.z).normalized())
 		sky_mat.set_shader_parameter("sun_height", sun_dir.y)
 		sky_mat.set_shader_parameter("ground_color", water_deep.lerp(fog_color, 0.35))
+	surface_fog_color = fog_color
+	surface_ambient_color = ambient_color
+	surface_ambient_energy = ambient_energy
 	if env_ref:
 		env_ref.ambient_light_energy = ambient_energy
 		env_ref.ambient_light_color = ambient_color
 		env_ref.fog_light_color = fog_color
+		if underwater_factor > 0.01:
+			_apply_underwater_env()
 		env_ref.adjustment_saturation = float(pal.saturation)
 		env_ref.adjustment_contrast = float(pal.contrast)
 		env_ref.tonemap_exposure = float(pal.exposure) + night * 0.03
@@ -479,6 +488,44 @@ func _update_sky(dt: float) -> void:
 	var lamp_energy := lerpf(0.85, 2.6, stars)
 	for lamp in dusk_lamps:
 		(lamp as OmniLight3D).light_energy = lamp_energy
+
+# Brouillard sous-marin : la couleur se resserre avec la profondeur
+# de camera, absorption rouge d'abord, donc turquoise pres de la
+# surface puis bleu-vert sombre. Meme Environment que le cycle,
+# valeurs de surface restaurees exactement a la sortie de l'eau.
+func _apply_underwater_env() -> void:
+	if not env_ref:
+		return
+	var f := underwater_factor
+	var depth := 0.0
+	if cam:
+		depth = clampf(wave_height(Vector2(cam.position.x,
+			cam.position.z), time) - cam.position.y, 0.0, 9.0)
+	var shallow := Color(0.06, 0.46, 0.54)
+	var deep := Color(0.012, 0.15, 0.30)
+	var under := shallow.lerp(deep, clampf(depth / 7.0, 0.0, 1.0))
+	under = under.lerp(Color(0.01, 0.04, 0.10), night_factor * 0.6)
+	env_ref.fog_light_color = surface_fog_color.lerp(under, f)
+	env_ref.fog_depth_begin = lerpf(320.0, 1.5, f)
+	env_ref.fog_depth_end = lerpf(quality_fog_end,
+		lerpf(68.0, 42.0, clampf(depth / 7.0, 0.0, 1.0)), f)
+	env_ref.fog_sky_affect = lerpf(0.25, 1.0, f)
+	env_ref.ambient_light_color = surface_ambient_color.lerp(
+		under.lightened(0.25), f)
+	env_ref.ambient_light_energy = surface_ambient_energy 		* lerpf(1.0, 0.72, f)
+
+func _update_underwater(dt: float) -> void:
+	if not cam or not env_ref:
+		return
+	var water_y := wave_height(Vector2(cam.position.x,
+		cam.position.z), time)
+	var target := clampf((water_y - cam.position.y + 0.25) / 1.5,
+		0.0, 1.0)
+	var prev := underwater_factor
+	underwater_factor = move_toward(underwater_factor, target,
+		maxf(dt, 0.001) * 2.6)
+	if underwater_factor > 0.001 or prev > 0.001:
+		_apply_underwater_env()
 
 func _build_ocean() -> void:
 	var mi := MeshInstance3D.new()
@@ -521,7 +568,8 @@ func _update_water_shore() -> void:
 	for isl in islands:
 		if shore.size() >= 18:
 			break
-		shore.append(Vector4(isl.pos.x, isl.pos.y, isl.r, 0.0))
+		shore.append(Vector4(isl.pos.x, isl.pos.y,
+			float(isl.cfg.shore_r) if isl.has("cfg") else float(isl.r), 0.0))
 	while shore.size() < 18:
 		shore.append(Vector4(0, 0, -1000.0, 0))
 	water_mat.set_shader_parameter("shore", shore)
@@ -746,69 +794,413 @@ func _hash2(a: float, bv: float) -> float:
 	var s := sin(a * 127.1 + bv * 311.7) * 43758.5453
 	return s - floor(s)
 
-# --- Iles : relief multi-collines, plage en pente douce sous l'eau ---
+# --- Iles tropicales et fond marin -------------------------------------
+# Une seule hauteur analytique fait foi partout : _island_height pour
+# une ile, seabed_height pour le fond global, ground_height_world pour
+# le monde. Le mesh de terrain, la vegetation, les colliders, le sol du
+# joueur, les coffres, les secrets et les cartes lisent ces fonctions,
+# jamais une copie. Voir docs/ILES-ET-FOND-MARIN.md.
+#
+# Generation : bruit fractal multi-octaves (FastNoiseLite FBM) sous un
+# masque de chute radial deforme par un bruit de cote basse frequence,
+# elongation par archetype, baies creusees en gaussiennes angulaires,
+# secteur de falaise a profil raide, secteur de plage a profil doux,
+# crete et pics gaussiens, lagon interieur avec passe, tablier
+# sous-marin qui descend en pente douce puis rejoint le fond marin
+# global. La terre emergee reste dans le cercle gameplay (pos, r) :
+# le rayon terrain vaut 0,94 r, la deformation de cote au plus 0,05,
+# donc les coques (bloquees a r + 5) ne traversent jamais la plage.
+# Les hauts-fonds hors cercle restent sous -1,4 m, quille a -0,5 m.
 
-func _island_cfg(pos: Vector2, r: float, h: float, flat_r: float) -> Dictionary:
+const SEABED_DEPTH := -13.5
+var _seabed_noise: FastNoiseLite
+var island_pois: Array = []  # {pos:Vector3 monde, kind, nom, ile:Vector2}
+
+func _make_noise(nseed: int, freq: float, octaves: int) -> FastNoiseLite:
+	var n := FastNoiseLite.new()
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.seed = nseed
+	n.frequency = freq
+	n.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n.fractal_octaves = octaves
+	n.fractal_lacunarity = 2.0
+	n.fractal_gain = 0.5
+	return n
+
+# Fond marin global : plaine de sable a dunes douces, jamais plate,
+# jamais au-dessus de -11 m hors tablier d'ile.
+func seabed_height(p: Vector2) -> float:
+	if _seabed_noise == null:
+		_seabed_noise = _make_noise(20261219, 0.008, 4)
+	var dune := _seabed_noise.get_noise_2d(p.x, p.y)
+	var ripple := _seabed_noise.get_noise_2d(p.x * 3.1 + 400.0, p.y * 3.1)
+	return SEABED_DEPTH + dune * 1.7 + ripple * 0.45
+
+func _ang_diff(a: float, b: float) -> float:
+	return wrapf(a - b, -PI, PI)
+
+func _sector_mask(ang: float, center: float, width: float) -> float:
+	var d := _ang_diff(ang, center)
+	return exp(-d * d / (2.0 * width * width))
+
+# Archetypes : cretes (mogotes de Cuba), lagon (atoll a passe), baie,
+# falaise, caye (long banc de sable type Nassau), crique, jungle,
+# rocheuse, fort. La plage d'abordage regarde le centre de la carte,
+# la falaise lui tourne le dos : on debarque doux, on explore raide.
+func _island_cfg(pos: Vector2, r_game: float, h: float, flat_r: float,
+		archetype: String) -> Dictionary:
 	var lrng := RandomNumberGenerator.new()
 	lrng.seed = 20261217 + int((pos.x + 600.0) * 31.0 + (pos.y + 600.0) * 17.0)
-	var hills: Array = []
-	var hill_count := 4 if r >= 26.0 else 3
-	for i in hill_count:
-		var a := lrng.randf() * TAU
-		var d := r * lrng.randf_range(0.08, 0.48)
-		hills.append([
-			Vector2(cos(a), sin(a)) * d,
-			r * lrng.randf_range(0.30, 0.55),
-			h * lrng.randf_range(0.16, 0.36),
-		])
-	var path_dir := -pos.normalized() if pos.length() > 1.0 else Vector2(1, 0)
-	return {
-		"pos": pos, "r": r, "h": h, "flat_r": flat_r, "hills": hills,
-		"path_dir": path_dir, "path_phase": lrng.randf() * TAU,
-		"seed": lrng.seed,
+	var r := r_game * 0.94
+	var beach_dir := -pos.normalized() if pos.length() > 1.0 else Vector2(1, 0)
+	var beach_angle := beach_dir.angle()
+	var cfg := {
+		"pos": pos, "r": r, "r_game": r_game, "h": h,
+		"flat_r": flat_r, "archetype": archetype, "seed": lrng.seed,
+		"rot": lrng.randf_range(-0.5, 0.5),
+		"elong": Vector2(1.0, 0.88),
+		"beach_angle": beach_angle,
+		"cliff_angle": beach_angle + PI + lrng.randf_range(-0.5, 0.5),
+		"cliff_strength": 0.45,
+		"bays": [],
+		"lagoon": {},
+		"peaks": [],
+		"ridge": {},
+		"reef": 0.0,
+		"profile_scale": 0.60,
+		"dry": 0.25,
+		"poi_kind": "camp",
+		"poi_name": "campement",
+		"noise_main": _make_noise(lrng.seed, 1.45 / r, 5),
+		"noise_detail": _make_noise(lrng.seed + 101, 2.6 / r, 4),
+		"noise_coast": _make_noise(lrng.seed + 202, 0.95 / r, 3),
 	}
+	match archetype:
+		"cretes":
+			cfg.elong = Vector2(1.0, 0.80)
+			cfg.cliff_strength = 0.75
+			cfg.dry = 0.35
+			cfg.poi_kind = "vigie"
+			cfg.poi_name = "vigie des cretes"
+			var ra := beach_angle + PI * 0.5 + lrng.randf_range(-0.3, 0.3)
+			var rd := Vector2(cos(ra), sin(ra))
+			cfg.ridge = {"a": -rd * r * 0.52, "b": rd * r * 0.52,
+				"height": h * 0.34, "width": r * 0.20}
+			for i in 3:
+				var pa := lrng.randf() * TAU
+				cfg.peaks.append([Vector2(cos(pa), sin(pa)) * r * lrng.randf_range(0.1, 0.42),
+					r * lrng.randf_range(0.16, 0.24), h * lrng.randf_range(0.22, 0.38)])
+			cfg.bays = [[beach_angle + 0.55, 0.42, 0.30],
+				[beach_angle - 1.5, 0.34, 0.22]]
+		"lagon":
+			cfg.profile_scale = 0.52
+			cfg.elong = Vector2(1.0, 0.86)
+			cfg.cliff_strength = 0.25
+			cfg.reef = 1.0
+			cfg.dry = 0.15
+			cfg.poi_kind = "camp"
+			cfg.poi_name = "camp du lagon"
+			cfg.lagoon = {"center": beach_dir * r * 0.30,
+				"rad": r * 0.42, "depth": -1.15,
+				"channel_angle": beach_angle}
+			cfg.bays = [[beach_angle, 0.36, 0.34],
+				[beach_angle + 2.4, 0.30, 0.18]]
+		"baie":
+			cfg.cliff_strength = 0.55
+			cfg.poi_kind = "ruine"
+			cfg.poi_name = "ruine de la baie"
+			cfg.bays = [[beach_angle, 0.52, 0.42],
+				[beach_angle + 2.8, 0.30, 0.20]]
+			cfg.peaks.append([Vector2(cos(beach_angle + 2.2),
+				sin(beach_angle + 2.2)) * r * 0.3, r * 0.3, h * 0.3])
+		"falaise":
+			cfg.elong = Vector2(1.0, 0.84)
+			cfg.cliff_strength = 1.0
+			cfg.reef = 0.7
+			cfg.dry = 0.45
+			cfg.poi_kind = "vigie"
+			cfg.poi_name = "vigie de la falaise"
+			cfg.bays = [[beach_angle, 0.40, 0.32]]
+			cfg.peaks.append([-beach_dir * r * 0.28, r * 0.34, h * 0.32])
+		"caye":
+			cfg.profile_scale = 0.48
+			cfg.elong = Vector2(1.0, 0.68)
+			cfg.rot = beach_angle + PI * 0.5 + lrng.randf_range(-0.35, 0.35)
+			cfg.cliff_strength = 0.0
+			cfg.reef = 0.8
+			cfg.dry = 0.55
+			cfg.poi_kind = "camp"
+			cfg.poi_name = "camp de la caye"
+			cfg.bays = [[beach_angle + 0.8, 0.36, 0.20]]
+		"crique":
+			cfg.cliff_strength = 0.6
+			cfg.poi_kind = "ruine"
+			cfg.poi_name = "ruine de la crique"
+			cfg.bays = [[beach_angle, 0.44, 0.36],
+				[beach_angle + PI, 0.36, 0.24]]
+			cfg.peaks.append([Vector2.ZERO, r * 0.36, h * 0.30])
+		"jungle":
+			cfg.cliff_strength = 0.4
+			cfg.dry = 0.05
+			cfg.poi_kind = "ruine"
+			cfg.poi_name = "ruine de la jungle"
+			cfg.bays = [[beach_angle - 0.4, 0.40, 0.28]]
+			for i in 2:
+				var pa2 := lrng.randf() * TAU
+				cfg.peaks.append([Vector2(cos(pa2), sin(pa2)) * r * 0.3,
+					r * 0.32, h * 0.26])
+		"rocheuse":
+			cfg.elong = Vector2(1.0, 0.82)
+			cfg.cliff_strength = 0.85
+			cfg.dry = 0.6
+			cfg.poi_kind = "vigie"
+			cfg.poi_name = "vigie rocheuse"
+			cfg.bays = [[beach_angle + 0.3, 0.36, 0.26]]
+			cfg.peaks.append([-beach_dir * r * 0.2, r * 0.3, h * 0.4])
+		"fort":
+			cfg.elong = Vector2(1.0, 0.92)
+			cfg.cliff_strength = 0.65
+			cfg.dry = 0.3
+			cfg.poi_kind = ""
+			cfg.poi_name = ""
+			cfg.bays = [[beach_angle + 0.9, 0.38, 0.20]]
+	# Chemin : de la plage d'abordage au point d'interet, lacets doux.
+	# Le masque de chemin aplanit le relief et peint la terre battue.
+	var perp := Vector2(-beach_dir.y, beach_dir.x)
+	var path_points: Array = []
+	var fracs := [1.02, 0.82, 0.62, 0.42, 0.24, 0.10]
+	for i in fracs.size():
+		var sway := sin(float(i) * 1.35 + float(lrng.seed % 17)) * r * 0.10 \
+			* clampf(1.0 - float(fracs[i]), 0.0, 1.0)
+		path_points.append(beach_dir * (r * float(fracs[i])) + perp * sway)
+	if archetype == "lagon":
+		for i in range(1, path_points.size()):
+			path_points[i] += perp * r * 0.40
+	cfg["path_points"] = path_points
+	cfg["path_dir"] = beach_dir
+	cfg["path_phase"] = lrng.randf() * TAU
+	return cfg
 
+func _path_distance(cfg: Dictionary, p: Vector2) -> float:
+	var pts: Array = cfg.path_points
+	var best := 1.0e9
+	for i in pts.size() - 1:
+		var a: Vector2 = pts[i]
+		var ab: Vector2 = pts[i + 1] - a
+		var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.01),
+			0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+func _path_mask(cfg: Dictionary, p: Vector2) -> float:
+	return 1.0 - smoothstep(1.8, 5.0, _path_distance(cfg, p))
+
+# Hauteur analytique d'une ile, definie partout : terre, plage,
+# tablier sous-marin, puis fondu vers le fond marin global. Aucune
+# coupe au bord du mesh, le mesh suit cette fonction jusqu'a 2,3 r
+# ou elle vaut deja le fond global.
 func _island_height(cfg: Dictionary, p: Vector2) -> float:
 	var r: float = cfg.r
 	var h: float = cfg.h
-	var d := p.length() / r
-	var profile := pow(0.5 + 0.5 * cos(PI * minf(d / 1.18, 1.0)), 1.02)
-	var y := h * 0.82 * profile
-	var edge_fade := clampf((1.0 - d) / 0.45, 0.0, 1.0)
-	for hill in cfg.hills:
-		var off: Vector2 = hill[0]
-		var rad: float = hill[1]
-		var dist2 := p.distance_squared_to(off)
-		y += float(hill[2]) * exp(-dist2 / (rad * rad)) * edge_fade
-	# Plage : pente douce qui continue sous l'eau jusqu'au fond sableux.
-	y -= 3.4 * smoothstep(0.96, 1.38, d)
+	var dist := p.length()
+	var ang := p.angle() if dist > 0.01 else 0.0
+	var q := p.rotated(-float(cfg.rot))
+	var elong: Vector2 = cfg.elong
+	q = Vector2(q.x / elong.x, q.y / elong.y)
+	var de := q.length() / r
+	# Cote irreguliere : le masque radial est deforme par un bruit
+	# basse frequence, surtout pres du rivage.
+	var coast_n: float = (cfg.noise_coast as FastNoiseLite).get_noise_2d(
+		p.x, p.y)
+	de -= coast_n * 0.05 * smoothstep(0.25, 0.9, de)
+	# Tablier irregulier : le bord du haut-fond n'est pas un cercle.
+	var shelf_n: float = (cfg.noise_coast as FastNoiseLite) \
+		.get_noise_2d(p.x + 300.0, p.y - 300.0)
+	de -= shelf_n * 0.11 * smoothstep(1.0, 1.8, de)
+	# Baies et criques : la cote rentre dans le secteur vise.
+	for bay in cfg.bays:
+		de += float(bay[2]) * _sector_mask(ang, float(bay[0]),
+			float(bay[1])) * smoothstep(0.30, 0.95, de)
+	var beach_mask := _sector_mask(ang, float(cfg.beach_angle), 0.75)
+	var cliff_mask := float(cfg.cliff_strength) \
+		* _sector_mask(ang, float(cfg.cliff_angle), 0.60)
+	# Profil de base : plage douce cote abordage, dôme interieur.
+	var s := clampf((1.0 - de) / 0.95, 0.0, 1.0)
+	s = pow(s, lerpf(1.0, 1.35, beach_mask))
+	var e := h * 0.98 * float(cfg.profile_scale) \
+		* pow(smoothstep(0.02, 0.98, s), 1.12)
+	var e_smooth := e
+	# Falaise : profil raide sur une bande de cote, epaule interieure.
+	if cliff_mask > 0.01:
+		var sc := clampf((1.0 - de) / 0.40, 0.0, 1.0)
+		var e_cliff := h * 0.84 * pow(sc, 0.72)
+		var band := smoothstep(0.42, 0.72, de) \
+			* (1.0 - smoothstep(1.0, 1.10, de))
+		e = lerpf(e, maxf(e, e_cliff), cliff_mask * band)
+		e_smooth = e
+	# Relief fractal : FBM multi-octaves plus cretes (1 - |bruit|)^3,
+	# seulement a l'interieur, jamais sur la plage ni sous l'eau.
+	var relief := 1.0 - smoothstep(0.55, 1.0, de)
+	if relief > 0.001 and de < 1.05:
+		var n: float = (cfg.noise_main as FastNoiseLite).get_noise_2d(
+			p.x, p.y)
+		var n2: float = (cfg.noise_detail as FastNoiseLite).get_noise_2d(
+			p.x, p.y)
+		var ridged := pow(clampf(1.0 - absf(n2), 0.0, 1.0), 3.0)
+		e += (n * 0.12 * h + ridged * 0.14 * h - 0.045 * h) * relief \
+			* (1.0 - cliff_mask * 0.45)
+		for peak in cfg.peaks:
+			var off: Vector2 = peak[0]
+			var prad: float = peak[1]
+			e += float(peak[2]) \
+				* exp(-p.distance_squared_to(off) / (prad * prad)) * relief
+		if not (cfg.ridge as Dictionary).is_empty():
+			var ra: Vector2 = cfg.ridge.a
+			var rb: Vector2 = cfg.ridge.b
+			var ab := rb - ra
+			var t := clampf((p - ra).dot(ab) \
+				/ maxf(ab.length_squared(), 0.01), 0.0, 1.0)
+			var dseg := p.distance_to(ra + ab * t)
+			var width: float = cfg.ridge.width
+			e += float(cfg.ridge.height) \
+				* exp(-dseg * dseg / (width * width)) \
+				* sin(PI * clampf(t, 0.02, 0.98)) * relief
+	# Chemin : on rabat le relief vers le profil doux, pente lisible.
+	# Aplanissement a transition large : pas de talus brutal au
+	# bord du chemin, la peinture reste plus etroite que le banc.
+	var pm := 1.0 - smoothstep(2.0, 7.5, _path_distance(cfg, p))
+	if pm > 0.01 and de < 1.05:
+		e = lerpf(e, e_smooth, pm * 0.85)
+	# Lagon : cuvette peu profonde, bourrelet de recif, passe ouverte
+	# vers la plage d'abordage.
+	if not (cfg.lagoon as Dictionary).is_empty():
+		var lc: Vector2 = cfg.lagoon.center
+		var lrad: float = cfg.lagoon.rad
+		var dl := p.distance_to(lc) / lrad
+		var n3: float = (cfg.noise_detail as FastNoiseLite).get_noise_2d(
+			p.x * 1.7, p.y * 1.7)
+		var w := 1.0 - smoothstep(0.55, 1.05, dl)
+		e = lerpf(e, float(cfg.lagoon.depth) + n3 * 0.22, w * 0.94)
+		var dir_l := (p - lc).angle() if p.distance_to(lc) > 0.01 else 0.0
+		var channel := _sector_mask(dir_l,
+			float(cfg.lagoon.channel_angle), 0.34)
+		var rim := exp(-pow((dl - 1.06) / 0.22, 2.0))
+		e += 1.15 * rim * (1.0 - channel * 0.92) \
+			* (1.0 - smoothstep(1.0, 1.12, de))
+	# Tablier sous-marin : pente douce de plage, puis descente vers
+	# le fond. Recif annulaire bas, jamais au-dessus de -1,4 m.
+	e -= smoothstep(0.94, 1.65, de) * 3.6 \
+		+ smoothstep(1.45, 2.35, de) * 8.0
+	if float(cfg.reef) > 0.01:
+		var bay_open := 0.0
+		for bay in cfg.bays:
+			bay_open = maxf(bay_open, _sector_mask(ang, float(bay[0]),
+				float(bay[1]) * 0.8))
+		e += float(cfg.reef) * 0.55 \
+			* exp(-pow((de - 1.32) / 0.11, 2.0)) * (1.0 - bay_open * 0.9)
+	# Plateau de fort : plat au centre, raccord doux, hauteur exacte
+	# historique h * 0,60 pour ne rien deplacer dans l'enceinte.
 	var flat_r: float = cfg.flat_r
 	if flat_r > 0.0:
-		var w := 1.0 - smoothstep(flat_r, flat_r * 1.75, p.length())
-		y = lerpf(y, h * 0.60, w)
-	return y
+		var w2 := 1.0 - smoothstep(flat_r, flat_r * 1.75, dist)
+		e = lerpf(e, h * 0.60, w2)
+	# Fondu final vers le fond marin global : le bord du mesh et le
+	# sol analytique valent le fond, aucune marche, aucune coupe.
+	if de > 1.9:
+		var seabed := seabed_height((cfg.pos as Vector2) + p)
+		e = lerpf(e, seabed, smoothstep(1.9, 2.3, de))
+	return e
 
 func _island_slope(cfg: Dictionary, p: Vector2) -> float:
 	var e := 1.6
-	var dx := _island_height(cfg, p + Vector2(e, 0)) - _island_height(cfg, p - Vector2(e, 0))
-	var dz := _island_height(cfg, p + Vector2(0, e)) - _island_height(cfg, p - Vector2(0, e))
+	var dx := _island_height(cfg, p + Vector2(e, 0)) \
+		- _island_height(cfg, p - Vector2(e, 0))
+	var dz := _island_height(cfg, p + Vector2(0, e)) \
+		- _island_height(cfg, p - Vector2(0, e))
 	return Vector2(dx, dz).length() / (2.0 * e)
 
-func _path_mask(cfg: Dictionary, p: Vector2) -> float:
-	var dir: Vector2 = cfg.path_dir
-	var r: float = cfg.r
-	var s := p.dot(dir)
-	if s < -2.0 or s > r * 1.02:
-		return 0.0
-	var perp := p.dot(Vector2(-dir.y, dir.x)) - sin(s * 0.07 + float(cfg.path_phase)) * 2.2 * clampf(s / r, 0.0, 1.0)
-	var width := 2.7
-	return (1.0 - smoothstep(width * 0.5, width, absf(perp))) * smoothstep(-2.0, 3.0, s)
+# Sol du monde entier, source unique : fond marin, tabliers et iles.
+# Les surcharges construites (terrasse de fort, quai, rochers) sont
+# ajoutees par les appelants qui les connaissent.
+func ground_height_world(p: Vector2) -> float:
+	var best := seabed_height(p)
+	for isl in islands:
+		if isl.has("cfg") and p.distance_to(isl.pos) < float(isl.r) * 2.35:
+			best = maxf(best, _island_height(isl.cfg, p - isl.pos))
+	return best
+
+# Contour de cote reel (hauteur 0) par rayon, pour les cartes et les
+# emetteurs de rivage. 40 directions, bissection courte.
+func _island_outline(cfg: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in 40:
+		var a := TAU * float(i) / 40.0
+		var dir := Vector2(cos(a), sin(a))
+		# Depuis le large vers le centre : le premier croisement est
+		# la cote exterieure, meme avec lagon ou baie derriere.
+		var found := -1.0
+		var t := 1.25
+		var prev_y := _island_height(cfg, dir * float(cfg.r) * t)
+		var best_t := t
+		var best_y := prev_y
+		while t > 0.06:
+			var nt := t - 0.025
+			var ny := _island_height(cfg, dir * float(cfg.r) * nt)
+			if prev_y <= 0.0 and ny > 0.0:
+				var lo := nt
+				var hi := t
+				for k in 10:
+					var mid := (lo + hi) * 0.5
+					if _island_height(cfg,
+							dir * float(cfg.r) * mid) > 0.0:
+						lo = mid
+					else:
+						hi = mid
+				found = (lo + hi) * 0.5
+				break
+			t = nt
+			prev_y = ny
+			if ny > best_y:
+				best_y = ny
+				best_t = nt
+		# Passe de lagon : pas de croisement, on prend le haut-fond
+		# le moins profond du rayon pour fermer le polygone de carte.
+		if found < 0.0:
+			found = best_t
+		out.append(dir * float(cfg.r) * found)
+	return out
+
+# Biome au point : pilote vegetation et teinte du shader.
+# Rend [nom, facteur sec 0..1].
+func _island_biome(cfg: Dictionary, p: Vector2, y: float,
+		slope: float) -> Array:
+	if y < -1.6:
+		return ["fond", 0.0]
+	if y < 0.15:
+		return ["plage", 0.0]
+	if slope > 0.85:
+		return ["roche", 1.0]
+	if y < 0.9:
+		return ["plage", 0.2]
+	var n: float = (cfg.noise_main as FastNoiseLite).get_noise_2d(
+		p.x * 0.7 + 90.0, p.y * 0.7)
+	var dry := clampf(float(cfg.dry) + n * 0.35 \
+		+ smoothstep(5.0, 11.0, y) * 0.3, 0.0, 1.0)
+	if dry > 0.62:
+		return ["sec", dry]
+	if y < 2.2 and slope < 0.35:
+		return ["palmeraie", dry]
+	return ["jungle", dry]
 
 func _island_terrain_mesh(cfg: Dictionary) -> ArrayMesh:
 	var r: float = cfg.r
-	var sectors := 40 if r >= 26.0 else 32
-	var ring_t := [0.0, 0.12, 0.24, 0.36, 0.48, 0.60, 0.70, 0.78, 0.85, 0.91, 0.96, 1.0, 1.06, 1.14, 1.24, 1.38]
-	var clear_r: float = cfg.flat_r if float(cfg.flat_r) > 0.0 else r * 0.30
+	var sectors := 56 if r >= 25.0 else (48 if r >= 18.0 else 40)
+	# Anneaux resserres sur la cote et la falaise, larges au large :
+	# le tablier descend jusqu'au fond sans bord coupe.
+	var ring_t := [0.0, 0.09, 0.18, 0.27, 0.36, 0.45, 0.53, 0.61,
+		0.68, 0.74, 0.79, 0.84, 0.88, 0.92, 0.96, 1.0, 1.05, 1.11,
+		1.18, 1.27, 1.38, 1.52, 1.70, 1.92, 2.12, 2.30]
+	var clear_r: float = cfg.flat_r if float(cfg.flat_r) > 0.0 else r * 0.26
 	var grid: Array = []
 	for t in ring_t:
 		var row: Array = []
@@ -816,28 +1208,77 @@ func _island_terrain_mesh(cfg: Dictionary) -> ArrayMesh:
 			var a := TAU * float(si % sectors) / float(sectors)
 			var p := Vector2(cos(a), sin(a)) * (r * float(t))
 			var y := _island_height(cfg, p)
-			var e := 1.4
-			var dhdx := (_island_height(cfg, p + Vector2(e, 0)) - _island_height(cfg, p - Vector2(e, 0))) / (2.0 * e)
-			var dhdz := (_island_height(cfg, p + Vector2(0, e)) - _island_height(cfg, p - Vector2(0, e))) / (2.0 * e)
+			var e := 1.3
+			var dhdx := (_island_height(cfg, p + Vector2(e, 0))
+				- _island_height(cfg, p - Vector2(e, 0))) / (2.0 * e)
+			var dhdz := (_island_height(cfg, p + Vector2(0, e))
+				- _island_height(cfg, p - Vector2(0, e))) / (2.0 * e)
 			var n := Vector3(-dhdx, 1.0, -dhdz).normalized()
+			var slope := Vector2(dhdx, dhdz).length()
+			var biome := _island_biome(cfg, p, y, slope)
+			# COLOR : r chemin, g clairiere, b variation, a sechresse.
 			var col := Color(
 				_path_mask(cfg, p),
 				1.0 - smoothstep(clear_r * 0.65, clear_r, p.length()),
-				_hash2(p.x * 0.35 + float(cfg.seed % 97), p.y * 0.35))
-			row.append([Vector3(p.x, y, p.y), n, col, p / r * 0.5 + Vector2(0.5, 0.5)])
+				_hash2(p.x * 0.35 + float(cfg.seed % 97), p.y * 0.35),
+				float(biome[1]))
+			row.append([Vector3(p.x, y, p.y), n, col,
+				p / r * 0.5 + Vector2(0.5, 0.5)])
 		grid.append(row)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for ri in ring_t.size() - 1:
 		for si in sectors:
-			var quad := [grid[ri][si], grid[ri][si + 1], grid[ri + 1][si + 1], grid[ri + 1][si]]
-			for idx in [0, 2, 1, 0, 3, 2]:  # winding corrige : face avant vers le ciel
+			var quad := [grid[ri][si], grid[ri][si + 1],
+				grid[ri + 1][si + 1], grid[ri + 1][si]]
+			for idx in [0, 2, 1, 0, 3, 2]:
 				var v: Array = quad[idx]
 				st.set_normal(v[1])
 				st.set_color(v[2])
 				st.set_uv(v[3])
 				st.add_vertex(v[0])
 	return st.commit()
+
+# Fond marin global : une grille, un MeshInstance, aucun caster.
+# Il passe sous les tabliers d'iles, qui le rejoignent en hauteur.
+func _build_seabed() -> void:
+	var extent := WORLD * 1.08
+	var cells := 72
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var grid: Array = []
+	for iz in cells + 1:
+		var row: Array = []
+		for ix in cells + 1:
+			var p := Vector2(
+				-extent + 2.0 * extent * float(ix) / float(cells),
+				-extent + 2.0 * extent * float(iz) / float(cells))
+			var y := seabed_height(p)
+			var e := 6.0
+			var dhdx := (seabed_height(p + Vector2(e, 0))
+				- seabed_height(p - Vector2(e, 0))) / (2.0 * e)
+			var dhdz := (seabed_height(p + Vector2(0, e))
+				- seabed_height(p - Vector2(e, 0))) / (2.0 * e)
+			row.append([Vector3(p.x, y, p.y),
+				Vector3(-dhdx, 1.0, -dhdz).normalized(),
+				Color(0.0, 0.0, _hash2(p.x * 0.05, p.y * 0.05), 0.0)])
+		grid.append(row)
+	for iz in cells:
+		for ix in cells:
+			var quad := [grid[iz][ix], grid[iz][ix + 1],
+				grid[iz + 1][ix + 1], grid[iz + 1][ix]]
+			for idx in [0, 2, 1, 0, 3, 2]:
+				var v: Array = quad[idx]
+				st.set_normal(v[1])
+				st.set_color(v[2])
+				st.add_vertex(v[0])
+	var mi := MeshInstance3D.new()
+	mi.name = "FondMarin"
+	mi.mesh = st.commit()
+	mi.material_override = _world_mats()["terrain"]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
 
 func _palm_into(b: Dictionary, base: Vector3, lrng: RandomNumberGenerator, scale_f := 1.0) -> void:
 	# Palmier ameliore, fusionne dans le builder de l'ile : tronc courbe en
@@ -868,8 +1309,8 @@ func _palm_into(b: Dictionary, base: Vector3, lrng: RandomNumberGenerator, scale
 		var prev_rib := top + Vector3(0, 0.12, 0)
 		var prev_l := prev_rib
 		var prev_r := prev_rib
-		for si in 4:
-			var t := float(si + 1) / 4.0
+		for si in 3:
+			var t := float(si + 1) / 3.0
 			var rib := top + dir * (length * t) + Vector3(0, (sin(t * PI * 0.55) * lift - t * t * 2.0) * scale_f + 0.12, 0)
 			var w := (0.62 * pow(sin(PI * clampf(t * 1.12, 0.0, 1.0)), 0.7) + 0.03) * scale_f
 			var left := rib - side * w - Vector3(0, 0.24 * w, 0)
@@ -891,91 +1332,321 @@ func _tree_into(b: Dictionary, base: Vector3, lrng: RandomNumberGenerator) -> vo
 		var rad := lrng.randf_range(1.7, 2.5)
 		_add_sphere(b, "veg", top + off, Vector3(rad, rad * 0.78, rad), canopy * lrng.randf_range(0.85, 1.1), 8, 5, 0.14, lrng)
 
+# Point d'interet : cherche un emplacement plat et sec pres du bout
+# du chemin, puis construit la structure fusionnee dans le builder de
+# l'ile. Le butin y pose ses coffres (voir butin.gd, spots).
+func _island_poi_spot(cfg: Dictionary) -> Vector2:
+	var pts: Array = cfg.path_points
+	var anchor: Vector2 = pts[pts.size() - 1]
+	var best := anchor
+	var best_score := -1.0e9
+	for ring in 5:
+		for i in 16:
+			var a := TAU * float(i) / 16.0
+			var p := anchor + Vector2(cos(a), sin(a)) * float(ring) * 2.2
+			if p.length() > float(cfg.r) * 0.72:
+				continue
+			var y := _island_height(cfg, p)
+			var slope := _island_slope(cfg, p)
+			if y < 0.9 or slope > 0.55:
+				continue
+			var score := y - slope * 5.0 - float(ring) * 0.4
+			if score > best_score:
+				best_score = score
+				best = p
+	return best
+
+func _poi_into(b: Dictionary, cfg: Dictionary, p: Vector2,
+		lrng: RandomNumberGenerator) -> void:
+	var kind := String(cfg.poi_kind)
+	if kind == "":
+		return
+	var y := _island_height(cfg, p)
+	var base := Vector3(p.x, y, p.y)
+	var yaw := lrng.randf() * TAU
+	var wood := Color(0.44, 0.31, 0.19)
+	var stone := Color(0.70, 0.66, 0.58)
+	match kind:
+		"vigie":
+			# Plateforme sur pilotis, toit de palmes, echelle lisible.
+			for sx in [-1.5, 1.5]:
+				for sz in [-1.5, 1.5]:
+					_add_tube(b, "veg", base + Vector3(sx, -0.4, sz),
+						base + Vector3(sx * 0.82, 4.6, sz * 0.82),
+						0.17, 0.14, wood, 6)
+			_add_box(b, "veg", base + Vector3(0, 4.75, 0),
+				Vector3(4.0, 0.3, 4.0), wood.lightened(0.12),
+				Vector3(0, yaw, 0))
+			for sx in [-1.8, 1.8]:
+				_add_tube(b, "veg", base + Vector3(sx, 4.9, -1.8),
+					base + Vector3(sx, 7.0, -1.8), 0.10, 0.09, wood, 5)
+				_add_tube(b, "veg", base + Vector3(sx, 4.9, 1.8),
+					base + Vector3(sx, 7.0, 1.8), 0.10, 0.09, wood, 5)
+			_add_cyl(b, "veg", base + Vector3(0, 7.7, 0), 0.25, 3.1,
+				1.7, Color(0.55, 0.48, 0.26), 9)
+			for i in 6:
+				_add_tube(b, "veg",
+					base + Vector3(-0.55, 0.3 + float(i) * 0.75, 1.95),
+					base + Vector3(0.55, 0.3 + float(i) * 0.75, 1.95),
+					0.06, 0.06, wood, 5)
+			_add_cyl(b, "veg", base + Vector3(2.6, 0.55, 1.2), 0.52,
+				0.44, 1.1, wood.darkened(0.1), 9)
+			_add_box(b, "veg", base + Vector3(-2.7, 0.55, 0.6),
+				Vector3.ONE * 1.1, wood.lightened(0.08),
+				Vector3(0, yaw, 0))
+			colliders.append({"pos": (cfg.pos as Vector2) + p, "r": 2.0,
+				"top": y + 4.6, "bottom": y - 0.5, "kind": "vigie"})
+		"ruine":
+			# Murs de pierre casses, colonnes, linteau tombe.
+			var basis := Basis(Vector3.UP, yaw)
+			for seg in [[Vector3(-3.2, 0, -2.4), Vector3(3.2, 0, -2.4), 2.6],
+					[Vector3(-3.2, 0, -2.4), Vector3(-3.2, 0, 2.2), 1.7],
+					[Vector3(3.2, 0, -2.4), Vector3(3.2, 0, 0.8), 3.1]]:
+				var a: Vector3 = base + basis * seg[0]
+				var c: Vector3 = base + basis * seg[1]
+				var hh: float = seg[2]
+				var mid := (a + c) * 0.5
+				var length := a.distance_to(c)
+				_add_box(b, "veg", mid + Vector3(0, hh * 0.5 - 0.2, 0),
+					Vector3(length, hh, 0.85), stone,
+					Vector3(0, atan2(-(c.z - a.z), c.x - a.x), 0))
+				colliders.append({
+					"a": (cfg.pos as Vector2) + Vector2(a.x, a.z),
+					"b": (cfg.pos as Vector2) + Vector2(c.x, c.z),
+					"r": 0.62, "top": y + hh - 0.2, "bottom": y - 0.5,
+					"kind": "ruine"})
+			for off in [Vector3(-1.6, 0, 1.8), Vector3(1.8, 0, 2.0)]:
+				var cp: Vector3 = base + basis * off
+				_add_cyl(b, "veg", cp + Vector3(0, 1.5, 0), 0.42, 0.5,
+					3.4, stone.lightened(0.08), 9)
+				colliders.append({"pos": (cfg.pos as Vector2)
+					+ Vector2(cp.x, cp.z), "r": 0.62, "top": y + 3.2,
+					"bottom": y - 0.5, "kind": "ruine"})
+			_add_box(b, "veg", base + basis * Vector3(0.2, 0.35, 2.6),
+				Vector3(3.4, 0.7, 0.9), stone.darkened(0.12),
+				Vector3(0.06, yaw + 0.4, 0.1))
+		_:
+			# Campement : tente, feu de camp, tonneaux, caisse.
+			var basis2 := Basis(Vector3.UP, yaw)
+			_add_prism(b, "veg", base + Vector3(0, 1.15, 0),
+				Vector3(3.6, 2.3, 3.0), Color(0.82, 0.74, 0.58), yaw)
+			_add_box(b, "veg", base + basis2 * Vector3(0, 0.8, 1.55),
+				Vector3(1.1, 1.6, 0.12), Color(0.16, 0.12, 0.09),
+				Vector3(0, yaw, 0))
+			var fire: Vector3 = base + basis2 * Vector3(2.9, 0, 1.4)
+			for i in 7:
+				var a := TAU * float(i) / 7.0
+				_add_sphere(b, "veg",
+					fire + Vector3(cos(a) * 0.85, 0.18, sin(a) * 0.85),
+					Vector3.ONE * 0.34, stone.darkened(0.15), 6, 4,
+					0.25, lrng)
+			# Feu en couleur vive dans le builder veg : un materiau
+			# emissive par camp couterait un MeshInstance par ile.
+			_add_sphere(b, "veg", fire + Vector3(0, 0.42, 0),
+				Vector3(0.42, 0.55, 0.42), Color(1.0, 0.55, 0.16), 7, 5)
+			_add_cyl(b, "veg", base + basis2 * Vector3(-2.8, 0.58, 1.0),
+				0.55, 0.46, 1.16, wood.darkened(0.1), 9)
+			_add_box(b, "veg", base + basis2 * Vector3(-2.4, 0.63, -1.2),
+				Vector3.ONE * 1.26, wood.lightened(0.08),
+				Vector3(0, yaw + 0.5, 0))
+			colliders.append({"pos": (cfg.pos as Vector2) + p, "r": 2.1,
+				"top": y + 2.3, "bottom": y - 0.5, "kind": "camp"})
+
+# Coraux et rochers sous-marins low-poly, fusionnes dans le builder
+# de l'ile : branches coniques colorees, eponges, rochers du tablier.
+# Aucun collider joueur : on nage au-dessus, le sol analytique suffit.
+func _underwater_into(b: Dictionary, cfg: Dictionary,
+		lrng: RandomNumberGenerator) -> void:
+	var r: float = cfg.r
+	var clusters := int(r * 0.85)
+	var coral_cols := [Color(0.92, 0.42, 0.36), Color(0.95, 0.62, 0.30),
+		Color(0.78, 0.38, 0.62), Color(0.96, 0.78, 0.42),
+		Color(0.36, 0.72, 0.62)]
+	for i in clusters:
+		var a := lrng.randf() * TAU
+		var d := r * lrng.randf_range(1.02, 1.55)
+		var p := Vector2(cos(a), sin(a)) * d
+		var y := _island_height(cfg, p)
+		if y < -6.5 or y > -0.7:
+			continue
+		var base := Vector3(p.x, y - 0.15, p.y)
+		var kind := lrng.randi_range(0, 2)
+		if kind == 0:
+			# Corail branchu : cones inclines depuis une base rocheuse.
+			_add_sphere(b, "veg", base + Vector3(0, 0.22, 0),
+				Vector3(0.85, 0.5, 0.85),
+				Color(0.58, 0.56, 0.50), 6, 4, 0.3, lrng)
+			var col: Color = coral_cols[lrng.randi_range(0,
+				coral_cols.size() - 1)]
+			for k in 5:
+				var ba := lrng.randf() * TAU
+				var lean := Vector3(cos(ba), 0, sin(ba)) \
+					* lrng.randf_range(0.25, 0.7)
+				var top := base + lean + Vector3(0,
+					lrng.randf_range(0.9, 1.7), 0)
+				_add_tube(b, "veg", base + Vector3(0, 0.3, 0), top,
+					0.20, 0.07, col, 5, false, true)
+		elif kind == 1:
+			# Eponge tonneau et algues en lames.
+			_add_cyl(b, "veg", base + Vector3(0, 0.55, 0), 0.52, 0.34,
+				1.25, coral_cols[lrng.randi_range(0,
+					coral_cols.size() - 1)], 8, Vector3.ZERO, false)
+			for k in 4:
+				var ba2 := lrng.randf() * TAU
+				var dir := Vector3(cos(ba2), 0, sin(ba2))
+				var side := Vector3(dir.z, 0, -dir.x) * 0.16
+				var foot := base + dir * lrng.randf_range(0.5, 1.0)
+				var tip := foot + dir * 0.35 + Vector3(0,
+					lrng.randf_range(1.1, 1.9), 0)
+				_btri(b, "veg", foot - side, foot + side, tip,
+					Color(0.14, 0.52, 0.34), Vector2.ZERO, Vector2.ZERO,
+					Vector2.ZERO, Vector3.UP)
+		else:
+			var rad := lrng.randf_range(0.9, 2.0)
+			_add_sphere(b, "veg", base + Vector3(0, rad * 0.3, 0),
+				Vector3(rad, rad * 0.62, rad * 0.85),
+				Color(0.56, 0.58, 0.54).lerp(Color(0.70, 0.68, 0.62),
+					lrng.randf()), 6, 4, 0.34, lrng, lrng.randf() * TAU)
+
 func _island_veg(b: Dictionary, cfg: Dictionary, palms: int) -> void:
 	var r: float = cfg.r
 	var h: float = cfg.h
 	var flat_r: float = cfg.flat_r
 	var lrng := RandomNumberGenerator.new()
 	lrng.seed = int(cfg.seed) + 777
+	# Palmiers : palmeraie et plage haute, jamais sur falaise ni chemin.
 	var placed_palms: Array = []
 	var tries := 0
-	while placed_palms.size() < palms and tries < palms * 40:
+	while placed_palms.size() < palms and tries < palms * 60:
 		tries += 1
 		var a := lrng.randf() * TAU
-		var d := r * sqrt(lrng.randf()) * 0.86
+		var d := r * sqrt(lrng.randf()) * 0.90
 		var p := Vector2(cos(a), sin(a)) * d
 		var y := _island_height(cfg, p)
-		if y < 0.42 or y > h * 0.88:
+		var slope := _island_slope(cfg, p)
+		if y < 0.42 or y > h * 0.88 or slope > 0.58:
 			continue
 		if flat_r > 0.0 and p.length() < flat_r + 1.0:
 			continue
-		if _path_mask(cfg, p) > 0.35 or _island_slope(cfg, p) > 0.62:
+		if _path_mask(cfg, p) > 0.30:
+			continue
+		var biome := _island_biome(cfg, p, y, slope)
+		if String(biome[0]) == "roche":
 			continue
 		var too_close := false
 		for q in placed_palms:
-			if p.distance_to(q) < 4.6:
+			if p.distance_to(q) < 4.4:
 				too_close = true
 				break
 		if too_close:
 			continue
 		placed_palms.append(p)
-		colliders.append({"pos": cfg.pos + p, "r": 0.48, "top": y + 7.0, "bottom": y - 0.5, "kind": "palmier"})
-		_palm_into(b, Vector3(p.x, y - 0.15, p.y), lrng, lrng.randf_range(0.85, 1.2))
-	# Arbres feuillus, buissons, herbe en touffes : dense mais fusionne.
-	var trees := int(r / 5.0)
+		colliders.append({"pos": cfg.pos + p, "r": 0.48, "top": y + 7.0,
+			"bottom": y - 0.5, "kind": "palmier"})
+		_palm_into(b, Vector3(p.x, y - 0.15, p.y), lrng,
+			lrng.randf_range(0.85, 1.2))
+	# Arbres feuillus de jungle interieure.
+	var trees := int(r / 4.2)
 	for i in trees:
 		var a := lrng.randf() * TAU
-		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.72
+		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.74
 		var y := _island_height(cfg, p)
-		if y > 1.0 and _path_mask(cfg, p) < 0.3 and (flat_r == 0.0 or p.length() > flat_r + 3.0):
-			colliders.append({"pos": cfg.pos + p, "r": 0.52, "top": y + 5.0, "bottom": y - 0.5, "kind": "arbre"})
+		var slope := _island_slope(cfg, p)
+		if y > 1.0 and slope < 0.62 and _path_mask(cfg, p) < 0.28 \
+				and (flat_r == 0.0 or p.length() > flat_r + 3.0):
+			colliders.append({"pos": cfg.pos + p, "r": 0.52,
+				"top": y + 5.0, "bottom": y - 0.5, "kind": "arbre"})
 			_tree_into(b, Vector3(p.x, y - 0.1, p.y), lrng)
-	var bushes := int(r * 1.7)
+	# Buissons selon biome : secs et clairs en zone seche, denses et
+	# sombres en jungle, absents de la plage et de la roche.
+	var bushes := int(r * 1.45)
 	for i in bushes:
-		var a := lrng.randf() * TAU
-		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.90
-		var y := _island_height(cfg, p)
-		if y < 0.45 or _path_mask(cfg, p) > 0.4:
-			continue
-		if flat_r > 0.0 and p.length() < flat_r + 1.5:
-			continue
-		var rad := lrng.randf_range(0.8, 1.7)
-		bush_points.append({"pos": cfg.pos + p, "r": rad})
-		var col := Color(0.10, 0.42, 0.19).lerp(Color(0.30, 0.58, 0.24), lrng.randf())
-		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.35, p.y), Vector3(rad, rad * 0.62, rad), col, 7, 4, 0.20, lrng, lrng.randf() * TAU)
-	var tufts := mini(430, int(r * r * 0.55))
-	for i in tufts:
 		var a := lrng.randf() * TAU
 		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.92
 		var y := _island_height(cfg, p)
-		if y < 0.4 or _path_mask(cfg, p) > 0.45 or _island_slope(cfg, p) > 0.8:
+		var slope := _island_slope(cfg, p)
+		if y < 0.55 or slope > 0.72 or _path_mask(cfg, p) > 0.38:
+			continue
+		if flat_r > 0.0 and p.length() < flat_r + 1.5:
+			continue
+		var biome2 := _island_biome(cfg, p, y, slope)
+		var dry := float(biome2[1])
+		if String(biome2[0]) == "sec" and lrng.randf() < 0.45:
+			continue
+		var rad := lrng.randf_range(0.8, 1.7)
+		bush_points.append({"pos": cfg.pos + p, "r": rad})
+		var col := Color(0.08, 0.38, 0.17).lerp(
+			Color(0.42, 0.52, 0.24), dry)
+		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.35, p.y),
+			Vector3(rad, rad * 0.62, rad), col, 7, 4, 0.20, lrng,
+			lrng.randf() * TAU)
+	# Touffes d'herbe, lames plus larges et moins nombreuses que
+	# l'ancienne passe : meme lecture, triangles rendus au terrain.
+	var tufts := mini(300, int(r * r * 0.42))
+	for i in tufts:
+		var a := lrng.randf() * TAU
+		var p := Vector2(cos(a), sin(a)) * r * sqrt(lrng.randf()) * 0.94
+		var y := _island_height(cfg, p)
+		if y < 0.45 or _path_mask(cfg, p) > 0.42 \
+				or _island_slope(cfg, p) > 0.75:
 			continue
 		if flat_r > 0.0 and p.length() < flat_r + 0.8:
 			continue
 		for blade in 3:
 			var ba := lrng.randf() * TAU
 			var dir := Vector3(cos(ba), 0, sin(ba))
-			var side := Vector3(dir.z, 0, -dir.x) * 0.13
-			var base := Vector3(p.x, y - 0.05, p.y) + dir * 0.18
-			var tip := base + dir * lrng.randf_range(0.25, 0.5) + Vector3(0, lrng.randf_range(0.85, 1.45), 0)
-			var col := Color(0.22, 0.55, 0.22).lerp(Color(0.55, 0.68, 0.30), lrng.randf())
-			_btri(b, "veg", base - side, base + side, tip, col, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector3.UP)
-	# Rochers anguleux : rivage partiellement immerge et interieur.
-	var rocks := 14 + int(r / 3.0)
+			var side := Vector3(dir.z, 0, -dir.x) * 0.17
+			var base := Vector3(p.x, y - 0.05, p.y) + dir * 0.2
+			var tip := base + dir * lrng.randf_range(0.3, 0.55) \
+				+ Vector3(0, lrng.randf_range(0.9, 1.5), 0)
+			var col2 := Color(0.20, 0.52, 0.20).lerp(
+				Color(0.58, 0.66, 0.30), lrng.randf())
+			_btri(b, "veg", base - side, base + side, tip, col2,
+				Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector3.UP)
+	# Rochers : rivage, pied de falaise, interieur. Colliders
+	# franchissables coherents avec le sommet visuel.
+	var rocks := 12 + int(r / 3.0)
 	for i in rocks:
 		var a := lrng.randf() * TAU
 		var shore := i < rocks * 2 / 3
-		var d := r * (lrng.randf_range(0.84, 1.10) if shore else sqrt(lrng.randf()) * 0.7)
+		var d := r * (lrng.randf_range(0.86, 1.08) if shore
+			else sqrt(lrng.randf()) * 0.72)
 		var p := Vector2(cos(a), sin(a)) * d
 		var y := _island_height(cfg, p)
-		var rad := lrng.randf_range(1.2, 3.4) if shore else lrng.randf_range(0.9, 2.2)
-		var col := Color(0.40, 0.39, 0.37).lerp(Color(0.56, 0.53, 0.48), lrng.randf())
-		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82, "top": y + rad * 1.05, "bottom": y - rad * 0.65, "base": y, "climb": true, "kind": "rocher"})
-		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y), Vector3(rad, rad * lrng.randf_range(0.55, 0.9), rad * lrng.randf_range(0.7, 1.1)), col, 7, 5, 0.34, lrng, lrng.randf() * TAU)
+		var rad := lrng.randf_range(1.1, 3.1) if shore \
+			else lrng.randf_range(0.9, 2.1)
+		var col3 := Color(0.54, 0.52, 0.47).lerp(
+			Color(0.72, 0.69, 0.62), lrng.randf())
+		colliders.append({"pos": cfg.pos + p, "r": rad * 0.82,
+			"top": y + rad * 1.05, "bottom": y - rad * 0.65, "base": y,
+			"climb": true, "kind": "rocher"})
+		_add_sphere(b, "veg", Vector3(p.x, y + rad * 0.25, p.y),
+			Vector3(rad, rad * lrng.randf_range(0.55, 0.9),
+				rad * lrng.randf_range(0.7, 1.1)),
+			col3, 7, 5, 0.34, lrng, lrng.randf() * TAU)
+	_underwater_into(b, cfg, lrng)
+	# Point d'interet au bout du chemin, hors forts.
+	if String(cfg.poi_kind) != "":
+		var poi_p := _island_poi_spot(cfg)
+		cfg["poi_local"] = poi_p
+		_poi_into(b, cfg, poi_p, lrng)
+		island_pois.append({
+			"pos": Vector3(cfg.pos.x + poi_p.x,
+				_island_height(cfg, poi_p), cfg.pos.y + poi_p.y),
+			"kind": String(cfg.poi_kind),
+			"nom": String(cfg.poi_name), "ile": cfg.pos})
 
-func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dictionary:
-	var cfg := _island_cfg(pos, r, h, flat_r)
-	islands.append({"pos": pos, "r": r, "h": h, "cfg": cfg})
+func _island(pos: Vector2, r: float, h: float, palms: int,
+		flat_r := 0.0, archetype := "jungle") -> Dictionary:
+	var cfg := _island_cfg(pos, r, h, flat_r, archetype)
+	var outline := _island_outline(cfg)
+	cfg["outline"] = outline
+	var shore_r := 0.0
+	for pt in outline:
+		shore_r = maxf(shore_r, pt.length())
+	cfg["shore_r"] = shore_r
+	islands.append({"pos": pos, "r": r, "h": h, "cfg": cfg,
+		"archetype": archetype, "outline": outline})
 	var root := Node3D.new()
 	root.name = "Ile_%d_%d" % [int(pos.x), int(pos.y)]
 	root.position = Vector3(pos.x, 0, pos.y)
@@ -993,15 +1664,17 @@ func _island(pos: Vector2, r: float, h: float, palms: int, flat_r := 0.0) -> Dic
 	return cfg
 
 func _build_islands() -> void:
-	_island(Vector2(0, -95), 34, 13, 17)
-	_island(Vector2(0, 105), 28, 10, 14)
-	_island(Vector2(-85, 85), 22, 8, 11)
-	_island(Vector2(90, -80), 24, 9, 12)
-	_island(Vector2(-95, -80), 18, 7, 9)
-	_island(Vector2(95, 85), 18, 7, 9)
-	_island(Vector2(0, 0), 15, 6, 7)
-	_island(Vector2(-150, 120), 20, 8, 10)
-	_island(Vector2(150, -125), 20, 8, 10)
+	_build_seabed()
+	_island(Vector2(0, -95), 34, 13, 17, 0.0, "cretes")
+	_island(Vector2(0, 105), 28, 10, 14, 0.0, "lagon")
+	_island(Vector2(-85, 85), 22, 8, 11, 0.0, "baie")
+	_island(Vector2(90, -80), 24, 9, 12, 0.0, "falaise")
+	_island(Vector2(-95, -80), 18, 7, 9, 0.0, "caye")
+	_island(Vector2(95, 85), 18, 7, 9, 0.0, "caye")
+	_island(Vector2(0, 0), 15, 6, 7, 0.0, "crique")
+	_island(Vector2(-150, 120), 20, 8, 10, 0.0, "jungle")
+	_island(Vector2(150, -125), 20, 8, 10, 0.0, "rocheuse")
+
 
 # --- Forts de base ---
 
@@ -1089,7 +1762,7 @@ func _add_pennants(b: Dictionary, a: Vector3, bv: Vector3, team: int) -> void:
 func _build_bases() -> void:
 	for team in 2:
 		var bp: Vector2 = bases[team]
-		var cfg := _island(bp, 30, 9, 12, 13.0)
+		var cfg := _island(bp, 30, 9, 12, 13.0, "fort")
 		var g := _island_height(cfg, Vector2.ZERO)
 		var root := Node3D.new()
 		root.name = "Fort_%d" % team
@@ -2500,7 +3173,8 @@ func _setup_audio() -> void:
 		add_child(em2)
 		em2.play(fposmod(float(em_index) * 0.618, 1.0) * wave_len)
 		wave_emitters.append(em2)
-		shore_emitters.append({"node": em2, "pos": isl.pos, "r": float(isl.r)})
+		shore_emitters.append({"node": em2, "pos": isl.pos,
+			"r": float(isl.r), "outline": isl.outline})
 		em_index += 1
 	_update_shore_emitters()
 
@@ -2510,12 +3184,16 @@ func _update_shore_emitters() -> void:
 		return
 	var cp := Vector2(cam.position.x, cam.position.z)
 	for se in shore_emitters:
-		var dir: Vector2 = cp - se.pos
-		if dir.length() < 1.0:
-			dir = Vector2(1, 0)
-		dir = dir.normalized()
-		var p2: Vector2 = se.pos + dir * float(se.r) * 0.98
-		(se.node as Node3D).position = Vector3(p2.x, 0.4, p2.y)
+		# Point du contour de cote reel le plus proche de la camera.
+		var best: Vector2 = se.pos + Vector2(float(se.r), 0)
+		var best_d := 1.0e18
+		for pt in se.outline:
+			var wp: Vector2 = se.pos + pt
+			var d := cp.distance_squared_to(wp)
+			if d < best_d:
+				best_d = d
+				best = wp
+		(se.node as Node3D).position = Vector3(best.x, 0.4, best.y)
 
 func set_underwater_audio(on: bool) -> void:
 	underwater_audio = on
@@ -3648,9 +4326,17 @@ func _draw_minimap() -> void:
 	minimap.draw_string(ThemeDB.fallback_font, c + Vector2(-4, -c.x + 16), "N",
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, DS.SAND)
 	for isl in islands:
-		minimap.draw_circle(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), DS.GOLD)
-		minimap.draw_arc(c + isl.pos * scale_f, maxf(2.0, isl.r * scale_f), 0, TAU, 24,
-			Color(DS.GOLD, 0.55), 1.0)
+		if isl.has("outline"):
+			var poly := PackedVector2Array()
+			for pt in isl.outline:
+				poly.append(c + (isl.pos + pt) * scale_f)
+			minimap.draw_colored_polygon(poly, DS.GOLD)
+			var loop := poly.duplicate()
+			loop.append(poly[0])
+			minimap.draw_polyline(loop, Color(DS.GOLD, 0.55), 1.0)
+		else:
+			minimap.draw_circle(c + isl.pos * scale_f,
+				maxf(2.0, isl.r * scale_f), DS.GOLD)
 	for team in 2:
 		var bp: Vector2 = c + bases[team] * scale_f
 		minimap.draw_rect(Rect2(bp - Vector2(6, 6), Vector2(12, 12)), TEAM_COLORS[team])
@@ -3822,11 +4508,19 @@ func _draw_hand_map() -> void:
 	map_overlay.draw_line(rect.position + Vector2(side - 44, 36),
 		rect.position + Vector2(side - 44, head_h + 14), ink, 2.0)
 	for isl in islands:
-		var ip: Vector2 = c + isl.pos * scale_f
-		map_overlay.draw_circle(ip, maxf(4.0, isl.r * scale_f),
-			Color(0.85, 0.74, 0.50))
-		map_overlay.draw_arc(ip, maxf(4.0, isl.r * scale_f), 0, TAU, 28,
-			Color(ink, 0.55), 1.2)
+		if isl.has("outline"):
+			var poly := PackedVector2Array()
+			for pt in isl.outline:
+				poly.append(c + (isl.pos + pt) * scale_f)
+			map_overlay.draw_colored_polygon(poly,
+				Color(0.85, 0.74, 0.50))
+			var loop := poly.duplicate()
+			loop.append(poly[0])
+			map_overlay.draw_polyline(loop, Color(ink, 0.55), 1.2)
+		else:
+			var ip: Vector2 = c + isl.pos * scale_f
+			map_overlay.draw_circle(ip, maxf(4.0, isl.r * scale_f),
+				Color(0.85, 0.74, 0.50))
 	for team in 2:
 		var bp: Vector2 = c + bases[team] * scale_f
 		map_overlay.draw_rect(Rect2(bp - Vector2(8, 8), Vector2(16, 16)),
@@ -4522,6 +5216,7 @@ func _update_wake(ship: Dictionary, dt: float) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
 func _process(dt: float) -> void:
+	_update_underwater(dt)
 	if game_state == "paused":
 		_update_ambience(dt, true)
 		if fps and fps.has_method("stop_loop_audio"):
@@ -4760,13 +5455,14 @@ func _process(dt: float) -> void:
 		var sp := Vector2(node.position.x, node.position.z)
 		var prev2 := Vector2(prev.x, prev.z)
 		if not dead and float(b.age) > 0.05:
-			# Iles : segment contre disque, hauteur au point proche.
-			var ab := sp - prev2
-			var len2 := maxf(ab.length_squared(), 0.0001)
-			for isl in islands:
-				var t := clampf((isl.pos - prev2).dot(ab) / len2, 0.0, 1.0)
-				if isl.pos.distance_to(prev2 + ab * t) < float(isl.r) * 0.92 \
-						and lerpf(prev.y, node.position.y, t) < float(isl.get("h", 4.0)) * 0.85:
+			# Terrain reel : echantillons du sol analytique le long
+			# du segment, falaise et baie comprises.
+			for k in 4:
+				var t := float(k) / 3.0
+				var gp := prev2.lerp(sp, t)
+				var gy := ground_height_world(gp)
+				if gy > -0.5 and lerpf(prev.y, node.position.y, t) \
+						<= gy + 0.2:
 					_burst(node.position, Color(0.62, 0.55, 0.44), 12, 6.0)
 					dead = true
 					break

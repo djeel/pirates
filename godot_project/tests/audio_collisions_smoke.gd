@@ -164,7 +164,12 @@ func _run() -> void:
 	for se in scene.shore_emitters:
 		var ep: Vector3 = (se.node as Node3D).position
 		var d := Vector2(ep.x, ep.z).distance_to(se.pos)
-		check(absf(d - float(se.r) * 0.98) < 0.1,
+		# Contour de cote reel : distance variable selon baie ou
+		# pointe, mais toujours sur le rivage, jamais au centre.
+		var shore_h: float = scene.ground_height_world(
+			Vector2(ep.x, ep.z))
+		check(d > float(se.r) * 0.40 and d < float(se.r) * 1.06
+			and shore_h > -2.4 and shore_h < 1.2,
 			"emetteur rivage sur le bord, pas au centre")
 		break
 	check(scene.wind_player != null, "vent avec reference gardee")

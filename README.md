@@ -25,7 +25,7 @@ Sea of Thieves, minus the loading screens and the subscription. Two crews, two i
 
 ## What it does
 
-- **Open world** > Gerstner ocean with a custom water shader, shore and wake foam, nine islands, navigation buoys, two fortified bases, a full day cycle with drifting clouds.
+- **Open world** > Gerstner ocean with a custom water shader, shore and wake foam, nine tropical islands with cliffs, bays, a lagoon, paths and points of interest over a real seabed with corals and caustics, navigation buoys, two fortified bases, a full day cycle with drifting clouds.
 - **Capture the flag** > steal, carry, drop it when you sink, return your own flag by touching it, score only while yours is home. First crew to 3 captures wins.
 - **First person, start to finish** > you live on deck, walk the ship while it sails, take the wheel, raise and trim the sails, drop anchor, serve the cannons by hand, board enemy ships, swim, and steal the flag on foot.
 - **Sailing that feels like sailing** > wind that rewards your point of sail, heel and pitch transmitted to your view, wake ribbons, bow spray, Jolt Physics barrels rolling on deck.
@@ -55,4 +55,4 @@ The whole world is built in code from `godot_project/scripts/ctf/main.gd`: ocean
 
 ## Known limits
 
-Solo against bots for now. Networked multiplayer is the next pass, the rules are already separated from the rendering to make that possible. Ships and islands are stylized low-poly built in code, not sculpted models with painted textures, and there are no planar reflections or caustics in the water. Web performance depends on the GPU: mobile defaults to the low quality level, which cuts shadows, glow, MSAA, ocean subdivision, particles, and detail range, and the 3D resolution adapts during play. Real-device frame rates still need measuring on actual phones and desktop GPUs. The splash, capture bell and hull hit sounds are still synthesized, the repo has no originals for those three.
+Solo against bots for now. Networked multiplayer is the next pass, the rules are already separated from the rendering to make that possible. Ships and islands are stylized low-poly built in code, not sculpted models with painted textures, and there are no planar reflections in the water, caustics are a simple procedural pattern on shallow sand. Web performance depends on the GPU: mobile defaults to the low quality level, which cuts shadows, glow, MSAA, ocean subdivision, particles, and detail range, and the 3D resolution adapts during play. Real-device frame rates still need measuring on actual phones and desktop GPUs. The splash, capture bell and hull hit sounds are still synthesized, the repo has no originals for those three.

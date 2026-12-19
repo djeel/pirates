@@ -1216,10 +1216,9 @@ func damage_player(dmg: float) -> void:
 # --- Monde, sol, positions ---------------------------------------------
 
 func ground_height(p: Vector2) -> float:
-	var best := -3.0
-	for isl in m.islands:
-		if isl.has("cfg") and p.distance_to(isl.pos) < isl.r * 1.35:
-			best = maxf(best, m._island_height(isl.cfg, p - isl.pos))
+	# Source unique main.gd : fond marin, tabliers, iles. Plus de
+	# plancher fictif a -3 m ni de coupe a 1,35 r.
+	var best: float = m.ground_height_world(p)
 	for team in 2:
 		var bp: Vector2 = m.bases[team]
 		if p.distance_to(bp) < 12.5:
@@ -2072,10 +2071,11 @@ func _move_player(dt: float) -> bool:
 		if jump:
 			target_y = water_y + 0.30
 		elif dive:
-			target_y = water_y - 3.4
+			# Plongee franche : on descend vers le tablier et les
+			# coraux, le souffle et le fond reel bornent la visite.
+			target_y = water_y - 6.8
 		world_pos.y = lerpf(world_pos.y, target_y, clampf(dt * 2.8, 0.0, 1.0))
-		if ground_w > -2.9:
-			world_pos.y = maxf(world_pos.y, ground_w + 0.35)
+		world_pos.y = maxf(world_pos.y, ground_w + 0.35)
 		if eye_pos().y < water_y - 0.15:
 			breath -= dt
 			if breath <= 0.0:
@@ -2092,11 +2092,44 @@ func _move_player(dt: float) -> bool:
 			world_pos.y = ground_w
 			touch_dive = false
 		return input_v.length() > 0.1
-	world_pos += wish * speed * dt
+	var prev_world := world_pos
+	var step_move := wish * speed * dt
+	world_pos += step_move
+	# Pente : une falaise ne se remonte pas en marchant. Au sol, la
+	# montee par metre horizontal est bornee (environ 40 degres),
+	# avec une marche franche de 0,45 m pour les seuils. Les rochers
+	# franchissables restent exemptes, ils sont faits pour monter.
+	if vel_y <= 0.5 and prev_world.y <= ground_w + 0.55:
+		var cand2 := Vector2(world_pos.x, world_pos.z)
+		var cand_ground := ground_height_at(cand2, prev_world.y)
+		var allowed := ground_w + 0.03 + step_move.length() * 0.90
+		var on_rock: bool = m.support_height(cand2, prev_world.y) \
+			>= cand_ground - 0.01
+		# Marche franche (terrasse, quai) : montee unique puis plat
+		# derriere, contrairement a une pente qui continue de monter.
+		var ahead2 := cand2 + Vector2(step_move.x, step_move.z) \
+			.normalized() * 1.3 if step_move.length() > 0.01 else cand2
+		var step_edge: bool = cand_ground - ground_w <= 0.68 \
+			and ground_height_at(ahead2, cand_ground) \
+				<= cand_ground + 0.30
+		if cand_ground > allowed and not on_rock and not step_edge:
+			var slid := false
+			for cand in [prev_world + Vector3(step_move.x, 0, 0),
+					prev_world + Vector3(0, 0, step_move.z)]:
+				var cg := ground_height_at(Vector2(cand.x, cand.z),
+					prev_world.y)
+				var slide_len := Vector2(cand.x - prev_world.x,
+					cand.z - prev_world.z).length()
+				if cg <= ground_w + 0.03 + slide_len * 0.90:
+					world_pos = cand
+					slid = true
+					break
+			if not slid:
+				world_pos = prev_world
 	world_pos = m.resolve_colliders(world_pos)
 	world_pos = _push_out_of_hulls(world_pos)
-	ground_w = maxf(ground_w, ground_height_at(
-		Vector2(world_pos.x, world_pos.z), world_pos.y))
+	ground_w = ground_height_at(
+		Vector2(world_pos.x, world_pos.z), world_pos.y)
 	if jump and world_pos.y <= ground_w + 0.08:
 		vel_y = JUMP_VELOCITY
 	vel_y -= GRAVITY * dt

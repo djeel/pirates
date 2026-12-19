@@ -422,7 +422,21 @@ func _build_spots() -> void:
 			continue
 		var best := Vector3.ZERO
 		var best_score := -1.0e9
-		for frac in [0.22, 0.38, 0.55]:
+		# Le coffre vit au point d'interet, au bout du chemin :
+		# vigie, ruine ou campement, jamais un point au hasard.
+		for poi in m.island_pois:
+			if poi.ile == pos:
+				var pp: Vector3 = poi.pos
+				# Decale du centre de la structure, toujours au sol.
+				var off_p := Vector2(pp.x - pos.x, pp.z - pos.y)
+				var side := Vector2(-off_p.y, off_p.x).normalized() \
+					if off_p.length() > 0.5 else Vector2.RIGHT
+				var cand2 := Vector2(pp.x, pp.z) + side * 3.4
+				var cy: float = m.ground_height_world(cand2)
+				if cy > 0.8:
+					best = Vector3(cand2.x, cy, cand2.y)
+					best_score = 100.0
+		for frac in [0.18, 0.30, 0.42, 0.55, 0.68]:
 			for i in 16:
 				var ang := float(idx) * 2.39996 + float(i) * TAU / 16.0
 				var off: Vector2 = Vector2(cos(ang), sin(ang)) \
@@ -439,8 +453,12 @@ func _build_spots() -> void:
 			var dir_out := Vector2(best.x - pos.x, best.z - pos.y)
 			dir_out = dir_out.normalized() if dir_out.length() > 0.01 \
 				else Vector2.RIGHT
+			var spot_nom := "ile neutre"
+			for poi in m.island_pois:
+				if poi.ile == pos:
+					spot_nom = String(poi.nom)
 			spots.append({"pos": best, "genre": "ile",
-				"shore": float(isl.r) + 24.0, "nom": "ile neutre",
+				"shore": float(isl.r) + 24.0, "nom": spot_nom,
 				"approach": pos + dir_out * (float(isl.r) + 16.0)})
 		idx += 1
 	# Rochers marins : sommet mesure par support_height.
@@ -1266,10 +1284,8 @@ func _update_crew(dt: float) -> void:
 # ------------------------------------------------------------------
 
 func ground_height(p: Vector2, feet_y: float) -> float:
-	var best := -3.0
-	for isl in m.islands:
-		if isl.has("cfg") and p.distance_to(isl.pos) < float(isl.r) * 1.35:
-			best = maxf(best, m._island_height(isl.cfg, p - isl.pos))
+	# Source unique main.gd, fond marin compris.
+	var best: float = m.ground_height_world(p)
 	for team in 2:
 		var bp: Vector2 = m.bases[team]
 		if p.distance_to(bp) < 12.5:
@@ -1357,7 +1373,14 @@ func _update_chest(chest: Dictionary, dt: float) -> void:
 					+ sin(visual_t * 1.6 + float(chest.phase)) * 0.05
 		"coule":
 			chest.pos.y = float(chest.pos.y) - 0.38 * dt
-			if float(chest.pos.y) < SINK_DEPTH:
+			var bed := ground_height(
+				Vector2(chest.pos.x, chest.pos.z), float(chest.pos.y))
+			if bed > SINK_DEPTH and float(chest.pos.y) <= bed + 0.15:
+				# Repose sur le sable du tablier : recuperable en
+				# plongee, au lieu de disparaitre a -7 m.
+				chest.pos.y = bed
+				chest.state = "sol"
+			elif float(chest.pos.y) < SINK_DEPTH:
 				chest.state = "perdu"
 				_schedule_respawn()
 				m._show_msg("Le coffre a disparu dans les profondeurs.")

@@ -52,8 +52,10 @@ static func mat(color: Color, roughness := 0.85, metallic := 0.0) -> StandardMat
 	if not _mat_cache.has(key):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = color
-		m.roughness = roughness
+		# Reponse au soleil dore, meme reglage que main.gd mat().
+		m.roughness = clampf(roughness * 0.92, 0.08, 1.0)
 		m.metallic = metallic
+		m.metallic_specular = 0.45
 		_mat_cache[key] = m
 	return _mat_cache[key]
 

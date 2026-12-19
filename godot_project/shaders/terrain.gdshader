@@ -36,15 +36,15 @@ void fragment() {
 	// Esprit origine poli : sable (0.9, 0.85, 0.65), herbe
 	// (0.15, 0.7, 0.1) desaturee, roche (0.45, 0.47, 0.5).
 	// Fond immerge turquoise pour la transparence de plage.
-	vec3 sand_dry = vec3(0.92, 0.83, 0.60);
-	vec3 sand_wet = vec3(0.70, 0.58, 0.40);
-	vec3 sand_under = vec3(0.36, 0.58, 0.52);
-	vec3 grass_a = vec3(0.13, 0.48, 0.16);
-	vec3 grass_b = vec3(0.32, 0.62, 0.20);
-	vec3 grass_dry = vec3(0.58, 0.62, 0.30);
-	vec3 rock = vec3(0.48, 0.49, 0.50);
-	vec3 rock_dark = vec3(0.33, 0.33, 0.34);
-	vec3 dirt = vec3(0.55, 0.42, 0.28);
+	vec3 sand_dry = vec3(0.96, 0.84, 0.57);
+	vec3 sand_wet = vec3(0.74, 0.60, 0.40);
+	vec3 sand_under = vec3(0.40, 0.62, 0.52);
+	vec3 grass_a = vec3(0.12, 0.44, 0.16);
+	vec3 grass_b = vec3(0.30, 0.56, 0.20);
+	vec3 grass_dry = vec3(0.58, 0.58, 0.28);
+	vec3 rock = vec3(0.52, 0.50, 0.47);
+	vec3 rock_dark = vec3(0.36, 0.34, 0.32);
+	vec3 dirt = vec3(0.60, 0.45, 0.29);
 
 	vec3 col = mix(sand_under, sand_wet, smoothstep(-2.6, -0.15, h));
 	col = mix(col, sand_dry, smoothstep(0.02, 0.65, h));
@@ -67,9 +67,9 @@ void fragment() {
 	col *= 0.93 + grain * 0.10 + (COLOR.b - 0.5) * 0.06;
 	// Ligne d'ecume statique au ras de l'eau sur le sable mouille.
 	float foam_line = smoothstep(0.22, 0.02, abs(h - 0.06)) * (0.45 + 0.55 * n_fine);
-	col = mix(col, vec3(0.94, 0.97, 0.95), foam_line * 0.5);
+	col = mix(col, vec3(0.97, 0.97, 0.92), foam_line * 0.5);
 
 	ALBEDO = col;
-	ROUGHNESS = 0.96;
-	SPECULAR = 0.18;
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.24;
 }

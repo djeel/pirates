@@ -76,7 +76,7 @@ var sun_dir := Vector3(0.55, 0.62, -0.45)
 var quality_cloud_coverage := 0.34
 var quality_cloud_scale := 1.35
 var quality_shadow_distance := 380.0
-var quality_shadow_blur := 1.6
+var quality_shadow_blur := 2.2
 var quality_glow_intensity := 0.22
 var quality_vignette := 0.16
 var quality_fog_end := 1100.0
@@ -227,8 +227,12 @@ var loot_points: Array = []
 func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
-	m.roughness = rough
+	# Reponse au soleil : roughness legerement baissee et speculaire
+	# releve, les surfaces accrochent la lumiere doree au lieu de
+	# rester mates et froides (retour Jules 2026-12-19).
+	m.roughness = clampf(rough * 0.92, 0.08, 1.0)
 	m.metallic = metal
+	m.metallic_specular = 0.45
 	return m
 
 func box(parent: Node3D, size: Vector3, pos: Vector3, material: Material, rot := Vector3.ZERO) -> MeshInstance3D:
@@ -317,40 +321,41 @@ func _build_environment() -> void:
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	# Ambient couleur pilote par la palette (esprit DAY_AMBIENT
-	# d'origine) : les nuages du ciel ne salissent plus les ombres.
+	# Ambient couleur pilote par la palette : melange ciel, rebond
+	# sable et rebond eau (logic.gd). Avant, bleu pur qui refroidissait
+	# toutes les ombres. Le ciel reste source des reflets.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.6, 0.7, 0.9)
-	env.ambient_light_energy = 0.84
+	env.ambient_light_color = Color(0.72, 0.74, 0.80)
+	env.ambient_light_energy = 0.52
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# Etalonnage : ACES, glow dose (seuil haut, seuls lanternes, reflets
 	# d'eau et disque solaire depassent), contraste doux.
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.09
-	env.tonemap_white = 1.15
+	env.tonemap_exposure = 1.04
+	env.tonemap_white = 1.25
 	env.glow_enabled = true
 	env.glow_intensity = quality_glow_intensity
-	env.glow_strength = 0.65
-	env.glow_bloom = 0.08
+	env.glow_strength = 0.55
+	env.glow_bloom = 0.05
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	# Brouillard approche : fondu de profondeur vers la couleur d'horizon
 	# du moment, ciel partiellement affecte pour souder mer et ciel.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_depth_begin = 320.0
+	env.fog_depth_begin = 260.0
 	env.fog_depth_end = quality_fog_end
-	env.fog_depth_curve = 1.30
-	env.fog_sky_affect = 0.25
-	env.fog_light_color = Color(0.62, 0.80, 0.94)
+	env.fog_depth_curve = 1.15
+	env.fog_sky_affect = 0.12
+	env.fog_light_color = Color(0.72, 0.82, 0.92)
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.03
-	env.adjustment_brightness = 1.0
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.04
+	env.adjustment_brightness = 1.01
 	we.environment = env
 	add_child(we)
 	sun_light = DirectionalLight3D.new()
-	sun_light.light_color = Color(1.0, 0.88, 0.70)
-	sun_light.light_energy = 1.16
+	sun_light.light_color = Color(1.0, 0.88, 0.66)
+	sun_light.light_energy = 1.30
 	sun_light.shadow_enabled = true
 	# Ombres GL Compatibility : 4 splits paralleles, distance couvrant le
 	# champ de jeu utile, biais regles pour eviter acne et peter-panning
@@ -364,13 +369,14 @@ func _build_environment() -> void:
 	sun_light.shadow_bias = 0.06
 	sun_light.shadow_normal_bias = 1.4
 	sun_light.shadow_blur = quality_shadow_blur
-	sun_light.shadow_opacity = 0.82
+	sun_light.shadow_opacity = 0.74
 	add_child(sun_light)
-	# Fill light opposee au soleil, sans ombre : corrige les faces trop
-	# sombres cote oppose signalees en passe 3, teinte ciel froide.
+	# Fill light basse opposee au soleil, sans ombre : rebond sable
+	# et eau sur les faces a l'ombre. Avant, teinte ciel froide qui
+	# bleutait coques et rochers cote oppose au soleil.
 	fill_light = DirectionalLight3D.new()
-	fill_light.light_color = Color(0.62, 0.74, 0.92)
-	fill_light.light_energy = 0.22
+	fill_light.light_color = Color(0.92, 0.80, 0.62)
+	fill_light.light_energy = 0.18
 	fill_light.shadow_enabled = false
 	add_child(fill_light)
 	_build_vignette()
@@ -440,11 +446,14 @@ func _update_sky(dt: float) -> void:
 		sun_light.light_color = sun_color
 		sun_light.light_energy = sun_energy
 	if fill_light:
-		var fill_dir := Vector3(-sun_dir.x, 0.85, -sun_dir.z).normalized()
+		# Rebond bas, comme la lumiere renvoyee par le sable et l'eau :
+		# direction opposee au soleil, elevation faible.
+		var fill_dir := Vector3(-sun_dir.x, 0.22, -sun_dir.z).normalized()
 		fill_light.basis = Basis.looking_at(-fill_dir, Vector3.UP)
-		# Plus de fill quand le soleil est bas : faces opposees lisibles.
-		fill_light.light_energy = lerpf(0.28, 0.16, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0)) + night * 0.06
-		fill_light.light_color = sky_top.lerp(Color(0.85, 0.88, 0.95), 0.45)
+		# Plus de rebond quand le soleil est bas : faces opposees lisibles.
+		fill_light.light_energy = lerpf(0.24, 0.14, clampf(float(pal.elevation_deg) / 57.0, 0.0, 1.0)) + night * 0.04
+		var bounce: Color = pal.get("bounce_color", Color(0.92, 0.80, 0.62))
+		fill_light.light_color = bounce.lerp(Color(0.45, 0.52, 0.75), night * 0.7)
 	if sky_mat:
 		sky_mat.set_shader_parameter("sky_time", time)
 		sky_mat.set_shader_parameter("sun_dir", sun_dir)
@@ -553,7 +562,8 @@ func _world_mats() -> Dictionary:
 	wood_m.set_shader_parameter("plank_scale", Vector2(1.4, 2.0))
 	var veg_m := StandardMaterial3D.new()
 	veg_m.vertex_color_use_as_albedo = true
-	veg_m.roughness = 0.92
+	veg_m.roughness = 0.85
+	veg_m.metallic_specular = 0.35
 	veg_m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var emissive_m := StandardMaterial3D.new()
 	emissive_m.albedo_color = Color(1.0, 0.76, 0.36)
@@ -2449,10 +2459,12 @@ func _setup_audio() -> void:
 	add_child(wind_player)
 	if wind_stream:
 		wind_player.play()
-	# Vagues spatialisees, attenuation inverse. Volumes mesures :
-	# coque -17 dB unit 5 > environ -21 dB sur le pont par emetteur,
-	# rivage -14 dB unit 9 > plein pres de la plage, -27 dB a 40 m.
-	# max_distance coupe a -44 / -37 dB effectifs : pas de pop audible.
+	# Vagues spatialisees, attenuation inverse, volumes par contexte
+	# dans _update_ambience (terres, hauteur, interieur, voix
+	# dominantes). Bases baissees et portees raccourcies : avant,
+	# 23 boucles a 110-120 m s'additionnaient meme au coeur d'une
+	# ile, le ressac permanent signale par Jules. Sondes scriptées
+	# par position : wave_probe(), tests/lumiere_vagues_tests.gd.
 	# Doppler en IDLE_STEP : navires et camera bougent dans _process,
 	# pas en physique. Phases decalees et pitch varie par emetteur :
 	# 23 boucles identiques en phase donnaient un effet de peigne.
@@ -2467,14 +2479,14 @@ func _setup_audio() -> void:
 			var em := AudioStreamPlayer3D.new()
 			em.stream = waves_stream
 			em.bus = "SFX"
-			em.volume_db = -17.0
+			em.volume_db = -19.0
 			em.unit_size = 5.0
-			em.max_distance = 110.0
+			em.max_distance = 80.0
 			em.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 			em.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP
 			em.pitch_scale = 0.96 + 0.08 * fposmod(float(em_index) * 0.618, 1.0)
 			em.position = local
-			em.set_meta("base_volume_db", -17.0)
+			em.set_meta("base_volume_db", -19.0)
 			em.set_meta("kind", "coque")
 			(ship.node as Node3D).add_child(em)
 			em.play(fposmod(float(em_index) * 0.618, 1.0) * wave_len)
@@ -2489,13 +2501,13 @@ func _setup_audio() -> void:
 		var em2 := AudioStreamPlayer3D.new()
 		em2.stream = waves_stream
 		em2.bus = "SFX"
-		em2.volume_db = -14.0
-		em2.unit_size = 9.0
-		em2.max_distance = 120.0
+		em2.volume_db = -16.0
+		em2.unit_size = 7.0
+		em2.max_distance = 85.0
 		em2.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 		em2.pitch_scale = 0.96 + 0.08 * fposmod(float(em_index) * 0.618, 1.0)
 		em2.position = Vector3(isl.pos.x + isl.r, 0.4, isl.pos.y)
-		em2.set_meta("base_volume_db", -14.0)
+		em2.set_meta("base_volume_db", -16.0)
 		em2.set_meta("kind", "rivage")
 		add_child(em2)
 		em2.play(fposmod(float(em_index) * 0.618, 1.0) * wave_len)
@@ -2520,31 +2532,131 @@ func _update_shore_emitters() -> void:
 func set_underwater_audio(on: bool) -> void:
 	underwater_audio = on
 
-# Ambiance continue : vent selon force reelle, ducking sous l'eau
-# (vent -12, vagues -10, musique -9), rivages suivent la camera.
-# Appelee aussi en menu et pause (volumes seulement en pause).
+# Contexte d'ecoute des vagues en un point : distance signee au
+# rivage le plus proche (negative dans les terres), facteur
+# interieur des forts, gain relatif pur de logic.gd.
+func _wave_context(listener: Vector3) -> Dictionary:
+	var p2 := Vector2(listener.x, listener.z)
+	var shore_dist := 999.0
+	for isl in islands:
+		var d: float = p2.distance_to(isl.pos) - float(isl.r)
+		shore_dist = minf(shore_dist, d)
+	var interior := 0.0
+	for team in 2:
+		var bp: Vector2 = bases[team]
+		var dir_c := 1.0 if team == 0 else -1.0
+		var u := dir_c * (listener.x - bp.x)
+		var v := listener.z - bp.y
+		# Enceinte du fort : |u| < 10,5, |v| < 9,5, sous les murs.
+		var fx := 1.0 - smoothstep(8.0, 11.5, absf(u))
+		var fz := 1.0 - smoothstep(7.0, 10.5, absf(v))
+		var fy := 1.0 - smoothstep(11.0, 16.0, listener.y)
+		interior = maxf(interior, fx * fz * fy)
+	return {
+		"shore_dist": shore_dist,
+		"interior": interior,
+		"height": listener.y,
+		"context_db": Logic.wave_context_db(shore_dist, listener.y,
+			interior),
+	}
+
+# Cibles de volume de chaque emetteur de vagues pour un auditeur :
+# base + contexte + gestion des voix. Seuls les 3 rivages et les
+# 4 coques les plus proches jouent a plein contexte, les autres
+# passent en fond a -18 / -14 dB : la somme de 23 boucles ne
+# sature plus l'interieur des iles.
+func _wave_targets(listener: Vector3) -> Array:
+	var ctx := _wave_context(listener)
+	var gain := float(ctx.context_db)
+	var ranked: Array = []
+	for i in wave_emitters.size():
+		var em: AudioStreamPlayer3D = wave_emitters[i]
+		ranked.append({"i": i, "kind": str(em.get_meta("kind", "")),
+			"d": listener.distance_to(em.global_position)})
+	var shore_rank := {}
+	var hull_rank := {}
+	var shores: Array = ranked.filter(
+		func(r: Dictionary) -> bool: return r.kind == "rivage")
+	var hulls: Array = ranked.filter(
+		func(r: Dictionary) -> bool: return r.kind != "rivage")
+	shores.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.d) < float(b.d))
+	hulls.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.d) < float(b.d))
+	for r in shores.size():
+		shore_rank[int(shores[r].i)] = r
+	for r in hulls.size():
+		hull_rank[int(hulls[r].i)] = r
+	var targets: Array = []
+	for i in wave_emitters.size():
+		var em2: AudioStreamPlayer3D = wave_emitters[i]
+		var target := float(em2.get_meta("base_volume_db", -16.0)) + gain
+		if str(em2.get_meta("kind", "")) == "rivage":
+			if int(shore_rank.get(i, 99)) >= 3:
+				target -= 18.0
+		elif int(hull_rank.get(i, 99)) >= 4:
+			target -= 14.0
+		targets.append(target)
+	return targets
+
+# Sonde de volume des vagues en un point, pour tests et reglages :
+# niveau effectif estime, contexte et nombre d'emetteurs audibles.
+# Deterministe : cibles calculees pour ce point, pas l'etat fondu
+# courant des lecteurs.
+func wave_probe(listener: Vector3) -> Dictionary:
+	var ctx := _wave_context(listener)
+	var targets := _wave_targets(listener)
+	var emitters: Array = []
+	var audible := 0
+	for i in wave_emitters.size():
+		var em: AudioStreamPlayer3D = wave_emitters[i]
+		emitters.append({"pos": em.global_position,
+			"db": float(targets[i]), "unit": em.unit_size,
+			"maxd": em.max_distance})
+		if listener.distance_to(em.global_position) <= em.max_distance:
+			audible += 1
+	return {
+		"db": Logic.wave_probe_db(emitters, listener),
+		"context_db": float(ctx.context_db),
+		"shore_dist": float(ctx.shore_dist),
+		"interior": float(ctx.interior),
+		"height": listener.y,
+		"audible": audible,
+	}
+
+# Ambiance continue : vent selon force reelle, vagues par contexte
+# (terres, hauteur, interieur, voix dominantes), ducking sous
+# l'eau (vent -12, vagues -10, musique -9) et en menu ou pause.
+# Rivages suivent la camera. Fonde doux, pas de boucle agressive
+# a terre : le contexte fait le travail, le fondu evite les sauts.
 func _update_ambience(dt: float, duck_all := false) -> void:
 	ambience_timer -= dt
 	if ambience_timer <= 0.0:
 		ambience_timer = 0.25
 		_update_shore_emitters()
-	var k := clampf(dt * 3.0, 0.0, 1.0)
+	var k := clampf(dt * 2.2, 0.0, 1.0)
+	var listener := cam.global_position if cam else Vector3.ZERO
+	var ctx := _wave_context(listener)
+	var interior := float(ctx.interior)
 	if wind_player:
 		var target := -27.0 + clampf(wind_strength - 0.72, 0.0, 0.5) * 10.0
+		target -= 8.0 * interior
 		if underwater_audio:
 			target -= 12.0
 		if duck_all:
 			target -= 14.0
 		wind_player.volume_db = lerpf(wind_player.volume_db, target, k)
-	for em in wave_emitters:
-		var target2 := float(em.get_meta("base_volume_db", -16.0))
+	var targets := _wave_targets(listener)
+	for i in wave_emitters.size():
+		var em: AudioStreamPlayer3D = wave_emitters[i]
+		var target2 := float(targets[i])
 		if underwater_audio:
 			target2 -= 10.0
 		if duck_all:
 			target2 -= 14.0
 		em.volume_db = lerpf(em.volume_db, target2, k)
 	if music_player:
-		var target3 := -15.0
+		var target3 := -15.0 - 3.0 * interior
 		if underwater_audio:
 			target3 -= 9.0
 		if duck_all:

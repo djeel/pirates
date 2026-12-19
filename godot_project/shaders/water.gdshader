@@ -36,12 +36,12 @@ render_mode depth_draw_never, diffuse_lambert, specular_schlick_ggx;
 // matin clair, esprit de l'ancien shader affiche : shallow
 // (0.0, 0.9, 1.0) et deep (0.02, 0.1, 0.4) polis, foam
 // (0.9, 0.95, 1.0), alpha 0.85, roughness 0.05, specular 0.8.
-uniform vec3 deep_color : source_color = vec3(0.01, 0.20, 0.40);
-uniform vec3 shallow_color : source_color = vec3(0.02, 0.58, 0.70);
-uniform vec3 foam_color : source_color = vec3(0.88, 0.95, 0.97);
+uniform vec3 deep_color : source_color = vec3(0.01, 0.23, 0.42);
+uniform vec3 shallow_color : source_color = vec3(0.03, 0.58, 0.62);
+uniform vec3 foam_color : source_color = vec3(0.96, 0.97, 0.92);
 uniform vec3 sky_horizon : source_color = vec3(0.38, 0.70, 1.0);
 uniform vec3 sky_zenith : source_color = vec3(0.22, 0.50, 1.0);
-uniform vec3 sun_color : source_color = vec3(1.0, 0.80, 0.55);
+uniform vec3 sun_color : source_color = vec3(1.0, 0.88, 0.66);
 uniform vec3 sun_dir = vec3(0.55, 0.62, -0.45);
 uniform float wave_time = 0.0;
 uniform float detail_strength = 0.30;
@@ -139,18 +139,18 @@ void fragment() {
 	// esprit du +10 pour cent de l'ancien shader, en plus propre.
 	float sss = pow(clamp(dot(-view_dir, normalize(sun_dir)) * 0.5 + 0.5,
 		0.0, 1.0), 3.0) * clamp(crest * 0.5 + 0.5, 0.0, 1.0);
-	col += shallow_color * sss * 0.14;
+	col += mix(shallow_color, sun_color, 0.25) * sss * 0.20;
 	// Reflet de ciel par fresnel : faible a la verticale pour laisser
 	// vivre le turquoise, fort en rasant vers l'horizon. Avant, un
 	// plancher de 0.16 et un plafond de 0.84 laitaient toute la mer.
 	vec3 refl_dir = reflect(-view_dir, nrm);
 	vec3 sky_refl = mix(sky_horizon, sky_zenith, clamp(refl_dir.y * 1.6, 0.0, 1.0));
-	col = mix(col, sky_refl * 0.88, clamp(0.03 + fresnel * 0.36, 0.0, 0.42));
+	col = mix(col, mix(sky_refl, sun_color, 0.12) * 0.84, clamp(0.03 + fresnel * 0.34, 0.0, 0.40));
 	// Scintillement stylise, esprit eau claire d'origine polie :
 	// petites facettes qui accrochent le soleil, cassees par le bruit.
 	float sparkle = smoothstep(0.86, 0.99, n1 * 0.55 + n2 * 0.45)
 		* clamp(dot(refl_dir, normalize(sun_dir)), 0.0, 1.0);
-	col += sun_color * sparkle * 0.22 * detail_fade;
+	col += sun_color * sparkle * 0.28 * detail_fade;
 	// Ecume de crete, cassee par le bruit pour eviter les plaques blanches.
 	float crest_foam = smoothstep(0.58, 0.96, crest + (n2 - 0.5) * 0.42)
 		* smoothstep(0.35, 0.75, n1 + n2 * 0.5) * detail_fade;
@@ -183,10 +183,10 @@ void fragment() {
 	alpha = max(alpha, foam * 0.96);
 
 	ALBEDO = col;
-	EMISSION = sun_color * (spec * 0.85 + glint) * (1.0 - foam * 0.8);
+	EMISSION = sun_color * (spec * 0.95 + glint) * (1.0 - foam * 0.8);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
-	ROUGHNESS = 0.22;
-	SPECULAR = 0.35;
+	ROUGHNESS = 0.18;
+	SPECULAR = 0.45;
 	METALLIC = 0.0;
 	ALPHA = alpha;
 }

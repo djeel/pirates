@@ -43,7 +43,7 @@ void fragment() {
 		* smoothstep(0.0, 0.075, f.y) * smoothstep(1.0, 0.925, f.y);
 	float grain = noise(p * 3.4);
 	float wear = noise(world_pos.xz * 0.16 + world_pos.y * 0.11);
-	vec3 base = vec3(0.56, 0.53, 0.48);
+	vec3 base = vec3(0.60, 0.56, 0.49);
 	vec3 col = base * block_tint * (0.86 + grain * 0.26) * (0.90 + wear * 0.18);
 	col *= mix(0.52, 1.0, joint);
 	// COLOR multiplie : les merlons et chemins de ronde sont plus clairs.
@@ -53,6 +53,6 @@ void fragment() {
 	col = mix(col, vec3(0.24, 0.42, 0.24), moss * 0.55);
 	col *= mix(0.72, 1.0, smoothstep(-0.4, 1.1, world_pos.y));
 	ALBEDO = col;
-	ROUGHNESS = 0.94;
-	SPECULAR = 0.16;
+	ROUGHNESS = 0.88;
+	SPECULAR = 0.28;
 }

@@ -48,12 +48,12 @@ void fragment() {
 	if (use_bands) {
 		float h = COLOR.r;
 		// Sous la flottaison : bois sombre et verdâtre.
-		col = mix(vec3(0.10, 0.16, 0.13), col, smoothstep(0.16, 0.34, h));
+		col = mix(vec3(0.12, 0.18, 0.14), col, smoothstep(0.16, 0.34, h));
 		// Liseré clair puis bande d'équipe sous le bastingage.
 		col = mix(col, vec3(0.92, 0.85, 0.68), smoothstep(0.74, 0.78, h) * smoothstep(0.86, 0.82, h));
 		col = mix(col, stripe_color, smoothstep(0.82, 0.88, h));
 	}
 	ALBEDO = col;
-	ROUGHNESS = 0.82;
-	SPECULAR = 0.25;
+	ROUGHNESS = 0.72;
+	SPECULAR = 0.38;
 }

@@ -618,9 +618,16 @@ func _add_sphere(b: Dictionary, key: String, center: Vector3, radii: Vector3, co
 	for ri in rings:
 		for si in seg:
 			var shade := 0.92 + 0.08 * float(ri) / float(maxi(1, rings))
-			_bquad(b, key, grid[ri + 1][si], grid[ri][si], grid[ri][si + 1], grid[ri + 1][si + 1], col * shade)
+			if ri == 0:
+				# Pole haut : un seul triangle, l'autre serait degenere
+				# (normale de repli vers le haut, fausse au pole bas).
+				_btri(b, key, grid[1][si], grid[0][si], grid[1][si + 1], col * shade)
+			elif ri == rings - 1:
+				_btri(b, key, grid[rings][si], grid[ri][si], grid[ri][si + 1], col * shade)
+			else:
+				_bquad(b, key, grid[ri + 1][si], grid[ri][si], grid[ri][si + 1], grid[ri + 1][si + 1], col * shade)
 
-func _add_tube(b: Dictionary, key: String, a: Vector3, bv: Vector3, r1: float, r2: float, col: Color, seg := 7) -> void:
+func _add_tube(b: Dictionary, key: String, a: Vector3, bv: Vector3, r1: float, r2: float, col: Color, seg := 7, cap_a := false, cap_b := false) -> void:
 	var dir := (bv - a).normalized()
 	var side1 := dir.cross(Vector3.UP)
 	if side1.length() < 0.1:
@@ -635,7 +642,15 @@ func _add_tube(b: Dictionary, key: String, a: Vector3, bv: Vector3, r1: float, r
 		ring_a.append(a + off * r1)
 		ring_b.append(bv + off * r2)
 	for i in seg:
-		_bquad(b, key, ring_a[i], ring_b[i], ring_b[i + 1], ring_a[i + 1], col)
+		# Ordre inverse par rapport a l'intuition : _btri calcule la
+		# normale par produit vectoriel, cet ordre la met vers
+		# l'exterieur du tube (avant : rentrante, eclairage inverse
+		# sur troncs, pilotis, mats de drapeau, futs decoratifs).
+		_bquad(b, key, ring_a[i], ring_a[i + 1], ring_b[i + 1], ring_b[i], col)
+		if cap_a:
+			_btri(b, key, a, ring_a[i + 1], ring_a[i], col, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, -dir)
+		if cap_b:
+			_btri(b, key, bv, ring_b[i], ring_b[i + 1], col, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, dir)
 
 func _add_prism(b: Dictionary, key: String, center: Vector3, size: Vector3, col: Color, yaw := 0.0) -> void:
 	# Toit a deux pans, faitage le long de x local.
@@ -927,8 +942,9 @@ func _add_cannon(b: Dictionary, pos: Vector3, dir: Vector3) -> void:
 	var side := Vector3(d.z, 0, -d.x)
 	for sgn in [-1.0, 1.0]:
 		var wheel_c: Vector3 = pos + side * (0.62 * sgn) + Vector3(0, 0.42, 0)
-		_add_tube(b, "dark", wheel_c - side * 0.09, wheel_c + side * 0.09, 0.42, 0.42, Color.WHITE, 10)
-	_add_tube(b, "dark", pos + Vector3(0, 0.85, 0) - d * 0.9, pos + Vector3(0, 1.12, 0) + d * 2.0, 0.30, 0.19, Color.WHITE, 10)
+		_add_tube(b, "dark", wheel_c - side * 0.09, wheel_c + side * 0.09, 0.42, 0.42, Color.WHITE, 10, true, true)
+	# Culasse fermee, bouche ouverte (ame visible de face).
+	_add_tube(b, "dark", pos + Vector3(0, 0.85, 0) - d * 0.9, pos + Vector3(0, 1.12, 0) + d * 2.0, 0.30, 0.19, Color.WHITE, 10, true, false)
 	_add_tube(b, "dark", pos + Vector3(0, 1.10, 0) + d * 1.85, pos + Vector3(0, 1.14, 0) + d * 2.15, 0.26, 0.26, Color.WHITE, 10)
 
 func _add_lantern_post(b: Dictionary, pos: Vector3, height := 3.4) -> void:
@@ -963,7 +979,9 @@ func _add_tower(b: Dictionary, pos: Vector3, base_y: float, radius: float, heigh
 	for i in 10:
 		var a := TAU * float(i) / 10.0
 		var p := pos + Vector3(cos(a) * radius * 1.02, 0, sin(a) * radius * 1.02)
-		_add_box(b, "stone", Vector3(p.x, roof_y + 0.45, p.z), Vector3(1.05, 0.9, 0.5), Color(1.1, 1.07, 1.02), Vector3(0, -a, 0))
+		# Grand axe tangentiel, epaisseur radiale (avant : merlons
+		# en rayons, grand axe radial, comme des dents de roue).
+		_add_box(b, "stone", Vector3(p.x, roof_y + 0.45, p.z), Vector3(1.05, 0.9, 0.5), Color(1.1, 1.07, 1.02), Vector3(0, PI * 0.5 - a, 0))
 	return roof_y
 
 func _add_building(b: Dictionary, center: Vector3, size: Vector3, yaw: float, wall_key: String) -> void:
@@ -1039,9 +1057,12 @@ func _build_bases() -> void:
 		_add_lantern_post(b, keep + Vector3(0, keep_top + 0.65, 0), 2.6)
 		# Batiments annexes.
 		_add_building(b, P.call(3.5, -6.2, wy), Vector3(7.2, 3.3, 4.6), 0.0, "white")
-		_add_building(b, P.call(4.2, 6.0, wy), Vector3(6.0, 3.0, 4.4), 0.0, "wood")
-		_add_building(b, P.call(-2.2, 7.0, wy), Vector3(4.6, 2.8, 3.8), 0.35 * dir_c, "white")
-		_add_building(b, P.call(-8.6, 5.6, wy), Vector3(4.0, 2.6, 3.4), -0.3 * dir_c, "wood")
+		# Cote nord (v positif) : demi-tour pour que porte et
+		# fenetres regardent la cour, pas le mur d'enceinte.
+		# Empreinte et collisions inchangees (boite symetrique).
+		_add_building(b, P.call(4.2, 6.0, wy), Vector3(6.0, 3.0, 4.4), PI, "wood")
+		_add_building(b, P.call(-2.2, 7.0, wy), Vector3(4.6, 2.8, 3.8), PI + 0.35 * dir_c, "white")
+		_add_building(b, P.call(-8.6, 5.6, wy), Vector3(4.0, 2.6, 3.4), PI - 0.3 * dir_c, "wood")
 		# Canons de defense sur le mur cote centre.
 		_add_cannon(b, P.call(10.5, 2.0, wy + 4.55), Vector3(dir_c, 0, 0.15))
 		_add_cannon(b, P.call(10.5, 7.0, wy + 4.55), Vector3(dir_c, 0, -0.15))
@@ -1089,7 +1110,9 @@ func _build_bases() -> void:
 		var deck_y := 1.75
 		var u := 15.0
 		while u < 44.0:
-			_add_box(b, "wood", P.call(u, 15.0, deck_y), Vector3(1.75, 0.34, 5.2), Color.WHITE)
+			# Planche transversale : taille et lacet inverses pour
+			# que le grain (axe u des UV) suive le grand axe en z.
+			_add_box(b, "wood", P.call(u, 15.0, deck_y), Vector3(5.2, 0.34, 1.75), Color.WHITE, Vector3(0, PI * 0.5, 0))
 			u += 1.92
 		_add_box(b, "wood", P.call(29.5, 12.7, deck_y - 0.42), Vector3(30.0, 0.5, 0.45), Color.WHITE)
 		_add_box(b, "wood", P.call(29.5, 17.3, deck_y - 0.42), Vector3(30.0, 0.5, 0.45), Color.WHITE)
@@ -1188,7 +1211,8 @@ func _build_navigation() -> void:
 			_add_cyl(b, "veg", p + Vector3(0, 1.55, 0), 0.34, 0.82, 1.1, col.lightened(0.15), 10)
 			_add_tube(b, "veg", p + Vector3(0, 2.1, 0), p + Vector3(0, 3.9, 0), 0.09, 0.09, Color(0.25, 0.20, 0.15), 6)
 			_add_sphere(b, "emissive", p + Vector3(0, 4.25, 0), Vector3.ONE * 0.36, Color.WHITE, 9, 6)
-			_add_cyl(b, "foam", p + Vector3(0, 0.10, 0), 2.3, 2.3, 0.10, Color.WHITE, 18, Vector3.ZERO, false)
+			# Disque d'ecume plein vu du dessus, pas un anneau ouvert.
+			_add_cyl(b, "foam", p + Vector3(0, 0.10, 0), 2.3, 2.3, 0.10, Color.WHITE, 18)
 			ship_obstacles.append({"a": Vector2(p.x, p.z),
 				"b": Vector2(p.x, p.z), "r": 1.4})
 	# Rochers marquants : obstacles circulaires ajoutes a la collision.
@@ -1312,11 +1336,13 @@ func _ship_materials(team: int) -> Dictionary:
 	_ship_cache["mats_%d" % team] = mats
 	return mats
 
-func _add_grid(st: SurfaceTool, rows: Array, uvs: Array, cols: Array) -> void:
+func _add_grid(st: SurfaceTool, rows: Array, uvs: Array, cols: Array, flip := false) -> void:
 	# rows : grilles de Vector3, uvs et cols de meme forme (Vector2, Color).
+	# flip inverse le winding, donc les normales de generate_normals :
+	# la coque est correcte telle quelle, le pont sortait vers le bas.
 	for i in rows.size() - 1:
 		for j in rows[i].size() - 1:
-			var idx := [[i, j], [i + 1, j + 1], [i + 1, j], [i, j], [i, j + 1], [i + 1, j + 1]]
+			var idx := [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]] if flip else [[i, j], [i + 1, j + 1], [i + 1, j], [i, j], [i, j + 1], [i + 1, j + 1]]
 			for k in idx:
 				st.set_uv(uvs[k[0]][k[1]])
 				st.set_color(cols[k[0]][k[1]])
@@ -1367,7 +1393,9 @@ func _hull_mesh() -> ArrayMesh:
 	# Tableau arriere (transom) : eventail sur la premiere section.
 	var center := Vector3(0, 3.1, 8.2)
 	for j in 16:
-		for v in [center, rows[0][j], rows[0][j + 1]]:
+		# Ordre inverse de la grille : normale vers l'arriere (+z),
+		# avant rentrante vers la proue.
+		for v in [center, rows[0][j + 1], rows[0][j]]:
 			st.set_uv(Vector2(0.5 + v.x * 0.12, v.y * 0.12))
 			st.set_color(Color(clampf((v.y - 1.15) / 3.4, 0.0, 1.0), 0, 0))
 			st.add_vertex(v)
@@ -1393,14 +1421,17 @@ func _deck_mesh() -> ArrayMesh:
 			# Pont 0.55 sous le bastingage : le bord forme le pavois.
 			var y: float = s[2] - 0.55 + 0.10 * (1.0 - t * t)
 			row.append(Vector3(t * s[1] * 0.97, y, s[0]))
-			urow.append(Vector2(j / 8.0, si / float(sections.size() - 2)))
+			# UV : u le long du navire, v en travers. Le shader bois
+			# met le grain sur u et les rangees de planches sur v :
+			# planches longitudinales, avant transversales.
+			urow.append(Vector2(si / float(sections.size() - 2) * 0.45, j / 8.0 * 1.8))
 			crow.append(Color(1, 1, 1))
 		rows.append(row)
 		uvs.append(urow)
 		cols.append(crow)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_grid(st, rows, uvs, cols)
+	_add_grid(st, rows, uvs, cols, true)
 	st.generate_normals()
 	var mesh := st.commit()
 	_ship_cache["deck_mesh"] = mesh
@@ -1418,13 +1449,15 @@ func _rail_mesh() -> ArrayMesh:
 		var cols: Array = []
 		for si in sections.size():
 			var s: Array = sections[si]
-			rows.append([
-				Vector3(side * s[1] * 0.90, s[2] + 0.07, s[0]),
-				Vector3(side * (s[1] * 0.90 - 0.34), s[2] + 0.07, s[0]),
-			])
+			# Points toujours en x croissant : sinon la lisse tribord
+			# avait sa normale vers le bas, celle de babord vers le haut.
+			var outer := Vector3(side * s[1] * 0.90, s[2] + 0.07, s[0])
+			var inner := Vector3(side * (s[1] * 0.90 - 0.34), s[2] + 0.07, s[0])
+			rows.append([outer, inner] if side < 0.0 else [inner, outer])
 			uvs.append([Vector2(si, 0), Vector2(si, 1)])
 			cols.append([Color(1, 1, 1), Color(1, 1, 1)])
-		_add_grid(st, rows, uvs, cols)
+		# flip : normales vers le haut des deux cotes.
+		_add_grid(st, rows, uvs, cols, true)
 	st.generate_normals()
 	var mesh := st.commit()
 	_ship_cache["rail_mesh"] = mesh
@@ -1491,6 +1524,13 @@ func _beam(parent: Node3D, a: Vector3, b: Vector3, r1: float, r2: float, materia
 	mi.mesh = c
 	mi.position = (a + b) * 0.5
 	var dir := (b - a).normalized()
+	if dir == Vector3.ZERO:
+		dir = Vector3.UP
+	elif dir.dot(Vector3.UP) < -0.999:
+		# Quaternion arc degenere en antiparallele : demi-tour en x.
+		mi.basis = Basis.from_euler(Vector3(PI, 0, 0))
+		parent.add_child(mi)
+		return mi
 	mi.basis = Basis(Quaternion(Vector3.UP, dir))
 	parent.add_child(mi)
 	return mi
@@ -1707,7 +1747,9 @@ func _build_ship_mesh(team: int) -> Node3D:
 			var gz := -3.5 + i * 3.5
 			_part(root, port_mesh, Vector3(side * [3.40, 3.66, 3.57][i], 3.22, gz), m.dark)
 			var carriage := _part(root, carriage_mesh, Vector3(side * 2.75, 3.22, gz), m.wood)
-			var barrel := _part(root, barrel_mesh, Vector3(side * 3.45, 3.58, gz), m.dark, Vector3(0, 0, side * PI / 2.0))
+			# Haut du cylindre (bouche, petit rayon) vers l'exterieur :
+			# avant, les deux bordees avaient la culasse dehors.
+			var barrel := _part(root, barrel_mesh, Vector3(side * 3.45, 3.58, gz), m.dark, Vector3(0, 0, -side * PI / 2.0))
 			cannons[side].append({"barrel": barrel, "carriage": carriage, "gz": gz})
 	root.set_meta("cannons", cannons)
 	# Tonneaux, caisses et boulets sur le pont.
@@ -1761,6 +1803,8 @@ func _build_ship_mesh(team: int) -> Node3D:
 	# Fanion d'equipe au grand mat.
 	var pen := _make_flag(TEAM_COLORS[team], 2.7)
 	pen.position = Vector3(0, 16.75, 0.15)
+	# Flotte vers la poupe (+z local), pas en travers a tribord.
+	pen.rotation.y = -PI * 0.5
 	root.add_child(pen)
 	# Embruns de proue et ecume de poupe : particules douces a texture
 	# ronde fondue, debit pilote par la vitesse et la houle (passe 6).
@@ -3930,7 +3974,7 @@ func _process(dt: float) -> void:
 				var acc := 0
 				if stat_shots > 0:
 					acc = int(100.0 * float(stat_hits) / float(maxi(1, stat_shots * 3)))
-				end_stats_label.text = "Score %d : %d · bataille de %d min %02d s · difficulté %s\nTes bordées : %d · impacts : %d (%d %%) · navires coulés par toi : %d" % [
+				end_stats_label.text = "Score %d : %d · bataille de %d min %02d s · difficulté %s\nTes bordees : %d · impacts : %d (%d %%) · navires coulés par toi : %d" % [
 					logic.score[0], logic.score[1], mins, secs, difficulty,
 					stat_shots, stat_hits, acc, stat_sunk]
 				end_panel.visible = true
@@ -4090,11 +4134,17 @@ func _process(dt: float) -> void:
 			var c: Dictionary = ships[f.carrier]
 			if f.carrier == 0 and fps and fps.carrying:
 				node.position = fps.flag_carrier_pos()
+				# Drapeau derriere le porteur, suit son regard.
+				node.rotation.y = fps.yaw - PI * 0.5
 				f.pos = Vector2(node.position.x, node.position.z)
 			else:
 				node.position = Vector3(c.pos.x, 15.6, c.pos.y)
+				# Drapeau vers la poupe du navire porteur, pas fige
+				# vers l'est quel que soit le cap.
+				node.rotation.y = -float(c.heading) - PI * 0.5
 				f.pos = c.pos
 		else:
+			node.rotation.y = 0.0
 			var flag_dir := 1.0 if home == 0 else -1.0
 			node.position = Vector3(f.pos.x + (flag_dir * 10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
 	if fps and not player_is_bot:

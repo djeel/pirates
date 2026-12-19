@@ -5,7 +5,10 @@ extends SceneTree
 ## Usage : godot --headless --path . -s tests/sim_bots.gd -- [manches] [duree_max_s] [difficulte]
 ## Chaque manche : adresses des bots et phase du vent randomisees
 ## (graine fixe par manche, reproductible), premier a 3 captures ou
-## duree max atteinte (equipe en tete gagne, egalite si score egal).
+## minuteur de manche de 8 minutes (480 s, renommee.gd) : au temps
+## ecoule, les points decident (captures x 150 + or livre, coffres
+## des bots chasseurs compris). duree_max_s borne seulement la
+## boucle si elle est plus courte que le minuteur.
 
 const DT := 1.0 / 30.0
 
@@ -112,14 +115,22 @@ func _run() -> void:
 			if scene.logic.winner != -1:
 				winner = scene.logic.winner
 				break
+			if scene.renommee.finished:
+				# Fin au temps : vainqueur aux points, 2 = egalite.
+				winner = scene.renommee.result_winner
+				if winner == 2:
+					winner = -1
+				break
 		if winner != -1:
 			decided += 1
-		if winner == -1:
+		if winner == -1 and not scene.renommee.finished:
+			# Plafond de boucle avant le minuteur : points combines,
+			# pas seulement les captures.
 			timeouts += 1
-			if scene.logic.score[0] > scene.logic.score[1]:
-				winner = 0
-			elif scene.logic.score[1] > scene.logic.score[0]:
-				winner = 1
+			var decided_by_points: int = scene.renommee.decide(
+				scene.logic.score)
+			if decided_by_points != 2:
+				winner = decided_by_points
 		var duration: float = scene.time - start_time
 		durations.append(duration)
 		total_captures[0] += scene.logic.score[0]
@@ -128,9 +139,14 @@ func _run() -> void:
 			draws += 1
 		else:
 			wins[winner] += 1
-		print("SIM manche %d score %d:%d vainqueur %s duree %.0fs" % [
+		print("SIM manche %d score %d:%d or %d:%d points %d:%d vainqueur %s (%s) duree %.0fs" % [
 			match_i + 1, scene.logic.score[0], scene.logic.score[1],
-			"nul" if winner == -1 else scene.TEAM_NAMES[winner], duration])
+			scene.renommee.gold[0], scene.renommee.gold[1],
+			scene.renommee.points(0, scene.logic.score),
+			scene.renommee.points(1, scene.logic.score),
+			"nul" if winner == -1 else scene.TEAM_NAMES[winner],
+			scene.renommee.ended_by if scene.renommee.finished
+				else "plafond", duration])
 	var avg_duration := 0.0
 	for d in durations:
 		avg_duration += d

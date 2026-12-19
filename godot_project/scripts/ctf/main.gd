@@ -269,7 +269,6 @@ func _ready() -> void:
 	_build_environment()
 	_build_ocean()
 	_build_islands()
-	renommee.seed_rumors(islands)
 	_build_bases()
 	_build_navigation()
 	_build_collider_grid()
@@ -286,6 +285,7 @@ func _ready() -> void:
 	mer = preload("res://scripts/ctf/mer_vivante.gd").new()
 	add_child(mer)
 	mer.setup(self)
+	mer.secret_delivered.connect(_on_secret_delivered)
 	_optimize_static_scene()
 	_report_mesh_counts()
 	# Butin apres l'optimisation statique : coffres et epave bougent
@@ -3709,8 +3709,17 @@ func butin_clear_chests() -> void:
 
 
 func butin_register_chest(id: String, pos: Vector2, value := 100,
-		marked := false) -> void:
-	renommee.register_chest(id, pos, value, marked)
+		marked := false, active := true) -> void:
+	renommee.register_chest(id, pos, value, marked, active)
+
+
+# Secret de mer vivante livre au fort violet : or et renommee par
+# la meme voie que les coffres (butin_add_gold), jamais un second
+# compteur d'equipe. Renommee d'un secret : 10 + valeur / 20,
+# moins qu'un coffre (25 + valeur / 20), c'est un bonus.
+func _on_secret_delivered(_kind: String, value: int,
+		_total_secrets: int) -> void:
+	butin_add_gold(0, value, 10 + value / 20)
 
 
 func butin_add_gold(team: int, amount: int, renown_gain := 0) -> void:
@@ -3718,14 +3727,14 @@ func butin_add_gold(team: int, amount: int, renown_gain := 0) -> void:
 	_show_hud_banner(3.5)
 
 
+# Comptabilite seule : or et renommee, une seule fois par coffre.
+# La presentation (message selon la source, pieces, gerbe) reste au
+# bloc butin, qui appelle ce hook a la livraison physique.
 func butin_deliver_chest(team: int, id: String) -> Dictionary:
 	var detail: Dictionary = renommee.deliver_chest(team, id)
 	if detail.is_empty():
 		return detail
-	_show_msg(renommee.delivery_banner(team, detail))
 	_show_hud_banner(4.5)
-	_play("bell", Vector3(bases[team].x, 10, bases[team].y), -4.0)
-	_burst(Vector3(bases[team].x, 12, bases[team].y), DS.GOLD, 40, 10.0)
 	return detail
 
 
@@ -3744,7 +3753,9 @@ func _finish_match(winner: int, by: String) -> void:
 	if game_state != "playing":
 		return
 	renommee.finish(winner, by)
-	var persist: Dictionary = renommee.commit_persistence(0)
+	var persist: Dictionary = {"best_title": renommee.best_title(),
+		"lifetime_gold": renommee.lifetime_gold, "new_best": false} \
+		if player_is_bot else renommee.commit_persistence(0)
 	if winner == Renommee.TIE:
 		end_label.text = "Égalité, la mer n'a pas tranché."
 		end_label.add_theme_color_override("font_color", DS.CREAM)
@@ -4210,6 +4221,9 @@ func _damage(ship: Dictionary, zone: String, at: Vector3, owner_id: int) -> void
 # Passe 8 : reattribution des roles a intervalle regulier (reaction
 # selon la difficulte), logique pure dans Logic.assign_roles.
 func _refresh_roles() -> void:
+	# Objectif secondaire equilibrage : les vrais coffres actifs,
+	# points d'approche en eau libre, maudit jamais propose aux bots.
+	loot_points = butin.loot_points() if butin else []
 	var info: Array = []
 	for s in ships:
 		info.append({"id": s.id, "team": s.team, "pos": s.pos, "hp": s.hp,
@@ -4226,6 +4240,18 @@ func _refresh_roles() -> void:
 	for s in ships:
 		if roles.has(s.id):
 			s.role = roles[s.id]
+	# Le bloc butin garde un seul chasseur par equipe : si un navire
+	# chasse deja (cible ou coffre a bord), le role butin d'un
+	# coequipier redevient attaquant au lieu de detourner deux coques.
+	for s in ships:
+		if String(s.role) != "butin":
+			continue
+		for other in ships:
+			if other.id != s.id and other.team == s.team \
+					and (other.has("butin_cible")
+					or other.has("butin_coffre")):
+				s.role = "attaquant"
+				break
 
 func _nearest_enemy(ship: Dictionary, max_dist: float) -> Dictionary:
 	var best: Dictionary = {}
@@ -4517,14 +4543,14 @@ func _process(dt: float) -> void:
 	for home in logic.tick_flags(dt):
 		_show_msg("Drapeau %s rentré à son fort." % TEAM_NAMES[home].to_lower())
 		_play("bell", Vector3(bases[home].x, 8, bases[home].y), -6.0)
-	if not player_is_bot:
-		match renommee.check_clock(match_time):
-			"derniere_minute":
+	match renommee.check_clock(match_time):
+		"derniere_minute":
+			if not player_is_bot:
 				_show_msg("Dernière minute : les points vont décider.")
 				_show_hud_banner(6.0)
-			"temps":
-				_finish_match(renommee.decide(logic.score), "temps")
-				return
+		"temps":
+			_finish_match(renommee.decide(logic.score), "temps")
+			return
 	_update_dynamic_resolution(dt)
 	if not player_is_bot:
 		# Pas fixe de 0,1 s avant : à 24 fps le cycle perdait 20 %
@@ -4855,9 +4881,8 @@ func _update_hud_epure(dt: float, player: Dictionary) -> void:
 	marker_flash_t = maxf(0.0, marker_flash_t - dt)
 	if top_panel:
 		if hud_banner_t > 0.0:
-			score_label.text = "VIOLETS  %d : %d  ROUGES%s" % [
-				logic.score[0], logic.score[1],
-				butin.banner_suffix() if butin else ""]
+			score_label.text = "VIOLETS  %d : %d  ROUGES" % [
+				logic.score[0], logic.score[1]]
 			objective_label.text = _objective_text(player)
 			context_label.text = renommee.context_line(logic.score)
 			if renommee.in_final_minute():

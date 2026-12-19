@@ -466,6 +466,10 @@ func _build_spots() -> void:
 
 
 func reset() -> void:
+	# Registre carte : aucun coffre de rumeur, seulement les vrais
+	# coffres spawnes ci-dessous, via butin_register_chest.
+	if m and m.has_method("butin_clear_chests"):
+		m.butin_clear_chests()
 	for chest in chests:
 		if is_instance_valid(chest.node):
 			(chest.node as Node).queue_free()
@@ -608,7 +612,57 @@ func _spawn_at(pos: Vector3, kind_override: String, state: String,
 	spawn_count += 1
 	chests.append(chest)
 	_sync_node(chest)
+	_sync_registry(chest)
 	return chest
+
+
+# Couture carte et renommee : chaque coffre physique est enregistre
+# sous coffre_<id>, position et valeur reelles. Actif pour la croix
+# seulement quand il est prenable (sol, flotte, coule recuperable) ;
+# porte, en cargaison ou livre, la croix vise un autre coffre.
+# Le maudit est marque : la croix le signale en priorite, c'est le
+# gros pari de la manche.
+func _registry_id(chest: Dictionary) -> String:
+	return "coffre_%d" % int(chest.id)
+
+
+func _sync_registry(chest: Dictionary) -> void:
+	if not m or not m.has_method("butin_register_chest"):
+		return
+	var active: bool = String(chest.state) in ["sol", "flotte", "coule"]
+	m.butin_register_chest(_registry_id(chest),
+		Vector2(chest.pos.x, chest.pos.z), int(chest.value),
+		String(chest.kind) == "maudit", active)
+
+
+# Miroir lecture seule des totaux d'equipe : la source unique est
+# renommee.gd (coffres, secrets, captures). or_equipe et renommee
+# restent lisibles pour les tests et les suffixes, jamais comptes ici.
+func _sync_totals() -> void:
+	if m and m.renommee:
+		or_equipe = m.renommee.gold.duplicate()
+		renommee = m.renommee.renown.duplicate()
+
+
+# Objectif secondaire equilibrage : coffres prenables, point
+# d'approche en eau libre pour ceux a terre, taken si deja reserve
+# ou maudit (les bots navires refusent le maudit).
+func loot_points() -> Array:
+	var out: Array = []
+	for chest in chests:
+		if String(chest.state) not in ["sol", "flotte"]:
+			continue
+		var taken: bool = int(chest.reserve_ship) >= 0 \
+			or not (chest.equipage as Dictionary).is_empty() \
+			or String(chest.kind) == "maudit"
+		out.append({
+			"pos": chest.approach if String(chest.state) == "sol"
+				else Vector2(chest.pos.x, chest.pos.z),
+			"value": float(chest.value),
+			"taken": taken,
+			"id": int(chest.id),
+		})
+	return out
 
 
 func get_chest(id: int) -> Dictionary:
@@ -827,13 +881,15 @@ func on_player_death() -> void:
 # ------------------------------------------------------------------
 
 func title_for(renown: int) -> String:
-	if renown >= 50:
-		return "Terreur des mers"
-	if renown >= 25:
-		return "Corsaire"
-	if renown >= 10:
-		return "Marin confirmé"
-	return "Moussaillon"
+	# Meme echelle que renommee.gd : Mousse, Flibustier, Capitaine,
+	# Legende. Une seule echelle de titres dans tout le jeu.
+	if renown >= 200:
+		return "Légende"
+	if renown >= 100:
+		return "Capitaine"
+	if renown >= 40:
+		return "Flibustier"
+	return "Mousse"
 
 
 func banner_suffix() -> String:
@@ -882,8 +938,18 @@ func deliver(chest: Dictionary, team: int, source: String) -> void:
 	chest.state = "livre"
 	chest.aboard = -1
 	(chest.node as Node3D).visible = false
-	or_equipe[team] += int(chest.value)
-	renommee[team] += int(chest.renown)
+	# Or et renommee comptes une seule fois, dans renommee.gd, via
+	# le hook de livraison. Repli butin_add_gold si le coffre n'etait
+	# pas au registre (spawn de test hors registre, par exemple).
+	var detail: Dictionary = m.butin_deliver_chest(team,
+		_registry_id(chest))
+	var renown_gain := 25 + int(chest.value) / 20
+	if detail.is_empty():
+		m.butin_add_gold(team, int(chest.value), renown_gain)
+	else:
+		renown_gain = int(detail.renown_gain)
+	chest.renown = renown_gain
+	_sync_totals()
 	coffres_livres[team] += 1
 	_schedule_respawn()
 	var fort := Vector3(m.bases[team].x, 8.0, m.bases[team].y)
@@ -892,7 +958,7 @@ func deliver(chest: Dictionary, team: int, source: String) -> void:
 	if source == "joueur":
 		m._play_ui("coins")
 		m._show_msg("Coffre livré : +%d or, renommée +%d. Or des violets : %d." % [
-			int(chest.value), int(chest.renown), or_equipe[0]])
+			int(chest.value), renown_gain, or_equipe[0]])
 	elif team == 0:
 		m._play("coins", fort, -4.0)
 		m._show_msg("Un équipage violet livre un coffre : +%d or. Or des violets : %d." % [
@@ -953,6 +1019,38 @@ func _ctf_calm(team: int) -> bool:
 func _update_bot_ships(dt: float) -> void:
 	for team in 2:
 		team_cooldown[team] = maxf(0.0, team_cooldown[team] - dt)
+	# Couture equilibrage : le role butin de Logic.assign_roles
+	# (loot_points, drapeaux a la maison, equipe au complet) devient
+	# un vrai chasseur ici, avec prise, retour et livraison. Sans
+	# coffre eligible ou si un coequipier chasse deja, attaquant.
+	for ship in m.ships:
+		if String(ship.role) != "butin" or ship.has("butin_cible") \
+				or ship.has("butin_coffre"):
+			continue
+		var busy := false
+		for other in m.ships:
+			if other.id != ship.id and other.team == ship.team \
+					and (other.has("butin_cible")
+					or other.has("butin_coffre")):
+				busy = true
+		var best: Dictionary = {}
+		var best_d := 1.0e9
+		if not busy:
+			for chest in chests:
+				if String(chest.state) not in ["sol", "flotte"] \
+						or String(chest.kind) == "maudit" \
+						or int(chest.reserve_ship) >= 0 \
+						or not (chest.equipage as Dictionary).is_empty():
+					continue
+				var d: float = ship.pos.distance_to(
+					Vector2(chest.pos.x, chest.pos.z))
+				if d < best_d:
+					best_d = d
+					best = chest
+		if best.is_empty():
+			ship.role = "attaquant"
+		else:
+			force_assign_bot(ship, best)
 	# Chasse en cours : abandon si le CTF reprend la main, prise a
 	# portee de chaloupe, livraison au fort, perte si coque basse.
 	for ship in m.ships:
@@ -1315,6 +1413,8 @@ func update(dt: float) -> void:
 	_update_crew(dt)
 	for chest in chests:
 		_update_chest(chest, dt)
+		_sync_registry(chest)
+	_sync_totals()
 	# Livraison joueur : a pied au mat du fort, ou a bord du navire
 	# violet au mouillage pres du fort, comme la capture du drapeau.
 	if player_carrying() and fps and fps.dead_t <= 0.0:

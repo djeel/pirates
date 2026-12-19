@@ -548,6 +548,10 @@ func _nearest_secret() -> Dictionary:
 func prompt_text() -> String:
 	if not carried.is_empty() or m.game_state != "playing":
 		return ""
+	# Mains pleines de coffre : le secret attend, un seul transport
+	# lourd a la fois. Le secret en poche n'empeche pas le coffre.
+	if m.butin and m.butin.player_carrying():
+		return ""
 	var s := _nearest_secret()
 	if s.is_empty():
 		return ""
@@ -556,6 +560,8 @@ func prompt_text() -> String:
 
 func try_pickup() -> bool:
 	if not carried.is_empty() or m.game_state != "playing":
+		return false
+	if m.butin and m.butin.player_carrying():
 		return false
 	var s := _nearest_secret()
 	if s.is_empty():

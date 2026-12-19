@@ -64,13 +64,19 @@ var lantern_flame: Node3D
 var bucket_handle: Node3D
 var bucket_water: Node3D
 var scope_overlay: Control
-var ammo_label: Label
-var time_label: Label
-var coord_label: Label
+# HUD epure : sante en segments bas gauche, arme et munitions bas
+# droite, etat du navire bas gauche, prompt une ligne. Tout en
+# fondu contextuel, rien de permanent, pas d'heure ni de coordonnees
+# (le soleil et la boussole en main disent ca dans le monde).
+var health_bar: Control
+var health_alpha := 0.0
 var health_hide_t := 0.0
+var weapon_show_t := 0.0
+var ship_show_t := 0.0
+var last_ship_sig := ""
 var wheel: CanvasLayer
 var pickups: Array = []  # bananes et caisses de munitions du monde
-var crosshair: Label
+var crosshair: Control
 var prompt_label: Label
 var weapon_label: Label
 var ship_label: Label
@@ -145,6 +151,11 @@ func reset_player() -> void:
 	carrying = false
 	dead_t = 0.0
 	breath = 12.0
+	# Spawn : sante, arme et navire visibles un instant, puis fondu.
+	health_hide_t = 4.0
+	weapon_show_t = 3.0
+	ship_show_t = 3.5
+	last_ship_sig = ""
 	vel_y = 0.0
 	fly_vel = Vector3.ZERO
 	climb_kind = "mast"
@@ -504,6 +515,7 @@ func equip(item_name: String) -> void:
 		if ammo[item_name] <= 0 and reload_left[item_name] <= 0.0:
 			reload_wait[item_name] = 0.4
 	swap_t = WeaponStats.SWAP_TIME
+	weapon_show_t = 3.0
 
 func cycle_weapon() -> void:
 	var order := ["pistol", "sniper", "saber"]
@@ -552,67 +564,82 @@ func nearest_pickup() -> Dictionary:
 # Méthodes appelées par Banana.gd et AmmoBox.gd d'origine.
 func add_banana(amount: int = 1) -> void:
 	fruit_count += amount
+	weapon_show_t = 2.0
 	m._show_msg("Banane ramassée (%d)." % fruit_count)
 
 func refill_ammo() -> void:
 	ammo = {"pistol": 1, "sniper": 1}
 	reload_left = {"pistol": 0.0, "sniper": 0.0}
 	reload_wait = {"pistol": 0.0, "sniper": 0.0}
+	weapon_show_t = 3.0
 	m._show_msg("Munitions refaites.")
 	m._play_ui("ui_switch")
 
 
 func _build_hud() -> void:
-	# HUD d'origine : sante et munitions en haut a gauche, heure et
-	# coordonnees en haut a droite, prompt au centre bas, point de visee.
-	# Pastilles encre et ombres du design system : lisible sur ciel clair.
-	if m.flag_label: m.flag_label.visible = false
-	for side in [-1.0, 1.0]:
-		if m.reload_bars.has(side): (m.reload_bars[side] as Control).visible = false
-		if m.reload_labels.has(side): (m.reload_labels[side] as Control).visible = false
-	if m.status_label: m.status_label.visible = false
-	if m.wind_label: m.wind_label.visible = false
-	if m.speed_label: m.speed_label.visible = false
-	if m.score_label:
-		m.score_label.add_theme_font_size_override("font_size", 22)
-	if m.objective_label:
-		m.objective_label.add_theme_font_size_override("font_size", 16)
+	# HUD epure facon Sea of Thieves : l'info par le monde, l'ecran
+	# seulement en contexte. Sante en segments bas gauche, arme et
+	# munitions bas droite, prompt une ligne, point de visee discret.
+	# Ni heure, ni coordonnees, ni pastilles permanentes.
 	var layer: Control = m.hud_root
-	if m.hp_bar:
-		DS.place(m.hp_bar, Control.PRESET_TOP_LEFT,
-			Vector2(20, 20), Vector2(260, 14))
-		DS.progress(m.hp_bar, DS.GREEN)
-	ammo_label = DS.hud_label(layer, "", 24, DS.CREAM)
-	ammo_label.position = Vector2(20, 42)
-	ammo_label.custom_minimum_size = Vector2(96, 38)
-	time_label = DS.hud_label(layer, "", 19, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_RIGHT)
-	DS.place(time_label, Control.PRESET_TOP_RIGHT,
-		Vector2(-140, 20), Vector2(120, 36))
-	coord_label = DS.hud_label(layer, "", 15, DS.MUTED,
-		HORIZONTAL_ALIGNMENT_RIGHT)
-	DS.place(coord_label, Control.PRESET_TOP_RIGHT,
-		Vector2(-140, 62), Vector2(120, 32))
+	health_bar = Control.new()
+	DS.place(health_bar, Control.PRESET_BOTTOM_LEFT,
+		Vector2(18, -32), Vector2(196, 10))
+	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	health_bar.modulate.a = 0.0
+	health_bar.visible = false
+	health_bar.draw.connect(_draw_health)
+	layer.add_child(health_bar)
 	var dot := ColorRect.new()
-	dot.color = Color(DS.CREAM, 0.95)
-	DS.place(dot, Control.PRESET_CENTER, Vector2(-2, -2), Vector2(4, 4))
+	dot.color = Color(DS.CREAM, 0.6)
+	DS.place(dot, Control.PRESET_CENTER, Vector2(-1.5, -1.5), Vector2(3, 3))
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot.visible = false
 	layer.add_child(dot)
-	crosshair = Label.new()
-	crosshair.visible = false
-	layer.add_child(crosshair)
-	prompt_label = DS.hud_label(layer, "", 17, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_CENTER)
+	crosshair = dot
+	prompt_label = DS.hud_label(layer, "", 16, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER, false)
 	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-280, -104), Vector2(560, 40))
+		Vector2(-280, -104), Vector2(560, 32))
+	prompt_label.modulate.a = 0.0
 	prompt_label.visible = false
-	weapon_label = DS.hud_label(layer, "", 18, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_RIGHT)
+	weapon_label = DS.hud_label(layer, "", 17, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_RIGHT, false)
 	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
-		Vector2(-240, -64), Vector2(220, 38))
-	ship_label = DS.hud_label(layer, "", 16, DS.SAND)
+		Vector2(-240, -64), Vector2(220, 32))
+	weapon_label.modulate.a = 0.0
+	weapon_label.visible = false
+	ship_label = DS.hud_label(layer, "", 15, DS.SAND,
+		HORIZONTAL_ALIGNMENT_LEFT, false)
 	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -58), Vector2(320, 36))
+		Vector2(18, -70), Vector2(320, 30))
+	ship_label.modulate.a = 0.0
+	ship_label.visible = false
+
+# Sante en 5 segments inclines, remplissage partiel du segment
+# courant, couleur selon le niveau. Visible blesse ou en changement.
+func _draw_health() -> void:
+	var gap := 4.0
+	var seg_w := (health_bar.size.x - gap * 4.0) / 5.0
+	var h := 8.0
+	var slant := 3.0
+	var col := DS.health_color(hp)
+	for i in 5:
+		var x := float(i) * (seg_w + gap)
+		var pts := PackedVector2Array([
+			Vector2(x + slant, 1), Vector2(x + seg_w, 1),
+			Vector2(x + seg_w - slant, 1 + h), Vector2(x, 1 + h)])
+		health_bar.draw_colored_polygon(pts, Color(DS.INK, 0.45))
+		var frac := clampf((hp - float(i) * 20.0) / 20.0, 0.0, 1.0)
+		if frac > 0.0:
+			var w := seg_w * frac
+			var fill := PackedVector2Array([
+				Vector2(x + slant, 1), Vector2(x + w, 1),
+				Vector2(x + w - slant * frac, 1 + h), Vector2(x, 1 + h)])
+			health_bar.draw_colored_polygon(fill, col)
+		health_bar.draw_polyline(
+			PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]),
+			Color(DS.CREAM, 0.35), 1.0)
 
 func _touch_prompt(text: String) -> String:
 	# Meme prompt, gestes tactiles a la place des touches.
@@ -621,16 +648,17 @@ func _touch_prompt(text: String) -> String:
 	var out := text
 	out = out.replace("F >", "ACTION >").replace("[F]", "ACTION")
 	out = out.replace("F lâcher", "ACTION lâcher")
+	out = out.replace("F arrêter", "ACTION arrêter")
 	out = out.replace("F monter", "ACTION monter")
+	out = out.replace("F enjamber", "ACTION enjamber")
 	out = out.replace("clic tirer", "TIRER")
 	out = out.replace("G se propulser", "ACTION se propulser")
 	out = out.replace("Z monter · S descendre", "Joystick monter / descendre")
-	out = out.replace("Espace sauter", "SAUT sauter")
 	out = out.replace("Espace surface · Ctrl plonger",
 		"SAUT surface · joystick bas plonger")
-	out = out.replace("Q/D gouverner · Z/S voiles",
-		"Joystick gouverner et voiles")
-	out = out.replace("Z hisser · S carguer", "Joystick haut hisser, bas carguer")
+	out = out.replace("Espace surface", "SAUT surface")
+	out = out.replace("Q/D gouverner", "Joystick gouverner")
+	out = out.replace("Z hisser · S carguer", "Joystick hisser / carguer")
 	out = out.replace("viser ·", "glisser pour viser ·")
 	return out
 
@@ -1306,6 +1334,7 @@ func _use_fruit() -> void:
 	fruit_count -= 1
 	hp = clampf(hp + 40.0, 0.0, 100.0)
 	health_hide_t = 5.0
+	weapon_show_t = 3.0
 	m._show_msg("Banane mangée, +40 PV (%d restantes)." % fruit_count)
 	var node: Node3D = view_nodes.get("fruit")
 	if node:
@@ -1377,6 +1406,7 @@ func _fire_weapon(w_name: String) -> void:
 		reload_wait[w_name] = 0.4
 		return
 	ammo[w_name] -= 1
+	weapon_show_t = 3.0
 	fire_left[w_name] = float(stats.fire_delay)
 	recoil_t = 0.0
 	pitch = clampf(pitch + (0.05 if w_name == "sniper" else 0.035), -1.35, 1.35)
@@ -1773,6 +1803,8 @@ func update(dt: float) -> void:
 	recoil_t += dt
 	swap_t = maxf(0.0, swap_t - dt)
 	health_hide_t = maxf(0.0, health_hide_t - dt)
+	weapon_show_t = maxf(0.0, weapon_show_t - dt)
+	ship_show_t = maxf(0.0, ship_show_t - dt)
 	for w_name in weapon_slots:
 		fire_left[w_name] = maxf(0.0, fire_left[w_name] - dt)
 		if reload_wait[w_name] > 0.0:
@@ -1784,6 +1816,7 @@ func update(dt: float) -> void:
 			reload_left[w_name] -= dt
 			if reload_left[w_name] <= 0.0:
 				ammo[w_name] = 1
+				weapon_show_t = 2.5
 	# Respawn des bananes ramassées.
 	for pk in pickups:
 		if pk.respawn > 0.0:
@@ -1797,7 +1830,7 @@ func update(dt: float) -> void:
 			reset_player()
 			m._show_msg("De retour sur le pont, capitaine.")
 		_update_camera(dt)
-		_update_hud()
+		_update_hud(dt)
 		return
 	# Pas de régénération passive dans l'original : la banane soigne.
 	# Réglage des voiles à la station, ou Z/S à la barre.
@@ -1847,7 +1880,7 @@ func update(dt: float) -> void:
 				and under_player.playing:
 			under_player.stop()
 	_update_camera(dt)
-	_update_hud()
+	_update_hud(dt)
 
 func _push_out_of_hulls(pos: Vector3) -> Vector3:
 	# Coques solides en nage, au sol et en vol bas : on ne traverse
@@ -2171,91 +2204,136 @@ func _update_camera(dt: float) -> void:
 		lantern_light.omni_range = 15.0
 
 
-func _update_hud() -> void:
+func _update_hud(dt := 1.0 / 60.0) -> void:
 	if not prompt_label:
 		return
 	if m.game_state != "playing":
 		prompt_label.visible = false
+		if crosshair:
+			crosshair.visible = false
 		return
+	# Prompt contextuel minimal, une ligne : touche et verbe, le
+	# reste s'apprend au tutoriel et se relit en pause.
 	var st := nearest_station()
 	prompt = ""
 	if mode == "climb" and climb_kind == "hull":
-		prompt = "Echelle de coque : Z monter · S descendre · F enjamber ou redescendre"
+		prompt = "Échelle · Z monter · S descendre · F enjamber"
 	elif mode == "climb":
-		prompt = "Mat : Z monter · S descendre · F hune en haut, lacher sinon · Espace sauter"
-	elif mode == "fly":
-		prompt = "Canon humain !"
+		prompt = "Mât · Z monter · S descendre · F lâcher"
 	elif station == "helm":
-		prompt = "Barre : Q/D gouverner · Z/S voiles · F lâcher"
+		prompt = "Barre · Q/D gouverner · F lâcher"
 	elif station == "sail":
-		prompt = "Voiles : Z hisser · S carguer · F lâcher"
+		prompt = "Voiles · Z hisser · S carguer · F lâcher"
 	elif station == "repair":
-		var rship: Dictionary = m.ships[station_ship]
-		prompt = "Réparation : coque %d %% · planches %d · F arrêter" % [int(rship.hp), planks]
+		prompt = "Réparation · planches %d · F arrêter" % planks
 	elif station == "cannon":
-		prompt = "Canon : viser · clic tirer · G se propulser · F lâcher" \
-			if cannon_reload <= 0.0 else "Canon en rechargement…"
+		prompt = "Canon · clic tirer · G se propulser · F lâcher" \
+			if cannon_reload <= 0.0 else "Canon · rechargement…"
 	elif not nearest_hull_ladder().is_empty():
-		prompt = "F > monter par l'échelle de coque"
+		prompt = "F > échelle de coque"
 	elif not st.is_empty():
 		var pk2 := nearest_pickup()
 		if not pk2.is_empty() and float(pk2.dist) < float(st[5]):
-			prompt = "F > " + ("Ramasser la banane" if pk2.kind == "food" else "Refaire les munitions")
+			prompt = "F > " + ("banane" if pk2.kind == "food" else "munitions")
 		else:
 			prompt = String(st[4])
 	else:
 		var pk := nearest_pickup()
 		if not pk.is_empty():
-			prompt = "F > " + ("Ramasser la banane" if pk.kind == "food"
-				else "Refaire les munitions")
+			prompt = "F > " + ("banane" if pk.kind == "food"
+				else "munitions")
 		elif mode == "swim":
-			prompt = "Nage : Espace surface · Ctrl plonger · souffle %d s · échelle de coque puis F monter" % int(ceil(breath))
+			prompt = "Souffle %d s · Espace surface" % int(ceil(breath)) \
+				if breath < 8.0 else "Nage · Espace surface · Ctrl plonger"
 	prompt = _touch_prompt(prompt)
-	prompt_label.text = prompt
-	prompt_label.visible = prompt != ""
-	# Collisions tactile : prompt, arme et navire passent au-dessus
-	# du joystick et des boutons, jamais dessous.
+	if prompt != "":
+		prompt_label.text = prompt
+	prompt_label.modulate.a = DS.fade_toward(prompt_label.modulate.a,
+		0.95 if prompt != "" else 0.0, dt)
+	prompt_label.visible = prompt_label.modulate.a > 0.01
+	# Collisions tactile : prompt, arme, navire et sante passent
+	# au-dessus du joystick et des boutons, jamais dessous.
 	var vp := get_viewport().get_visible_rect().size
 	var prompt_w := minf(560.0, maxf(280.0, vp.x - 32.0))
-	prompt_label.custom_minimum_size = Vector2(prompt_w, 40)
-	prompt_label.size = Vector2(prompt_w, 40)
+	prompt_label.custom_minimum_size = Vector2(prompt_w, 32)
+	prompt_label.size = Vector2(prompt_w, 32)
 	var prompt_y := -268.0 if m.touch_mode else -104.0
 	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 40))
+		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 32))
 	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
-		Vector2(-240, -316 if m.touch_mode else -64), Vector2(220, 38))
+		Vector2(-240, -316 if m.touch_mode else -64), Vector2(220, 32))
 	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -272 if m.touch_mode else -58), Vector2(320, 36))
-	if equipped in weapon_slots:
-		ammo_label.text = "%d / ∞" % ammo[equipped]
-		ammo_label.visible = true
-	else:
-		ammo_label.visible = false
-	var t: float = fmod(0.35 + m.time / 480.0, 1.0)
-	time_label.text = "%02d:%02d" % [int(t * 24.0), int(fmod(t * 1440.0, 60.0))]
-	var pp := player_world_pos()
-	coord_label.text = "%d, %d" % [int(pp.x), int(pp.z)]
-	# Sante : toujours visible des qu'elle baisse, couleur selon le niveau.
-	if m.hp_bar:
-		m.hp_bar.value = hp
-		DS.progress(m.hp_bar, DS.health_color(hp))
-		var target_a := 1.0 if hp < 99.0 or health_hide_t > 0.0 else 0.35
-		m.hp_bar.modulate.a = lerpf(m.hp_bar.modulate.a, target_a, 0.08)
+		Vector2(18, -292 if m.touch_mode else -70), Vector2(320, 30))
+	DS.place(health_bar, Control.PRESET_BOTTOM_LEFT,
+		Vector2(36 if m.touch_mode else 18,
+			-252 if m.touch_mode else -32), Vector2(196, 10))
+	# Sante : pleine et stable, elle disparait. Blesse, soin ou
+	# banane en main, elle revient.
+	var health_target := 1.0 if hp < 99.0 or health_hide_t > 0.0 \
+		or equipped == "fruit" else 0.0
+	health_alpha = DS.fade_toward(health_alpha, health_target, dt)
+	health_bar.modulate.a = health_alpha
+	health_bar.visible = health_alpha > 0.01
+	if health_bar.visible:
+		health_bar.queue_redraw()
+	# Arme et munitions : au changement, au tir, au rechargement,
+	# arme levee. Sinon l'objet en main suffit. Drapeau porte :
+	# rappel discret permanent, il est dans le dos, invisible en FPS.
 	var names := {"pistol": "Pistolet", "sniper": "Eye of Reach",
 		"saber": "Sabre", "spyglass": "Longue-vue", "compass": "Boussole",
 		"lantern": "Lanterne", "map": "Carte", "bucket": "Seau",
 		"fruit": "Banane x%d" % fruit_count, "": ""}
-	weapon_label.text = String(names.get(equipped, ""))
-	if equipped in weapon_slots and reload_left[equipped] > 0.0:
-		weapon_label.text += " · rechargement…"
+	var weapon_text := String(names.get(equipped, ""))
+	var reloading: bool = equipped in weapon_slots \
+		and float(reload_left[equipped]) > 0.0
+	if equipped in weapon_slots:
+		weapon_text += " · " + ("●" if int(ammo[equipped]) > 0 else "○")
+	if reloading:
+		weapon_text += " · rechargement…"
 	if carrying:
-		weapon_label.text += " · drapeau rouge porté"
-	weapon_label.visible = weapon_label.text != ""
+		weapon_text += " · ◆ drapeau porté"
+	if weapon_text != "":
+		weapon_label.text = weapon_text
+	var weapon_target := 0.0
+	if weapon_text != "":
+		if weapon_show_t > 0.0 or item_raised or reloading:
+			weapon_target = 1.0
+		elif carrying:
+			weapon_target = 0.6
+	weapon_label.modulate.a = DS.fade_toward(
+		weapon_label.modulate.a, weapon_target, dt)
+	weapon_label.visible = weapon_label.modulate.a > 0.01
+	# Navire : aux stations et quand son etat change (coque, voiles,
+	# ancre, eau). Danger eau ou coque basse : reste affiche.
 	var ship: Dictionary = m.ships[0]
+	var water := float(ship.get("water", 0.0))
+	var sig := "%d|%d|%s|%d" % [int(round(ship.hp)),
+		int(round(float(ship.sail_amount) * 100.0)), ship.anchored,
+		int(round(water / 5.0))]
+	if last_ship_sig != "" and sig != last_ship_sig:
+		ship_show_t = 3.5
+	last_ship_sig = sig
 	ship_label.text = "Coque %d %% · voiles %d %%%s%s" % [int(ship.hp),
 		int(float(ship.sail_amount) * 100),
-		" · ancre jetee" if ship.anchored else " · %.0f noeuds" % (absf(ship.speed) * 0.9),
-		" · eau %d %%" % int(float(ship.get("water", 0.0))) if float(ship.get("water", 0.0)) > 3.0 else ""]
+		" · ancre jetée" if ship.anchored
+			else (" · %.0f noeuds" % (absf(ship.speed) * 0.9)
+				if station == "helm" else ""),
+		" · eau %d %%" % int(water) if water > 3.0 else ""]
+	var ship_target := 1.0 if station in ["helm", "sail", "repair"] \
+		or ship_show_t > 0.0 or water > 10.0 or ship.hp < 35.0 else 0.0
+	ship_label.modulate.a = DS.fade_toward(
+		ship_label.modulate.a, ship_target, dt)
+	ship_label.visible = ship_label.modulate.a > 0.01
+	# Point de visee : seulement arme en main ou au canon, jamais en
+	# visee longue-vue ou Eye of Reach (la lunette parle), ni roue
+	# ouverte, ni a la barre.
+	if crosshair:
+		crosshair.visible = dead_t <= 0.0 \
+			and station in ["", "cannon"] \
+			and mode not in ["climb", "fly"] \
+			and equipped in ["pistol", "sniper", "saber"] \
+			and not (item_raised and equipped in ["sniper", "spyglass"]) \
+			and not (wheel and wheel.is_open)
 
 
 # --- Jolt Physics et NavigationServer (Recast natif) -------------------

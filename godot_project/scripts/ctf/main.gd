@@ -40,10 +40,17 @@ var cam_yaw := 0.0
 var cam_pitch := 0.42
 var msg_label: Label
 var score_label: Label
-var flag_label: Label
-var hp_bar: ProgressBar
-var speed_label: Label
+var top_panel: PanelContainer
 var minimap: Control
+# HUD epure : score et objectif en banniere contextuelle (debut,
+# vol, retour, capture), message monde bref, marqueurs discrets.
+# Rien de permanent a l'ecran, l'info vit dans le monde.
+var hud_banner_t := 0.0
+var msg_t := 0.0
+var marker_flash_t := 0.0
+var last_objective_key := ""
+var minimap_enabled := false  # option reglages, masquee par defaut
+var minimap_buttons := {}
 var end_panel: PanelContainer
 var end_label: Label
 var rng := RandomNumberGenerator.new()
@@ -87,7 +94,6 @@ var dusk_lamps: Array = []
 # arriere pour le joueur qui part vers le centre).
 var wind_to := PI / 2.0
 var wind_strength := 1.0
-var wind_label: Label
 var cam_dist := 46.0
 var cam_dist_target := 46.0
 var cam_shake := 0.0
@@ -95,10 +101,8 @@ var soft_texture: Texture2D
 var wake_mat: ShaderMaterial
 
 # --- Passe 7 : combat ---
-# Bordées independantes, arcs de visee au sol, jauges HUD par bord.
-var reload_bars := {}  # -1 bâbord, 1 tribord > ProgressBar
-var reload_labels := {}
-var status_label: Label
+# Bordees independantes, arcs de visee au sol. Pas de jauges HUD :
+# le rechargement se lit sur les canons et le prompt de station.
 
 # --- Passe 8 : bots coordonnes, difficulte ---
 # difficulty est le point d'entree du futur menu (passe 9) :
@@ -255,7 +259,6 @@ func _ready() -> void:
 		game_state = "playing"
 	else:
 		_show_menu()
-	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
 
 func _build_environment() -> void:
 	var we := WorldEnvironment.new()
@@ -2342,10 +2345,25 @@ func _play_ui(name: String) -> void:
 	p.finished.connect(p.queue_free)
 
 func _show_msg(t: String) -> void:
+	# Message monde bref : plein 2,6 s puis fondu, jamais permanent.
 	if msg_label:
 		msg_label.text = t
 		msg_label.visible = t != ""
 		msg_label.modulate.a = 1.0
+		msg_t = 3.4 if t != "" else 0.0
+
+# Banniere score et objectif : seulement quand l'etat de la partie
+# change (debut, vol, retour, capture), puis elle s'efface. La pause
+# reste l'endroit ou relire score et objectif a tout moment.
+func _show_hud_banner(seconds := 4.5) -> void:
+	hud_banner_t = maxf(hud_banner_t, seconds)
+	marker_flash_t = maxf(marker_flash_t, seconds)
+
+func _objective_key() -> String:
+	var mine: Dictionary = logic.flags[0]
+	var theirs: Dictionary = logic.flags[1]
+	return "%d:%d|%d,%s|%d,%s" % [logic.score[0], logic.score[1],
+		mine.carrier, mine.dropped, theirs.carrier, theirs.dropped]
 
 
 # Detection plateforme : sur le web, un pointeur grossier (mobile,
@@ -2452,6 +2470,26 @@ func _build_touch_ui() -> void:
 func _refresh_touch_visibility() -> void:
 	if touch_root:
 		touch_root.visible = touch_mode and game_state == "playing"
+	_update_touch_hud()
+
+# Tactile epure : seuls les boutons utiles au contexte, transparents
+# au repos, pleins sous le doigt. CANON G et PLONGER ne recouvrent
+# plus ACTION et TIRER en permanence.
+func _update_touch_hud() -> void:
+	if not touch_root or not touch_root.visible:
+		return
+	for btn_name in touch_buttons:
+		var btn := touch_buttons[btn_name] as Button
+		match String(btn_name):
+			"CANON G":
+				btn.visible = fps != null and fps.station == "cannon"
+			"PLONGER":
+				btn.visible = fps != null and fps.mode == "swim"
+			_:
+				btn.visible = true
+		btn.modulate.a = 0.95 if btn.button_pressed else 0.5
+	if joy_base:
+		joy_base.modulate.a = 0.95 if joy_touch_id != -1 else 0.55
 
 # Resolution dynamique : si le FPS moyen passe sous 45 pendant 2 s,
 # on baisse l'echelle de rendu 3D par paliers, on la remonte si le
@@ -2488,73 +2526,39 @@ func _build_hud() -> void:
 	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(hud_root)
 	var layer_root := hud_root
-	# Score et objectif dans une pastille encre : lisibles sur ciel clair.
-	var top_panel := PanelContainer.new()
+	# Banniere score et objectif : pastille encre, mais seulement en
+	# contexte (voir _show_hud_banner), invisible au repos.
+	top_panel = PanelContainer.new()
 	DS.place(top_panel, Control.PRESET_CENTER_TOP,
-		Vector2(-260, 12), Vector2(520, 76))
+		Vector2(-230, 14), Vector2(460, 66))
 	top_panel.add_theme_stylebox_override("panel",
 		DS.style(DS.HUD_PILL, 14, DS.LINE, 1, 20, 10))
 	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_panel.modulate.a = 0.0
+	top_panel.visible = false
 	layer_root.add_child(top_panel)
 	var top := VBoxContainer.new()
 	top.add_theme_constant_override("separation", 2)
 	top_panel.add_child(top)
-	score_label = DS.label(top, "", 24, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
+	score_label = DS.label(top, "", 22, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(score_label)
-	flag_label = DS.label(top, "", 15, DS.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	objective_label = DS.label(top, "", 16, DS.SAND,
+	objective_label = DS.label(top, "", 15, DS.SAND,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(objective_label)
-	msg_label = DS.hud_label(layer_root, "", 24, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_CENTER)
+	# Message monde : texte seul, ombre portee, pas de pastille.
+	msg_label = DS.hud_label(layer_root, "", 22, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER, false)
 	DS.place(msg_label, Control.PRESET_CENTER,
-		Vector2(-320, -196), Vector2(640, 52))
+		Vector2(-320, -208), Vector2(640, 40))
 	msg_label.visible = false
-	var help := DS.hud_label(layer_root, "", 15, DS.MUTED,
-		HORIZONTAL_ALIGNMENT_CENTER)
-	DS.place(help, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-430, -66), Vector2(860, 50))
-	help.visible = false
-	help.text = "Joystick : marcher · ACTION : interagir · TIRER : attaquer · SAUT et ARME · glisser : regarder\nDrapeau ennemi > ta base. Premier équipage à 3 captures." if touch_mode else "ZQSD : marcher · souris : regarder · F : interagir · 1 pistolet · 2 Eye of Reach · 3 sabre · Tab : objets\nÀ la barre : Q et D gouvernent, Z et S règlent les voiles. Echap : pause."
-	layer.add_child(help)
-	hp_bar = ProgressBar.new()
-	hp_bar.min_value = 0
-	hp_bar.max_value = 100
-	hp_bar.value = 100
-	hp_bar.position = Vector2(20, 20)
-	hp_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hp_bar.custom_minimum_size = Vector2(260, 14)
-	hp_bar.size = Vector2(260, 14)
-	DS.progress(hp_bar, DS.GREEN)
-	layer_root.add_child(hp_bar)
-	for side in [-1.0, 1.0]:
-		var x := 18.0 if side < 0.0 else 146.0
-		var lab := DS.hud_label(layer_root, "", 14, DS.MUTED)
-		DS.place(lab, Control.PRESET_BOTTOM_LEFT,
-			Vector2(x, -158), Vector2(112, 30))
-		reload_labels[side] = lab
-		var bar := ProgressBar.new()
-		bar.min_value = 0
-		bar.max_value = 100
-		bar.value = 100
-		DS.place(bar, Control.PRESET_BOTTOM_LEFT,
-			Vector2(x, -132), Vector2(112, 10))
-		DS.progress(bar, DS.CYAN)
-		layer_root.add_child(bar)
-		reload_bars[side] = bar
-	status_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
-	DS.place(status_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -192), Vector2(300, 34))
-	wind_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
-	DS.place(wind_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -112), Vector2(300, 34))
-	speed_label = DS.hud_label(layer_root, "", 15, DS.MUTED)
-	DS.place(speed_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -76), Vector2(300, 34))
+	# Minimap masquee par defaut : la carte en main (roue Tab) sert a
+	# se reperer. Option dans Reglages > Jeu, persistee.
 	minimap = Control.new()
 	DS.place(minimap, Control.PRESET_TOP_RIGHT,
-		Vector2(-160, 102), Vector2(140, 140))
+		Vector2(-148, 18), Vector2(130, 130))
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.modulate.a = 0.9
+	minimap.visible = minimap_enabled
 	minimap.draw.connect(_draw_minimap)
 	layer_root.add_child(minimap)
 	# Fin de partie : meme panneau, meme boutons que les menus.
@@ -2581,12 +2585,10 @@ func _build_hud() -> void:
 	DS.button(vb, "Menu principal", _go_menu, "secondary", 20)
 	for team in 2:
 		var mk := Label.new()
-		mk.add_theme_font_size_override("font_size", 15)
-		mk.add_theme_color_override("font_color", Color.WHITE)
+		mk.add_theme_font_size_override("font_size", 16)
+		mk.add_theme_color_override("font_color",
+			Color(TEAM_COLORS[team]).lightened(0.3))
 		DS.shadowed(mk)
-		var bg := DS.pill_style(Color(TEAM_COLORS[team], 0.88),
-			Color(DS.CREAM, 0.65))
-		mk.add_theme_stylebox_override("normal", bg)
 		mk.visible = false
 		mk.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		layer_root.add_child(mk)
@@ -2608,6 +2610,7 @@ func _load_settings() -> void:
 	music_vol = clampf(float(cfg.get_value("audio", "musique", music_vol)), 0.0, 1.0)
 	sfx_vol = clampf(float(cfg.get_value("audio", "effets", sfx_vol)), 0.0, 1.0)
 	tutorial_seen = bool(cfg.get_value("jeu", "tutoriel_vu", false))
+	minimap_enabled = bool(cfg.get_value("jeu", "minimap", false))
 
 func _save_settings() -> void:
 	if player_is_bot:
@@ -2615,6 +2618,7 @@ func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("jeu", "difficulte", difficulty)
 	cfg.set_value("jeu", "tutoriel_vu", tutorial_seen)
+	cfg.set_value("jeu", "minimap", minimap_enabled)
 	cfg.set_value("video", "qualite", quality_name)
 	cfg.set_value("audio", "musique", music_vol)
 	cfg.set_value("audio", "effets", sfx_vol)
@@ -2751,6 +2755,9 @@ func _refresh_option_buttons() -> void:
 		DS.set_selected(difficulty_buttons[key], key == difficulty)
 	for key in quality_buttons:
 		DS.set_selected(quality_buttons[key], key == quality_name)
+	for key in minimap_buttons:
+		DS.set_selected(minimap_buttons[key],
+			key == ("oui" if minimap_enabled else "non"))
 
 func _sidebar_layout(root: Control, title: String,
 		subtitle := "") -> Array:
@@ -2956,6 +2963,11 @@ func _build_menus() -> void:
 	DS.label(gameplay_vb,
 		"La qualité basse allège l'eau et les ombres, utile sur mobile.",
 		DS.TEXT_SMALL, DS.FAINT)
+	_option_row(gameplay_vb, "Minimap en jeu",
+		["non", "oui"], minimap_buttons, _on_minimap_chosen)
+	DS.label(gameplay_vb,
+		"Masquée par défaut : la carte en main (roue Tab) sert à se repérer, la pause donne score et objectif.",
+		DS.TEXT_SMALL, DS.FAINT)
 	var controls_vb := _content_card(opt_content)
 	controls_vb.get_parent().visible = false
 	settings_panels["controles"] = controls_vb.get_parent()
@@ -3035,6 +3047,16 @@ func _on_quality_chosen(name: String) -> void:
 	_save_settings()
 	_play_ui("ui_switch")
 
+func _on_minimap_chosen(name: String) -> void:
+	minimap_enabled = name == "oui"
+	if minimap:
+		minimap.visible = minimap_enabled
+		if minimap_enabled:
+			minimap.queue_redraw()
+	_refresh_option_buttons()
+	_save_settings()
+	_play_ui("ui_switch")
+
 func _on_music_volume(v: float) -> void:
 	music_vol = v
 	SettingsManager.set_volume("Music", v)
@@ -3052,6 +3074,13 @@ func _on_sfx_volume(v: float) -> void:
 func _refresh_hud_visibility() -> void:
 	if hud_layer:
 		hud_layer.visible = game_state == "playing" or game_state == "ended"
+	if game_state == "ended":
+		hud_banner_t = 0.0
+		msg_t = 0.0
+		if top_panel:
+			top_panel.visible = false
+		if msg_label:
+			msg_label.visible = false
 	if fps and fps.prompt_label and game_state != "playing":
 		fps.prompt_label.visible = false
 	_refresh_touch_visibility()
@@ -3084,7 +3113,7 @@ func _start_game() -> void:
 	if not touch_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_refresh_hud_visibility()
-	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
+	_show_hud_banner(6.0)
 
 func _toggle_pause() -> void:
 	if game_state == "playing":
@@ -3167,7 +3196,7 @@ func _tutorial_done() -> void:
 	_hide_menus()
 	game_state = "playing"
 	_refresh_hud_visibility()
-	_show_msg("Prends le drapeau rouge, ramène-le à ta base !")
+	_show_hud_banner(6.0)
 	_play_ui("ui_open")
 
 # Camera de menu : orbite lente au-dessus de la baie, navires a flot.
@@ -3186,7 +3215,7 @@ func _menu_camera(dt: float) -> void:
 	var a := time * 0.045
 	cam.position = center + Vector3(sin(a) * 175.0, 62.0, cos(a) * 175.0)
 	cam.look_at(Vector3(30.0, 8.0, 0.0), Vector3.UP)
-	if minimap:
+	if minimap and minimap.visible:
 		minimap.queue_redraw()
 
 # Objectif courant, une phrase, toujours à jour.
@@ -3207,7 +3236,10 @@ func _objective_text(player: Dictionary) -> String:
 		return "Un allie porte le drapeau rouge : escorte-le."
 	return "Objectif : voler le drapeau rouge, à %d m." % int(player.pos.distance_to(theirs.pos))
 
-# Marqueurs ecran pour les drapeaux hors champ, distance incluse.
+# Marqueurs ecran pour les drapeaux hors champ : un losange colore
+# au bord, sans pastille. Distance seulement a moins de 140 m ou
+# juste apres un evenement de drapeau, opacite selon la distance.
+# Drapeau visible dans le monde : pas de marqueur, le monde parle.
 func _update_flag_markers(player: Dictionary) -> void:
 	var vp_size := get_viewport().get_visible_rect().size
 	for team in 2:
@@ -3217,7 +3249,7 @@ func _update_flag_markers(player: Dictionary) -> void:
 		var dist := int(player.pos.distance_to(f.pos))
 		var behind := cam.is_position_behind(world)
 		var sp := cam.unproject_position(world)
-		var margin := 86.0
+		var margin := 70.0
 		var on_screen := not behind and sp.x > margin and sp.x < vp_size.x - margin \
 			and sp.y > margin and sp.y < vp_size.y - margin
 		if on_screen or game_state != "playing":
@@ -3228,11 +3260,18 @@ func _update_flag_markers(player: Dictionary) -> void:
 			continue
 		if behind:
 			sp = Vector2(vp_size.x - sp.x, vp_size.y - 40.0)
-		mk.text = "◆ %s · %d m" % [TEAM_NAMES[team].to_upper(), dist]
+		var show_dist := dist < 140 or marker_flash_t > 0.0
+		mk.text = "◆ %d m" % dist if show_dist else "◆"
 		mk.reset_size()
 		mk.position = Vector2(
 			clampf(sp.x - mk.size.x / 2.0, 10.0, vp_size.x - mk.size.x - 10.0),
-			clampf(sp.y - mk.size.y / 2.0, 64.0, vp_size.y - mk.size.y - 70.0))
+			clampf(sp.y - mk.size.y / 2.0, 56.0, vp_size.y - mk.size.y - 56.0))
+		if marker_flash_t > 0.0 or dist < 140:
+			mk.modulate.a = 0.95
+		elif dist < 260:
+			mk.modulate.a = 0.6
+		else:
+			mk.modulate.a = 0.42
 		mk.visible = true
 
 func _draw_minimap() -> void:
@@ -3306,6 +3345,7 @@ func _restart() -> void:
 	end_panel.visible = false
 	_play_ui("ui_open")
 	_show_msg("Nouvelle bataille !")
+	_show_hud_banner(5.0)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if fps and fps.handle_input(event):
@@ -3844,10 +3884,6 @@ func _process(dt: float) -> void:
 			water_ship_data[i] = Vector4(ship.pos.x, ship.pos.y,
 				ship.heading, ship.speed if ship.sinking == 0.0 else 0.0)
 		water_mat.set_shader_parameter("ships", water_ship_data)
-	if msg_label and msg_label.modulate.a > 0.0:
-		msg_label.modulate.a = maxf(0.0, msg_label.modulate.a - dt * 0.22)
-		if msg_label.modulate.a <= 0.0:
-			msg_label.visible = false
 	var player: Dictionary = ships[0]
 	for ship in ships:
 		for side in [-1.0, 1.0]:
@@ -4151,11 +4187,36 @@ func _process(dt: float) -> void:
 		fps.update(dt)
 	if player_is_bot:
 		return
-	# HUD épuré : score, objectif, marqueurs, minimap réduite.
-	score_label.text = "VIOLETS  %d : %d  ROUGES" % [logic.score[0], logic.score[1]]
-	objective_label.text = _objective_text(player)
+	_update_hud_epure(dt, player)
+
+# HUD contextuel : banniere et message en fondu, marqueurs discrets,
+# minimap seulement si l'option est active, tactile transparent.
+func _update_hud_epure(dt: float, player: Dictionary) -> void:
+	var key := _objective_key()
+	if last_objective_key != "" and key != last_objective_key \
+			and game_state == "playing":
+		_show_hud_banner()
+	last_objective_key = key
+	hud_banner_t = maxf(0.0, hud_banner_t - dt)
+	marker_flash_t = maxf(0.0, marker_flash_t - dt)
+	if top_panel:
+		if hud_banner_t > 0.0:
+			score_label.text = "VIOLETS  %d : %d  ROUGES" % [
+				logic.score[0], logic.score[1]]
+			objective_label.text = _objective_text(player)
+		var target := 1.0 if hud_banner_t > 0.0 else 0.0
+		top_panel.modulate.a = DS.fade_toward(
+			top_panel.modulate.a, target, dt)
+		top_panel.visible = top_panel.modulate.a > 0.01
+	if msg_label:
+		msg_t = maxf(0.0, msg_t - dt)
+		msg_label.modulate.a = clampf(msg_t / 0.8, 0.0, 1.0)
+		msg_label.visible = msg_label.modulate.a > 0.01
 	_update_flag_markers(player)
-	minimap_timer -= dt
-	if minimap_timer <= 0.0:
-		minimap_timer = 1.0 / 12.0
-		minimap.queue_redraw()
+	if minimap and minimap.visible:
+		minimap_timer -= dt
+		if minimap_timer <= 0.0:
+			minimap_timer = 1.0 / 12.0
+			minimap.queue_redraw()
+	if touch_mode:
+		_update_touch_hud()

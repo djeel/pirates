@@ -322,6 +322,17 @@ static func progress(bar: ProgressBar, fill_col: Color) -> void:
 	bar.add_theme_stylebox_override("fill",
 		style(fill_col, RADIUS_PILL, TRANSPARENT, 0, 0, 0))
 
+# HUD epure : rien de permanent, tout apparait en contexte puis
+# s'efface. Entree rapide pour ne pas rater l'info, sortie lente
+# pour ne pas clignoter. Alpha par seconde.
+const HUD_FADE_IN := 5.0
+const HUD_FADE_OUT := 1.6
+
+static func fade_toward(current: float, target: float,
+		dt: float) -> float:
+	var rate := HUD_FADE_IN if target > current else HUD_FADE_OUT
+	return move_toward(current, target, rate * dt)
+
 static func health_color(hp: float) -> Color:
 	if hp > 55.0:
 		return GREEN

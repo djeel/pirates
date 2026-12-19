@@ -2,6 +2,7 @@ extends Node3D
 ## Pirates : capture the flag naval, open world, bots. Tout est construit en code.
 
 const Logic := preload("res://scripts/ctf/logic.gd")
+const Butin := preload("res://scripts/ctf/butin.gd")
 const DS := preload("res://scripts/ui/design.gd")
 const WORLD := 520.0
 const TEAM_COLORS := [Color(0.49, 0.23, 0.93), Color(0.85, 0.22, 0.16)]
@@ -35,6 +36,7 @@ var ships: Array = []
 var balls: Array = []
 var logic: RefCounted
 var fps: Node3D  # module première personne (fps.gd)
+var butin: Node3D  # module butin et renommee (butin.gd)
 var cam: Camera3D
 var cam_yaw := 0.0
 var cam_pitch := 0.42
@@ -191,6 +193,7 @@ const TUTORIAL_STEPS := [
 	["Le but", "Vole le drapeau rouge dans le fort ennemi, à l'est, puis ramène-le à ton fort violet, à l'ouest. Premier équipage à 3 captures.\n\nAttention : tu ne marques que si ton propre drapeau est à la maison."],
 	["Naviguer", "Tu vis sur le pont : ZQSD marcher, souris regarder, Maj courir, Espace sauter.\n\nF interagit : barre, treuil des voiles, cabestan d'ancre, canons, trappe de reparation, echelles. Releve l'ancre au cabestan, hisse les voiles au treuil, puis gouverne. Le vent compte : de face tu avances mal, au grand largue tu files."],
 	["Combattre", "Sers un canon a la main : F pres d'un canon, vise a la souris, clic pour tirer, G pour te propulser en canon humain. Echelle du grand mat vers la vigie, escaliers vers le toit du chateau arriere.\n\n1 pistolet, 2 Eye of Reach, 3 sabre, clic droit viser, Tab roue d'objets : longue-vue, boussole, lanterne, carte, seau, banane. B mange une banane, X range l'objet."],
+	["Butin", "Des coffres au trésor brillent sur les îles neutres, les rochers et l'épave. F pour prendre : mains pleines, pas de sprint ni d'arme, X pour lâcher. Rapporte le coffre à ton fort pour l'or et la renommée. Le coffre maudit vaut cher, mais il murmure et te ralentit.\n\nLâché en mer, un coffre flotte puis coule lentement : récupère-le avant qu'il disparaisse."],
 	["Reparer et gagner", "Débarque au fort ennemi, prends le drapeau rouge à pied et rapporte-le chez toi.\n\nRepare a la trappe tribord, ecope l'eau de cale au seau, remonte de la mer par les echelles de coque a mi-navire. Nage : Espace surface, Ctrl plonger. Echap pause. Bonne chasse, capitaine."],
 ]
 
@@ -258,6 +261,11 @@ func _ready() -> void:
 	fps.setup(self)
 	_optimize_static_scene()
 	_report_mesh_counts()
+	# Butin apres l'optimisation statique : coffres et epave bougent
+	# ou restent hors fusion. Voir docs/BUTIN.md pour les hooks.
+	butin = Butin.new()
+	add_child(butin)
+	butin.setup(self, fps)
 	_setup_audio()
 	_apply_audio_volumes()
 	_apply_quality_runtime()
@@ -3419,8 +3427,9 @@ func _toggle_pause() -> void:
 		game_state = "paused"
 		_set_nav_active("pause", "reprendre")
 		if pause_info_label and ships.size() > 0:
-			pause_info_label.text = "Score : violets %d, rouges %d.\n%s" % [
-				logic.score[0], logic.score[1], _objective_text(ships[0])]
+			pause_info_label.text = "Score : violets %d, rouges %d.\n%s%s" % [
+				logic.score[0], logic.score[1], _objective_text(ships[0]),
+				butin.pause_suffix() if butin else ""]
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_hide_menus()
 		pause_root.visible = true
@@ -3521,6 +3530,10 @@ func _menu_camera(dt: float) -> void:
 
 # Objectif courant, une phrase, toujours à jour.
 func _objective_text(player: Dictionary) -> String:
+	if butin:
+		var butin_objective: String = butin.objective_override()
+		if butin_objective != "":
+			return butin_objective
 	var mine: Dictionary = logic.flags[0]
 	var theirs: Dictionary = logic.flags[1]
 	if theirs.carrier == player.id:
@@ -3640,6 +3653,8 @@ func _restart() -> void:
 	if fps:
 		fps.reset_player()
 		fps.reset_crew()
+	if butin:
+		butin.reset()
 	if not touch_mode:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	for b in balls:
@@ -3987,6 +4002,10 @@ func _nearest_enemy(ship: Dictionary, max_dist: float) -> Dictionary:
 	return best
 
 func _bot_target(ship: Dictionary) -> Vector2:
+	if butin:
+		var override: Dictionary = butin.bot_target_override(ship)
+		if bool(override.active):
+			return override.pos
 	var team: int = ship.team
 	var dir_home := 1.0 if team == 0 else -1.0
 	var enemy_flag: Dictionary = logic.flags[1 - team]
@@ -4220,6 +4239,8 @@ func _process(dt: float) -> void:
 				* clampf(1.0 - float(ship.get("water", 0.0)) / 260.0, 0.55, 1.0)
 			if String(ship.role) == "porteur":
 				bot_speed *= 1.10
+			if butin:
+				bot_speed *= butin.ship_speed_factor(ship)
 			_steer(ship, _bot_target(ship), dt, bot_speed)
 			# Tir : cible prioritaire au travers, a portee, sans ile
 			# entre les deux. Porteur ennemi d'abord, puis coque basse,
@@ -4317,8 +4338,9 @@ func _process(dt: float) -> void:
 				var acc := 0
 				if stat_shots > 0:
 					acc = int(100.0 * float(stat_hits) / float(maxi(1, stat_shots * 3)))
-				end_stats_label.text = "Score %d : %d · bataille de %d min %02d s · difficulté %s\nTes bordees : %d · impacts : %d (%d %%) · navires coulés par toi : %d" % [
+				end_stats_label.text = "Score %d : %d · bataille de %d min %02d s · difficulté %s%s\nTes bordees : %d · impacts : %d (%d %%) · navires coulés par toi : %d" % [
 					logic.score[0], logic.score[1], mins, secs, difficulty,
+					butin.end_suffix() if butin else "",
 					stat_shots, stat_hits, acc, stat_sunk]
 				end_panel.visible = true
 				game_state = "ended"
@@ -4490,6 +4512,8 @@ func _process(dt: float) -> void:
 			node.rotation.y = 0.0
 			var flag_dir := 1.0 if home == 0 else -1.0
 			node.position = Vector3(f.pos.x + (flag_dir * 10.0 if not f.dropped else 0.0), 16.2 if not f.dropped else 3.4, f.pos.y)
+	if butin:
+		butin.update(dt)
 	if fps and not player_is_bot:
 		fps.update(dt)
 	if player_is_bot:
@@ -4508,8 +4532,9 @@ func _update_hud_epure(dt: float, player: Dictionary) -> void:
 	marker_flash_t = maxf(0.0, marker_flash_t - dt)
 	if top_panel:
 		if hud_banner_t > 0.0:
-			score_label.text = "VIOLETS  %d : %d  ROUGES" % [
-				logic.score[0], logic.score[1]]
+			score_label.text = "VIOLETS  %d : %d  ROUGES%s" % [
+				logic.score[0], logic.score[1],
+				butin.banner_suffix() if butin else ""]
 			objective_label.text = _objective_text(player)
 		var target := 1.0 if hud_banner_t > 0.0 else 0.0
 		top_panel.modulate.a = DS.fade_toward(

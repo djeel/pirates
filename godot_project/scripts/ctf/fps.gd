@@ -135,6 +135,12 @@ func setup(main_node: Node3D) -> void:
 	_setup_physics_and_nav()
 	reset_player()
 
+# Butin (butin.gd, branche par main) : mains pleines quand un coffre
+# est porte. Tous les hooks fps passent par ce test unique.
+func _butin_carrying() -> bool:
+	return m != null and m.butin != null and m.butin.player_carrying()
+
+
 func reset_player() -> void:
 	mode = "deck"
 	deck_ship = 0
@@ -508,6 +514,8 @@ func _on_item_selected(item_name: String) -> void:
 	equip(item_name)
 
 func equip(item_name: String) -> void:
+	if _butin_carrying():
+		return
 	equipped = item_name
 	item_raised = false
 	if item_name in weapon_slots:
@@ -845,6 +853,8 @@ func damage_crew(c: Dictionary, dmg: float) -> void:
 	if c.hp <= 0.0:
 		c.respawn = 9.0
 		c.target_kind = ""
+		if m.butin:
+			m.butin.on_crew_death(c)
 		(c.node as Node3D).visible = false
 		m._show_msg("Matelot %s à terre !" % m.TEAM_NAMES[c.team].to_lower())
 
@@ -884,7 +894,7 @@ func _crew_think(c: Dictionary, dt: float) -> void:
 			best_kind = "player"
 			best_pos = ppos
 			best_speed = player_speed_est
-			best_score = dist - (10.0 if carrying else 0.0)
+			best_score = dist - (10.0 if carrying else 0.0) - (18.0 if _butin_carrying() else 0.0)
 	for other in crew:
 		if other.team == c.team or float(other.hp) <= 0.0:
 			continue
@@ -965,11 +975,16 @@ func _deck_post(c: Dictionary) -> Vector3:
 	return DECK_PATROL[(int(c.patrol_i) + slot * 3) % DECK_PATROL.size()]
 
 func _fort_goal(c: Dictionary) -> Vector3:
+	if m.butin:
+		var butin_goal: Dictionary = m.butin.crew_goal(c)
+		if bool(butin_goal.active):
+			return butin_goal.pos
 	var team := int(c.fort)
 	var ppos := player_world_pos()
 	var bp: Vector2 = m.bases[team]
 	var intruder := team == 1 and dead_t <= 0.0 \
-		and (Vector2(ppos.x, ppos.z).distance_to(bp) < 36.0 or carrying)
+		and (Vector2(ppos.x, ppos.z).distance_to(bp) < 36.0 or carrying
+			or _butin_carrying())
 	if intruder and c.alert > 0.2:
 		var offset := Vector3(float(int(c.slot) - 1) * 3.2, 0,
 			2.6 if int(c.slot) == 1 else -1.8)
@@ -1046,6 +1061,8 @@ func _update_crew(dt: float) -> void:
 		var speed := 2.15
 		if c.alert > 0.35:
 			speed = 3.15
+		if m.butin:
+			speed *= m.butin.crew_speed_factor(c)
 		if c.ship >= 0:
 			var goal := _deck_post(c)
 			if String(m.ships[c.ship].role) not in ["porteur", "reparation"] \
@@ -1134,7 +1151,8 @@ func _update_crew(dt: float) -> void:
 			clampf(spd / 2.2, 0.6, 1.8))
 		c.shoot_t -= dt
 		if m.game_state != "playing" or c.alert < 1.0 \
-				or c.target_kind == "" or c.shoot_t > 0.0:
+				or c.target_kind == "" or c.shoot_t > 0.0 \
+				or c.has("butin_coffre"):
 			continue
 		var target_pos: Vector3 = c.target_pos
 		if c.target_kind == "player":
@@ -1189,6 +1207,8 @@ func damage_player(dmg: float) -> void:
 		if carrying:
 			m.logic.drop_flag(0, Vector2(player_world_pos().x, player_world_pos().z))
 			carrying = false
+		if m.butin:
+			m.butin.on_player_death()
 		m._show_msg("Tu es à terre... retour au navire.")
 
 # --- Monde, sol, positions ---------------------------------------------
@@ -1256,7 +1276,7 @@ func handle_input(event: InputEvent) -> bool:
 			return true
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			# Clic droit maintenu : viser, comme l'original.
-			if equipped in ["lantern", "pistol", "sniper"]:
+			if equipped in ["lantern", "pistol", "sniper"] and not _butin_carrying():
 				if not (equipped in weapon_slots and reload_left[equipped] > 0.0):
 					item_raised = event.pressed
 			return true
@@ -1287,7 +1307,13 @@ func handle_input(event: InputEvent) -> bool:
 			KEY_R:
 				start_reload()
 				return true
+			KEY_V:
+				if m.butin and m.butin.drop_player_chest():
+					return true
 			KEY_X:
+				if _butin_carrying():
+					m.butin.drop_player_chest()
+					return true
 				# Ranger / ressortir l'objet, comme l'original.
 				if equipped == "":
 					equip(last_equipped if last_equipped != "" else "pistol")
@@ -1327,6 +1353,8 @@ func _use_fruit() -> void:
 
 
 func attack() -> void:
+	if _butin_carrying():
+		return
 	if dead_t > 0.0 or station == "helm" or station == "sail":
 		return
 	if station == "cannon":
@@ -1624,6 +1652,9 @@ func interact() -> void:
 	if station != "":
 		station = ""
 		return
+	# Butin : prise du coffre, ou mains pleines devant une station.
+	if m.butin and m.butin.try_interact():
+		return
 	# Echelle de coque depuis l'eau : prioritaire sur les pickups.
 	var ladder := nearest_hull_ladder()
 	if not ladder.is_empty():
@@ -1916,6 +1947,8 @@ func _move_player(dt: float) -> bool:
 	var speed := CROUCH if crouching else (RUN if run else WALK)
 	if mode == "swim":
 		speed = SWIM * (1.35 if run else 1.0)
+	if m.butin:
+		speed = minf(speed, m.butin.speed_cap(mode))
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	var wish := (right * input_v.x - fwd * input_v.y)
@@ -1932,6 +1965,8 @@ func _move_player(dt: float) -> bool:
 		if m.touch_mode:
 			climb_v += -m.joy_value.y
 		climb_v = clampf(climb_v, -1.0, 1.0)
+		if m.butin:
+			climb_v *= m.butin.climb_factor()
 		if climb_kind == "hull":
 			local_pos.y = clampf(local_pos.y + climb_v * 2.6 * dt,
 				0.05, deck_y(HULL_LADDER_Z) + 0.15)
@@ -2077,7 +2112,7 @@ func _update_flag(dt: float) -> void:
 	var p2 := Vector2(ppos.x, ppos.z)
 	# Prise du drapeau ennemi à pied, près du mât ou à la mer.
 	var enemy: Dictionary = m.logic.flags[1]
-	if not carrying and enemy.carrier == -1:
+	if not carrying and not _butin_carrying() and enemy.carrier == -1:
 		# Mat du drapeau rouge cote centre de la carte : base - 10 en x.
 		var flag_world := Vector2(enemy.pos.x + (-10.0 if not enemy.dropped else 0.0),
 			enemy.pos.y)
@@ -2105,9 +2140,10 @@ func _update_flag(dt: float) -> void:
 				m.TEAM_COLORS[0], 60, 13.0)
 			if m.logic.winner != -1 and m.game_state == "playing":
 				m.end_label.text = "Victoire des violets !"
-				m.end_stats_label.text = "Score %d : %d · bataille de %d min %02d s" % [
+				m.end_stats_label.text = "Score %d : %d · bataille de %d min %02d s%s" % [
 					m.logic.score[0], m.logic.score[1],
-					int(m.match_time) / 60, int(m.match_time) % 60]
+					int(m.match_time) / 60, int(m.match_time) % 60,
+					m.butin.end_suffix() if m.butin else ""]
 				m.end_panel.visible = true
 				m.game_state = "ended"
 				m._refresh_hud_visibility()
@@ -2138,7 +2174,7 @@ func _update_camera(dt: float) -> void:
 	elif item_raised and equipped == "sniper":
 		target_fov = SNIPER_FOV
 	elif Input.is_key_pressed(KEY_SHIFT) and input_v.length() > 0.1 \
-			and station == "":
+			and station == "" and not _butin_carrying():
 		target_fov = SettingsManager.fov + 10.0
 	m.cam.fov = lerpf(m.cam.fov, target_fov, dt * 8.0)
 	if scope_overlay:
@@ -2152,13 +2188,17 @@ func _update_camera(dt: float) -> void:
 		m.cam.position += Vector3(sin(m.time * 61.0), sin(m.time * 53.0 + 1.7),
 			cos(m.time * 47.0)) * sh
 	# Main : un seul objet visible, celui équipé, baissé aux stations.
+	if hand_anchor:
+		hand_anchor.visible = not _butin_carrying()
 	for key in view_nodes:
-		(view_nodes[key] as Node3D).visible = key == equipped and station == ""
+		(view_nodes[key] as Node3D).visible = key == equipped \
+			and station == "" and not _butin_carrying()
 	var sway := sin(bob_t * 0.5) * 0.01
 	var dip := -0.5 * clampf(swap_t / WeaponStats.SWAP_TIME, 0.0, 1.0)
 	# Arme baissée en sprint, comme l'original.
 	var sprint_dip := -1.0 if Input.is_key_pressed(KEY_SHIFT) \
-		and input_v.length() > 0.1 and station == "" and mode != "swim" else 0.0
+		and input_v.length() > 0.1 and station == "" and mode != "swim" \
+		and not _butin_carrying() else 0.0
 	hand_anchor.position = Vector3(0.35 + sway,
 		-0.12 + absf(sin(bob_t)) * 0.015 + dip + sprint_dip, -0.5)
 	if item_raised and equipped in ["pistol", "sniper", "spyglass"]:
@@ -2232,6 +2272,11 @@ func _update_hud(dt := 1.0 / 60.0) -> void:
 		elif mode == "swim":
 			prompt = "Souffle %d s · Espace surface" % int(ceil(breath)) \
 				if breath < 8.0 else "Nage · Espace surface · Ctrl plonger"
+	if m.butin and station == "" and mode != "climb":
+		var butin_prompt: String = m.butin.prompt_text()
+		if butin_prompt != "" and not (_butin_carrying()
+				and not nearest_hull_ladder().is_empty()):
+			prompt = butin_prompt
 	prompt = _touch_prompt(prompt)
 	if prompt != "":
 		prompt_label.text = prompt
@@ -2279,13 +2324,15 @@ func _update_hud(dt := 1.0 / 60.0) -> void:
 		weapon_text += " · rechargement…"
 	if carrying:
 		weapon_text += " · ◆ drapeau porté"
+	if _butin_carrying():
+		weapon_text = "◆ coffre porté"
 	if weapon_text != "":
 		weapon_label.text = weapon_text
 	var weapon_target := 0.0
 	if weapon_text != "":
 		if weapon_show_t > 0.0 or item_raised or reloading:
 			weapon_target = 1.0
-		elif carrying:
+		elif carrying or _butin_carrying():
 			weapon_target = 0.6
 	weapon_label.modulate.a = DS.fade_toward(
 		weapon_label.modulate.a, weapon_target, dt)
@@ -2318,7 +2365,7 @@ func _update_hud(dt := 1.0 / 60.0) -> void:
 		crosshair.visible = dead_t <= 0.0 \
 			and station in ["", "cannon"] \
 			and mode not in ["climb", "fly"] \
-			and equipped in ["pistol", "sniper", "saber"] \
+			and equipped in ["pistol", "sniper", "saber"] and not _butin_carrying() \
 			and not (item_raised and equipped in ["sniper", "spyglass"]) \
 			and not (wheel and wheel.is_open)
 

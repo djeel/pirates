@@ -593,32 +593,32 @@ func _build_hud() -> void:
 	var layer: Control = m.hud_root
 	health_bar = Control.new()
 	DS.place(health_bar, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -32), Vector2(196, 10))
+		Vector2(20, -34), Vector2(210, 12))
 	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	health_bar.modulate.a = 0.0
 	health_bar.visible = false
 	health_bar.draw.connect(_draw_health)
 	layer.add_child(health_bar)
 	var dot := ColorRect.new()
-	dot.color = Color(DS.CREAM, 0.6)
+	dot.color = Color(DS.CREAM, 0.65)
 	DS.place(dot, Control.PRESET_CENTER, Vector2(-1.5, -1.5), Vector2(3, 3))
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dot.visible = false
 	layer.add_child(dot)
 	crosshair = dot
-	prompt_label = DS.hud_label(layer, "", 16, DS.CREAM,
-		HORIZONTAL_ALIGNMENT_CENTER, false)
+	prompt_label = DS.hud_label(layer, "", 17, DS.CREAM,
+		HORIZONTAL_ALIGNMENT_CENTER, true)
 	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
 		Vector2(-280, -104), Vector2(560, 32))
 	prompt_label.modulate.a = 0.0
 	prompt_label.visible = false
-	weapon_label = DS.hud_label(layer, "", 17, DS.CREAM,
+	weapon_label = DS.hud_label(layer, "", 18, DS.CREAM,
 		HORIZONTAL_ALIGNMENT_RIGHT, false)
 	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
 		Vector2(-240, -64), Vector2(220, 32))
 	weapon_label.modulate.a = 0.0
 	weapon_label.visible = false
-	ship_label = DS.hud_label(layer, "", 15, DS.SAND,
+	ship_label = DS.hud_label(layer, "", 16, DS.SAND,
 		HORIZONTAL_ALIGNMENT_LEFT, false)
 	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
 		Vector2(18, -70), Vector2(320, 30))
@@ -628,9 +628,9 @@ func _build_hud() -> void:
 # Sante en 5 segments inclines, remplissage partiel du segment
 # courant, couleur selon le niveau. Visible blesse ou en changement.
 func _draw_health() -> void:
-	var gap := 4.0
+	var gap := 5.0
 	var seg_w := (health_bar.size.x - gap * 4.0) / 5.0
-	var h := 8.0
+	var h := 10.0
 	var slant := 3.0
 	var col := DS.health_color(hp)
 	for i in 5:
@@ -2285,19 +2285,22 @@ func _update_hud(dt := 1.0 / 60.0) -> void:
 	# Collisions tactile : prompt, arme, navire et sante passent
 	# au-dessus du joystick et des boutons, jamais dessous.
 	var vp := get_viewport().get_visible_rect().size
-	var prompt_w := minf(560.0, maxf(280.0, vp.x - 32.0))
-	prompt_label.custom_minimum_size = Vector2(prompt_w, 32)
-	prompt_label.size = Vector2(prompt_w, 32)
-	var prompt_y := -268.0 if m.touch_mode else -104.0
+	var prompt_font := prompt_label.get_theme_font("font")
+	var text_w := prompt_font.get_string_size(prompt_label.text,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+	var prompt_w := clampf(text_w + 44.0, 180.0, vp.x - 32.0)
+	prompt_label.custom_minimum_size = Vector2(prompt_w, 38)
+	prompt_label.size = Vector2(prompt_w, 38)
+	var prompt_y := -252.0 if m.touch_mode else -108.0
 	DS.place(prompt_label, Control.PRESET_CENTER_BOTTOM,
-		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 32))
+		Vector2(-prompt_w / 2.0, prompt_y), Vector2(prompt_w, 38))
 	DS.place(weapon_label, Control.PRESET_BOTTOM_RIGHT,
-		Vector2(-240, -316 if m.touch_mode else -64), Vector2(220, 32))
+		Vector2(-240, -300 if m.touch_mode else -66), Vector2(220, 34))
 	DS.place(ship_label, Control.PRESET_BOTTOM_LEFT,
-		Vector2(18, -292 if m.touch_mode else -70), Vector2(320, 30))
+		Vector2(20, -286 if m.touch_mode else -72), Vector2(340, 32))
 	DS.place(health_bar, Control.PRESET_BOTTOM_LEFT,
-		Vector2(36 if m.touch_mode else 18,
-			-252 if m.touch_mode else -32), Vector2(196, 10))
+		Vector2(36 if m.touch_mode else 20,
+			-248 if m.touch_mode else -34), Vector2(210, 12))
 	# Sante : pleine et stable, elle disparait. Blesse, soin ou
 	# banane en main, elle revient.
 	var health_target := 1.0 if hp < 99.0 or health_hide_t > 0.0 \

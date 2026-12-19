@@ -161,7 +161,15 @@ var fov_slider: HSlider
 var sens_slider: HSlider
 var settings_panels := {}
 var join_msg: Label
-var nav_groups := {}  # groupe > {nom > Button}, etat actif sidebar
+var nav_groups := {}  # groupe > {nom > Button}, onglet actif
+# Refonte UI : registres responsive, marges et panneaux bornes a l'ecran.
+var ui_margins: Array = []
+var ui_titles: Array = []
+var ui_panels: Array = []  # [PanelContainer, taille souhaitee]
+var ui_controls_grids: Array = []
+var ui_footers: Array = []
+var menu_cards_box: BoxContainer
+var pause_controls_grid: GridContainer
 var pause_info_label: Label
 var tutorial_progress: ProgressBar
 var tutorial_next_btn: Button
@@ -2735,7 +2743,7 @@ func _touch_btn(parent: Control, text: String, pos: Vector2, size: Vector2,
 
 # Controles tactiles : joystick a gauche, actions a droite, pause sous
 # le HUD sante (pas de collision), objets pour ouvrir la roue au doigt.
-# Chrome encre et cyan du design system, aucun violet.
+# Chrome teck et corail du design system, transparent au repos.
 func _build_touch_ui() -> void:
 	touch_layer = CanvasLayer.new()
 	touch_layer.layer = 4
@@ -2759,7 +2767,7 @@ func _build_touch_ui() -> void:
 	joy_knob.custom_minimum_size = Vector2(76, 76)
 	joy_knob.size = Vector2(76, 76)
 	joy_knob.position = Vector2(52, 52)
-	var ks := DS.style(DS.PRIMARY, 38, DS.CYAN, 2, 0, 0)
+	var ks := DS.style(Color(DS.CORAL, 0.85), 38, DS.CREAM, 2, 0, 0)
 	joy_knob.add_theme_stylebox_override("panel", ks)
 	joy_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joy_base.add_child(joy_knob)
@@ -2810,7 +2818,14 @@ func _refresh_touch_visibility() -> void:
 # au repos, pleins sous le doigt. CANON G et PLONGER ne recouvrent
 # plus ACTION et TIRER en permanence.
 func _update_touch_hud() -> void:
-	if not touch_root or not touch_root.visible:
+	if not touch_root:
+		return
+	# Roue ouverte : les boutons tactiles s'effacent, elle a l'ecran.
+	var wheel_open: bool = fps != null and fps.wheel != null \
+		and fps.wheel.is_open
+	touch_root.visible = touch_mode and game_state == "playing" \
+		and not wheel_open
+	if not touch_root.visible:
 		return
 	for btn_name in touch_buttons:
 		var btn := touch_buttons[btn_name] as Button
@@ -2866,7 +2881,7 @@ func _build_hud() -> void:
 	DS.place(top_panel, Control.PRESET_CENTER_TOP,
 		Vector2(-230, 14), Vector2(460, 92))
 	top_panel.add_theme_stylebox_override("panel",
-		DS.style(DS.HUD_PILL, 14, DS.LINE, 1, 20, 10))
+		DS.style(DS.HUD_PILL, 16, DS.LINE, 1, 22, 10))
 	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_panel.modulate.a = 0.0
 	top_panel.visible = false
@@ -2874,12 +2889,12 @@ func _build_hud() -> void:
 	var top := VBoxContainer.new()
 	top.add_theme_constant_override("separation", 2)
 	top_panel.add_child(top)
-	score_label = DS.label(top, "", 22, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
+	score_label = DS.label(top, "", 23, DS.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(score_label)
-	objective_label = DS.label(top, "", 15, DS.SAND,
+	objective_label = DS.label(top, "", 16, DS.SAND,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(objective_label)
-	context_label = DS.label(top, "", 14, DS.GOLD,
+	context_label = DS.label(top, "", 15, DS.GOLD,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	DS.shadowed(context_label)
 	# Message monde : texte seul, ombre portee, pas de pastille.
@@ -2913,12 +2928,13 @@ func _build_hud() -> void:
 	DS.place(end_panel, Control.PRESET_CENTER,
 		Vector2(-340, -230), Vector2(680, 460))
 	end_panel.add_theme_stylebox_override("panel", DS.panel_style())
+	ui_panels.append([end_panel, Vector2(680, 460)])
 	end_panel.visible = false
 	layer_root.add_child(end_panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", DS.SPACE_MD)
 	end_panel.add_child(vb)
-	DS.label(vb, "FIN DE LA BATAILLE", DS.TEXT_CAPTION, DS.CYAN,
+	DS.label(vb, "FIN DE LA BATAILLE", DS.TEXT_CAPTION, DS.CORAL,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	end_label = DS.label(vb, "", DS.TEXT_TITLE, DS.CREAM,
 		HORIZONTAL_ALIGNMENT_CENTER)
@@ -3050,10 +3066,10 @@ func _apply_audio_volumes() -> void:
 		AudioServer.set_bus_volume_db(si, linear_to_db(maxf(sfx_vol, 0.001)))
 		AudioServer.set_bus_mute(si, sfx_vol <= 0.01)
 
-# Menus fideles a la premiere version : sidebar sombre, titre cyan,
-# navigation a barre d'accent gauche, cartes HEBERGER / REJOINDRE,
-# categories JEU / CONTROLES / AUDIO. Tous les etats (normal, hover,
-# pressed, focus, selected, disabled) viennent de design.gd.
+# Menus refondus (docs/UI-REFERENCES.md) : en-tete haut, onglets,
+# cartes HEBERGER / REJOINDRE, categories JEU / CONTROLES / AUDIO.
+# Tous les etats (normal, hover, pressed, focus, selected, disabled)
+# viennent de design.gd.
 func _ui_style(bg: Color, radius := 8) -> StyleBoxFlat:
 	return DS.style(bg, radius)
 
@@ -3072,6 +3088,7 @@ func _ui_panel(root: Control, size: Vector2) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	DS.place(panel, Control.PRESET_CENTER, -size / 2.0, size)
 	panel.add_theme_stylebox_override("panel", DS.panel_style())
+	ui_panels.append([panel, size])
 	root.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
@@ -3095,7 +3112,7 @@ func _option_row(parent: Control, title: String, options: Array,
 	for opt in options:
 		var btn := DS.button(row, String(opt).capitalize(),
 			action.bind(String(opt)), "option", 19)
-		btn.custom_minimum_size = Vector2(132, 48)
+		btn.custom_minimum_size = Vector2(104, 46)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.toggle_mode = true
 		btn.set_meta("ds_base_text", String(opt).capitalize())
@@ -3110,40 +3127,105 @@ func _refresh_option_buttons() -> void:
 		DS.set_selected(minimap_buttons[key],
 			key == ("oui" if minimap_enabled else "non"))
 
-func _sidebar_layout(root: Control, title: String,
+func _screen_layout(root: Control, title: String,
 		subtitle := "") -> Array:
-	var layout := HBoxContainer.new()
-	layout.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layout.add_theme_constant_override("separation", 0)
-	root.add_child(layout)
-	var sidebar := PanelContainer.new()
-	sidebar.custom_minimum_size = Vector2(DS.SIDEBAR_W, 0)
-	sidebar.add_theme_stylebox_override("panel", DS.sidebar_style())
-	layout.add_child(sidebar)
-	var nav := VBoxContainer.new()
-	nav.add_theme_constant_override("separation", DS.SPACE_SM)
-	sidebar.add_child(nav)
-	var title_lab := DS.label(nav, title, DS.TEXT_TITLE, DS.CYAN)
-	title_lab.add_theme_constant_override("line_spacing", 2)
+	# Refonte : en-tete haut, onglets horizontaux, cartes dessous,
+	# pied de page discret. Contenu defilant : aucun texte coupe,
+	# meme sur telephone en paysage ou portrait.
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(margin)
+	ui_margins.append(margin)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	margin.add_child(col)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", DS.SPACE_LG)
+	col.add_child(head)
+	var title_lab := DS.label(head, title, DS.TEXT_TITLE, DS.CREAM)
+	title_lab.autowrap_mode = TextServer.AUTOWRAP_OFF
+	ui_titles.append(title_lab)
 	if subtitle != "":
-		DS.label(nav, subtitle, DS.TEXT_SMALL, DS.FAINT)
-	var gold := HSeparator.new()
-	var gst := StyleBoxLine.new()
-	gst.color = DS.GOLD_SOFT
-	gst.thickness = 1
-	gold.add_theme_stylebox_override("separator", gst)
-	nav.add_child(gold)
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, DS.SPACE_MD)
-	nav.add_child(spacer)
+		var sub := DS.label(head, subtitle, DS.TEXT_SMALL, DS.MUTED,
+			HORIZONTAL_ALIGNMENT_RIGHT)
+		sub.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var nav := HBoxContainer.new()
+	nav.add_theme_constant_override("separation", DS.SPACE_SM)
+	col.add_child(nav)
+	DS.separator(col)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(scroll)
 	var content := MarginContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("margin_left", DS.SPACE_XL)
-	content.add_theme_constant_override("margin_right", DS.SPACE_XL)
-	content.add_theme_constant_override("margin_top", DS.SPACE_XL)
-	content.add_theme_constant_override("margin_bottom", DS.SPACE_XL)
-	layout.add_child(content)
-	return [nav, content]
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(content)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", DS.SPACE_MD)
+	col.add_child(footer)
+	ui_footers.append(footer)
+	return [nav, content, footer]
+
+func _apply_responsive_ui() -> void:
+	# Marges qui bornent le contenu a CONTENT_MAX_W, panneaux bornes
+	# a l'ecran, cartes empilees et controles en une colonne si etroit.
+	var vp := get_viewport().get_visible_rect().size
+	# Etroit = portrait ou quasi carre : le stretch expand garde une
+	# largeur logique de 1280, c'est le ratio qui dit la forme reelle.
+	var narrow := vp.x < 980.0 or vp.x / maxf(vp.y, 1.0) < 1.15
+	var side := clampf((vp.x - float(DS.CONTENT_MAX_W)) / 2.0, 18.0, 260.0)
+	var vert := 14.0 if vp.y <= 760.0 else 32.0
+	for m in ui_margins:
+		(m as MarginContainer).add_theme_constant_override(
+			"margin_left", int(side))
+		(m as MarginContainer).add_theme_constant_override(
+			"margin_right", int(side))
+		(m as MarginContainer).add_theme_constant_override(
+			"margin_top", int(vert))
+		(m as MarginContainer).add_theme_constant_override(
+			"margin_bottom", int(vert))
+	for t in ui_titles:
+		(t as Label).add_theme_font_size_override("font_size",
+			34 if narrow else DS.TEXT_TITLE)
+	for entry in ui_panels:
+		var panel := entry[0] as PanelContainer
+		var want := entry[1] as Vector2
+		var size := Vector2(minf(want.x, vp.x - 32.0),
+			minf(want.y, vp.y - 32.0))
+		DS.place(panel, Control.PRESET_CENTER, -size / 2.0, size)
+	if menu_cards_box:
+		menu_cards_box.vertical = narrow
+	for g in ui_controls_grids:
+		(g as GridContainer).columns = 1 if narrow else (3 if vp.x >= 1100.0 else 2)
+	if pause_controls_grid:
+		# Ecran bas : score, objectif et boutons d'abord, rappels en
+		# options > controles.
+		pause_controls_grid.visible = vp.y >= 600.0
+	for f in ui_footers:
+		(f as Control).visible = vp.y >= 600.0
+	for group in nav_groups:
+		for key in nav_groups[group]:
+			(nav_groups[group][key] as Button).add_theme_font_size_override(
+				"font_size", 17 if narrow else 20)
+
+func _apply_ui_scale() -> void:
+	# Telephone : le stretch expand rendrait le texte minuscule en
+	# pixels reels. On grossit l'interface, la 3D garde son cadrage.
+	if player_is_bot:
+		return
+	var win := get_window()
+	var phys := Vector2(win.size)
+	if phys.x <= 0.0:
+		return
+	var target := 1.0
+	if touch_mode and phys.x < 1150.0:
+		target = clampf(1150.0 / phys.x, 1.1, 1.7)
+	if absf(win.content_scale_factor - target) > 0.01:
+		win.content_scale_factor = target
+	_apply_responsive_ui.call_deferred()
 
 func _nav_button(parent: Control, text: String, action: Callable,
 		group := "", key := "") -> Button:
@@ -3166,9 +3248,9 @@ func _menu_card(parent: Control, title: String, desc: String) -> VBoxContainer:
 	card.add_theme_stylebox_override("panel", DS.card_style())
 	parent.add_child(card)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 14)
+	vb.add_theme_constant_override("separation", 10)
 	card.add_child(vb)
-	DS.label(vb, title, DS.TEXT_H2, DS.CREAM)
+	DS.label(vb, title, DS.TEXT_H2, DS.SAND)
 	DS.label(vb, desc, DS.TEXT_SMALL, DS.MUTED)
 	DS.separator(vb)
 	return vb
@@ -3181,16 +3263,17 @@ func _content_card(parent: Control) -> VBoxContainer:
 	card.add_theme_stylebox_override("panel", DS.card_style())
 	parent.add_child(card)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 8)
 	card.add_child(vb)
 	return vb
 
-func _controls_grid(parent: Control, rows: Array) -> void:
+func _controls_grid(parent: Control, rows: Array) -> GridContainer:
 	# Touches en pastilles, action a droite : lisible d'un coup d'oeil.
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", DS.SPACE_XL)
 	grid.add_theme_constant_override("v_separation", 6)
+	ui_controls_grids.append(grid)
 	parent.add_child(grid)
 	for row in rows:
 		var cell := HBoxContainer.new()
@@ -3199,10 +3282,10 @@ func _controls_grid(parent: Control, rows: Array) -> void:
 		grid.add_child(cell)
 		DS.key_pill(cell, String(row[0]))
 		var lab := DS.label(cell, String(row[1]), 17, DS.MUTED)
-		lab.autowrap_mode = TextServer.AUTOWRAP_OFF
-		lab.custom_minimum_size = Vector2(170, 0)
+		lab.custom_minimum_size = Vector2(150, 0)
 		lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return grid
 
 func _build_menus() -> void:
 	var layer := CanvasLayer.new()
@@ -3210,9 +3293,9 @@ func _build_menus() -> void:
 	add_child(layer)
 	# Menu principal, structure d'origine.
 	menu_root = _ui_overlay(layer)
-	var menu_parts := _sidebar_layout(menu_root, "PIRATES",
+	var menu_parts := _screen_layout(menu_root, "PIRATES",
 		"Capture le drapeau, à la voile et à pied.")
-	var menu_nav: VBoxContainer = menu_parts[0]
+	var menu_nav: HBoxContainer = menu_parts[0]
 	var menu_content: MarginContainer = menu_parts[1]
 	_nav_button(menu_nav, "JOUER", func() -> void:
 		_set_nav_active("menu", "jouer")
@@ -3221,15 +3304,16 @@ func _build_menus() -> void:
 		_open_settings("menu"), "menu", "options")
 	_nav_button(menu_nav, "QUITTER", func() -> void: get_tree().quit(),
 		"menu", "quitter")
-	var nav_spacer := Control.new()
-	nav_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	menu_nav.add_child(nav_spacer)
-	DS.label(menu_nav, "Tab : roue d'objets\n1 pistolet · 2 Eye of Reach · 3 sabre",
+	var menu_hint := DS.label(menu_parts[2],
+		"Tab : roue d'objets · 1 pistolet · 2 Eye of Reach · 3 sabre · Echap : pause",
 		DS.TEXT_CAPTION, DS.FAINT)
+	menu_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	menu_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_set_nav_active("menu", "jouer")
-	var play_hbox := HBoxContainer.new()
+	var play_hbox := BoxContainer.new()
 	play_hbox.add_theme_constant_override("separation", DS.SPACE_LG)
 	menu_content.add_child(play_hbox)
+	menu_cards_box = play_hbox
 	var host_vb := _menu_card(play_hbox, "HÉBERGER EXPÉDITION",
 		"Crée un nouveau monde pour ton équipage.")
 	DS.line_edit(host_vb, "Graine du monde (optionnel)")
@@ -3238,6 +3322,9 @@ func _build_menus() -> void:
 		_on_difficulty_chosen)
 	_ui_button(host_vb, "LANCER L'EXPÉDITION", _start_game)
 	_ui_button(host_vb, "Tutoriel", _show_tutorial, 19, "secondary")
+	var host_spacer := Control.new()
+	host_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	host_vb.add_child(host_spacer)
 	DS.label(host_vb,
 		"Expédition solo : capture le drapeau rouge, premier équipage à 3.",
 		DS.TEXT_SMALL, DS.FAINT)
@@ -3250,12 +3337,15 @@ func _build_menus() -> void:
 	_ui_button(join_vb, "CONNEXION", func() -> void:
 		join_msg.text = "Le multijoueur de la première version n'est pas encore rebranché. Lance une expédition solo, les équipages bots t'attendent."
 		_play_ui("ui_switch"), 24, "secondary")
-	join_msg = DS.label(join_vb, "", DS.TEXT_SMALL, DS.CYAN)
+	var join_spacer := Control.new()
+	join_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	join_vb.add_child(join_spacer)
+	join_msg = DS.label(join_vb, "", DS.TEXT_SMALL, DS.LAGOON)
 	# Pause utile : objectif, score et rappels, pas un ecran vide.
 	pause_root = _ui_overlay(layer)
-	var pause_parts := _sidebar_layout(pause_root, "PAUSE",
+	var pause_parts := _screen_layout(pause_root, "PAUSE",
 		"La bataille t'attend, capitaine.")
-	var pause_nav: VBoxContainer = pause_parts[0]
+	var pause_nav: HBoxContainer = pause_parts[0]
 	var pause_content: MarginContainer = pause_parts[1]
 	_nav_button(pause_nav, "REPRENDRE", _toggle_pause, "pause", "reprendre")
 	_nav_button(pause_nav, "OPTIONS", func() -> void:
@@ -3266,10 +3356,10 @@ func _build_menus() -> void:
 	_set_nav_active("pause", "reprendre")
 	var pause_vb := _content_card(pause_content)
 	pause_vb.add_theme_constant_override("separation", DS.SPACE_MD)
-	DS.label(pause_vb, "Bataille en cours", DS.TEXT_H1, DS.CYAN)
+	DS.label(pause_vb, "Bataille en cours", DS.TEXT_H1, DS.CREAM)
 	pause_info_label = DS.label(pause_vb, "", DS.TEXT_BODY, DS.MUTED)
 	DS.separator(pause_vb)
-	_controls_grid(pause_vb, [
+	pause_controls_grid = _controls_grid(pause_vb, [
 		["ZQSD", "Marcher"], ["Souris", "Regarder"],
 		["F", "Interagir"], ["Tab", "Roue d'objets"],
 		["1 · 2 · 3", "Pistolet · Eye of Reach · sabre"],
@@ -3281,9 +3371,9 @@ func _build_menus() -> void:
 	_ui_button(pause_vb, "Recommencer la bataille", _restart, 20, "secondary")
 	# Options, categories d'origine, libelles en francais.
 	settings_root = _ui_overlay(layer)
-	var opt_parts := _sidebar_layout(settings_root, "OPTIONS",
+	var opt_parts := _screen_layout(settings_root, "OPTIONS",
 		"Réglages gardés sur cet appareil.")
-	var opt_nav: VBoxContainer = opt_parts[0]
+	var opt_nav: HBoxContainer = opt_parts[0]
 	var opt_content: MarginContainer = opt_parts[1]
 	_nav_button(opt_nav, "JEU", func() -> void:
 		_show_settings_panel("jeu"), "options", "jeu")
@@ -3295,7 +3385,7 @@ func _build_menus() -> void:
 	_set_nav_active("options", "jeu")
 	var gameplay_vb := _content_card(opt_content)
 	settings_panels["jeu"] = gameplay_vb.get_parent()
-	DS.label(gameplay_vb, "Paramètres de jeu", DS.TEXT_H1, DS.CYAN)
+	DS.label(gameplay_vb, "Paramètres de jeu", DS.TEXT_H1, DS.CREAM)
 	var fov_parts := DS.slider(gameplay_vb, "Champ de vision", 60.0, 100.0,
 		1.0, SettingsManager.fov,
 		func(v: float) -> String: return "%d°" % int(v))
@@ -3320,12 +3410,12 @@ func _build_menus() -> void:
 	_option_row(gameplay_vb, "Minimap en jeu",
 		["non", "oui"], minimap_buttons, _on_minimap_chosen)
 	DS.label(gameplay_vb,
-		"Masquée par défaut : la carte en main (roue Tab) sert à se repérer, la pause donne score et objectif.",
+		"Masquée par défaut : carte en main (roue Tab) et pause donnent score et objectif.",
 		DS.TEXT_SMALL, DS.FAINT)
 	var controls_vb := _content_card(opt_content)
 	controls_vb.get_parent().visible = false
 	settings_panels["controles"] = controls_vb.get_parent()
-	DS.label(controls_vb, "Contrôles", DS.TEXT_H1, DS.CYAN)
+	DS.label(controls_vb, "Contrôles", DS.TEXT_H1, DS.CREAM)
 	_controls_grid(controls_vb, [
 		["Z · Q · S · D", "Marcher"], ["Souris", "Regarder"],
 		["Maj", "Courir"], ["Espace", "Sauter"],
@@ -3343,7 +3433,7 @@ func _build_menus() -> void:
 	var audio_vb := _content_card(opt_content)
 	audio_vb.get_parent().visible = false
 	settings_panels["audio"] = audio_vb.get_parent()
-	DS.label(audio_vb, "Audio", DS.TEXT_H1, DS.CYAN)
+	DS.label(audio_vb, "Audio", DS.TEXT_H1, DS.CREAM)
 	var pct := func(v: float) -> String: return "%d %%" % int(round(v * 100.0))
 	var master_parts := DS.slider(audio_vb, "Volume principal", 0.0, 1.0,
 		0.01, SettingsManager.master_volume, pct)
@@ -3365,7 +3455,7 @@ func _build_menus() -> void:
 	# Tutoriel coherent avec les menus : progression, titre, actions.
 	tutorial_root = _ui_overlay(layer)
 	var tv := _ui_panel(tutorial_root, Vector2(640, 540))
-	DS.label(tv, "TUTORIEL", DS.TEXT_CAPTION, DS.CYAN,
+	DS.label(tv, "TUTORIEL", DS.TEXT_CAPTION, DS.CORAL,
 		HORIZONTAL_ALIGNMENT_CENTER)
 	tutorial_title = DS.label(tv, "", 34, DS.CREAM,
 		HORIZONTAL_ALIGNMENT_CENTER)
@@ -3373,19 +3463,26 @@ func _build_menus() -> void:
 	tutorial_progress.min_value = 0
 	tutorial_progress.max_value = TUTORIAL_STEPS.size()
 	tutorial_progress.custom_minimum_size = Vector2(0, 8)
-	DS.progress(tutorial_progress, DS.CYAN)
+	DS.progress(tutorial_progress, DS.CORAL)
 	tv.add_child(tutorial_progress)
-	tutorial_label = DS.label(tv, "", 20, DS.MUTED)
-	tutorial_label.custom_minimum_size = Vector2(0, 210)
+	tutorial_label = DS.label(tv, "", 19, DS.MUTED)
+	tutorial_label.custom_minimum_size = Vector2(0, 190)
+	tutorial_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tutorial_next_btn = _ui_button(tv, "Suivant", _tutorial_next)
 	tutorial_skip_btn = _ui_button(tv, "Passer le tutoriel",
 		_tutorial_done, 19, "ghost")
 	_refresh_option_buttons()
+	get_viewport().size_changed.connect(_apply_ui_scale)
+	_apply_ui_scale()
+	_apply_responsive_ui()
 
 func _show_settings_panel(panel_name: String) -> void:
 	for key in settings_panels:
 		(settings_panels[key] as Control).visible = key == panel_name
 	_set_nav_active("options", panel_name)
+	if settings_root.visible and nav_groups.has("options") \
+			and nav_groups["options"].has(panel_name):
+		(nav_groups["options"][panel_name] as Button).grab_focus()
 	_play_ui("ui_switch")
 
 
@@ -3452,6 +3549,8 @@ func _show_menu() -> void:
 	menu_root.visible = true
 	_refresh_hud_visibility()
 	_refresh_option_buttons()
+	if nav_groups.has("menu"):
+		(nav_groups["menu"]["jouer"] as Button).grab_focus()
 
 func _go_menu() -> void:
 	_restart()
@@ -3484,6 +3583,8 @@ func _toggle_pause() -> void:
 		_hide_menus()
 		pause_root.visible = true
 		_refresh_hud_visibility()
+		if nav_groups.has("pause"):
+			(nav_groups["pause"]["reprendre"] as Button).grab_focus()
 		_play_ui("ui_open")
 	elif game_state == "paused":
 		game_state = "playing"
@@ -3507,6 +3608,8 @@ func _open_settings(from: String) -> void:
 		slider_values["effets"].text = "%d %%" % int(round(sfx_vol * 100.0))
 	_show_settings_panel("jeu")
 	_refresh_option_buttons()
+	if nav_groups.has("options"):
+		(nav_groups["options"]["jeu"] as Button).grab_focus()
 	_play_ui("ui_switch")
 
 func _close_settings() -> void:
@@ -3527,6 +3630,7 @@ func _show_tutorial() -> void:
 	_hide_menus()
 	tutorial_root.visible = true
 	_refresh_hud_visibility()
+	tutorial_next_btn.grab_focus()
 	_tutorial_refresh()
 	_play_ui("ui_open")
 
